@@ -1,0 +1,56 @@
+# Afterframe Solo on an RTX 2060
+
+This standalone Compose project targets one Linux x86-64 Docker host with a Ryzen 5900X, 32 GB RAM and a 6 GB RTX 2060. It builds Afterframe from the public GitHub repository. Use this stack by itself. The root installer and this stack use the same project and storage.
+
+## First start
+
+Use a Debian or Ubuntu host or VM with the GPU visible, Python 3.10+, Docker Engine, Compose v2.24+, a CUDA 12 compatible NVIDIA driver, and NVIDIA Container Toolkit configured for Docker. In Proxmox, pass the card through to the Docker VM. The host needs to support CIFS mounts. Allow several GB of free space for the build and downloads, plus room for your renders. The commands below assume your account can run Docker.
+
+From the extracted folder containing compose.yaml and setup.py, or the rtx2060 subdirectory of a checkout, run
+
+```sh
+nvidia-smi -L
+docker compose version
+sudo apt-get update
+sudo apt-get install -y cifs-utils
+sudo python3 setup.py
+```
+
+The installer uses the IPv4 address in server.local when present. Otherwise it asks for the server IP. It prompts for one read-only account that can access both Shows and Movies over SMB 3. Enter the username, optional domain and password directly on the host. It stores them in /etc/afterframe-solo-smb with root-only permissions. If a login fails, correct that file with `sudoedit /etc/afterframe-solo-smb` and rerun setup.
+
+| Share | Linux mount | Container view |
+| --- | --- | --- |
+| Shows | /mnt/afterframe/tv | /library/shows |
+| Movies | /mnt/afterframe/movies | /library/movies |
+
+The installer mounts both shares read-only, checks the source, mode and access for UID 568, then appends missing mount entries to /etc/fstab for future boots. It leaves existing entries intact and stops on a conflicting path. If one mount fails, an earlier successful mount may remain active. Setup also prepares /srv/afterframe-solo for UID and GID 568. Existing application data and passwords persist.
+
+**Starting the controller queues eligible files under both shares automatically.** For a small trial, give the SMB account access to test content only. After checking both mounts, run
+
+```sh
+docker compose config -q
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail 60 controller
+sudo cat /srv/afterframe-solo/auth/password
+```
+
+The controller checks for both SMB mounts, tests the encoder and prints detected resources. Confirm the GPU name and encoder in the logs or dashboard. NVENC is preferred and software encoding is the fallback. Speech uses matching subtitles first and chooses a Whisper model based on available memory. Qwen 2.5 3B downloads on the first ranking job. Ollama runs one request and one loaded model at a time. Only the controller and Ollama request GPU 0. To select a different card put GPU_ID in a local .env file. Use SUBTITLE_LANGUAGE=en or another language code to override automatic selection.
+
+## Dashboard
+
+On the Docker host open http://127.0.0.1:8787 and log in as **admin** with the generated password. From a different computer, first run this command there with the Docker host's SSH login and address.
+
+```sh
+ssh -N -L 8787:127.0.0.1:8787 user@DOCKER_HOST_IP
+```
+
+Keep the tunnel open and visit the same localhost address on that computer. The dashboard binds to loopback. Ollama has no published port. The SMB server address and Docker host address can differ.
+
+New installs use Close and manual YouTube review. No Google credentials are needed to render. Check **System → Editing** for saved preferences. Local output is under /srv/afterframe-solo/finished. The dashboard shows application events under Activity. Docker logs rotate at 10 MB per file with up to five files per service.
+
+## Updates and recovery
+
+Wait for the current job to finish and back up /srv/afterframe-solo, including credentials. Run `docker compose up -d --build` to rebuild from main. Set AF_REF in .env to a full commit SHA to pin the application version. If you cloned the repository, `git pull --ff-only` also refreshes this Compose file. If you used a ZIP, replace the Compose and setup files when they change and retain server.local.
+
+After repairing a disconnected share, check both with `findmnt -T /mnt/afterframe/tv` and `findmnt -T /mnt/afterframe/movies`, then run `docker compose up -d --force-recreate` to refresh bind mounts. Use `docker compose down` to stop the stack and retain the Ollama volume. This does not unmount the shares or remove the host configuration.

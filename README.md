@@ -4,7 +4,8 @@ Afterframe turns TV episodes and films into captioned portrait clips on local ha
 
 | Deployment | Entry point |
 | --- | --- |
-| Ryzen 5900X, 32 GB RAM, RTX 2060 6 GB | Use the root Compose setup below |
+| Ryzen 5900X, 32 GB RAM, RTX 2060 6 GB with SMB shares named Shows and Movies | [Standalone RTX 2060 Compose and mount setup](rtx2060/README.md) |
+| NVIDIA host with existing mounts or custom paths | Use the root Compose setup below |
 | Other GPUs, CPU only, or native Debian | [Solo 0.8](afterframe-solo/README.md) |
 | TrueNAS Debian guest + 2060 speech worker + 3080 ranking worker | [Cluster 0.6](afterframe/README.md) and [Debian instructions](afterframe/DEBIAN.md) |
 

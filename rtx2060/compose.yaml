@@ -1,0 +1,127 @@
+# Afterframe Solo · Ryzen 5900X / 32 GB / RTX 2060 6 GB
+# Run sudo python3 setup.py once on the Docker host. See README.md.
+name: afterframe-solo
+
+x-gpu: &gpu
+  resources:
+    reservations:
+      devices:
+        - driver: nvidia
+          device_ids: ["${GPU_ID:-0}"]
+          capabilities: [gpu]
+
+x-shows: &shows
+  type: bind
+  source: /mnt/afterframe/tv
+  target: /library/shows
+  read_only: true
+  bind: {create_host_path: false}
+x-movies: &movies
+  type: bind
+  source: /mnt/afterframe/movies
+  target: /library/movies
+  read_only: true
+  bind: {create_host_path: false}
+
+x-logs: &logs
+  driver: local
+  options: {max-size: "10m", max-file: "5"}
+x-env: &env
+  INBOX: /inbox
+  OUTPUT: /finished
+  EXCHANGE: /work
+  STATE: /state
+  TV_ROOT: /library/shows
+  MOVIE_ROOT: /library/movies
+  HF_HOME: /models
+  SUBTITLE_LANGUAGE: "${SUBTITLE_LANGUAGE:-auto}"
+  SETTLE_SECONDS: "90"
+  LIBRARY_SCAN_SECONDS: "30"
+  OLLAMA_URL: http://ollama:11434
+  AUTO_PULL: "1"
+  RANKING: auto
+  LLM_MODEL: qwen2.5:3b
+  MIN_SCORE: "65"
+  CPU_ONLY: "0"
+
+x-app: &app
+  image: afterframe-solo:rtx2060
+  pull_policy: never
+  user: "568:568"
+  init: true
+  restart: unless-stopped
+  logging: *logs
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  controller:
+    <<: *app
+    build:
+      context: "https://github.com/Langeboi/Afterframe.git#${AF_REF:-main}:afterframe-solo"
+      args: {ENABLE_CUDA: "1"}
+    deploy: *gpu
+    environment:
+      <<: *env
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+    depends_on:
+      ollama: {condition: service_healthy}
+    stop_grace_period: 2m
+    # Refuse to scan empty local directories after a failed network mount.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        grep -Eq ' /library/shows .+ - (cifs|smb3) ' /proc/self/mountinfo &&
+        grep -Eq ' /library/movies .+ - (cifs|smb3) ' /proc/self/mountinfo || {
+          echo "Missing SMB share. Check host mounts and recreate containers." >&2
+          exit 1
+        }
+        python preflight.py
+        exec python controller.py
+    volumes:
+      - *shows
+      - *movies
+      - /srv/afterframe-solo/inbox:/inbox:ro
+      - /srv/afterframe-solo/finished:/finished
+      - /srv/afterframe-solo/work:/work
+      - /srv/afterframe-solo/models:/models
+      - /srv/afterframe-solo/state:/state
+
+  dashboard:
+    <<: *app
+    depends_on: [controller]
+    environment:
+      <<: *env
+      DASHBOARD_PASSWORD_FILE: /auth/password
+      YOUTUBE_DIR: /secrets
+      YOUTUBE_CALLBACK: http://127.0.0.1:8787/youtube/callback
+    command: ["uvicorn", "dashboard:app", "--host", "0.0.0.0", "--port", "8787", "--no-access-log"]
+    ports: ["127.0.0.1:8787:8787"]
+    volumes:
+      - *shows
+      - *movies
+      - /srv/afterframe-solo/inbox:/inbox:ro
+      - /srv/afterframe-solo/finished:/finished:ro
+      - /srv/afterframe-solo/state:/state
+      - /srv/afterframe-solo/work:/work
+      - /srv/afterframe-solo/auth:/auth:ro
+      - /srv/afterframe-solo/secrets:/secrets
+
+  ollama:
+    image: ollama/ollama:0.11.10
+    restart: unless-stopped
+    logging: *logs
+    deploy: *gpu
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: 30s
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    volumes: [ollama:/root/.ollama]
+
+volumes:
+  ollama:
