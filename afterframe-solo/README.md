@@ -1,0 +1,147 @@
+# Afterframe Solo 0.6 · Manual test build
+
+One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional manual YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. Solo is a separate installation from Afterframe Cluster. Do not have both watch the same inbox or share queue state.
+
+**Pick one installation method.** Use native Debian 13 inside a TrueNAS Debian container, or Docker Compose on a Linux server. Install in the guest, never in the TrueNAS host shell. This release targets x86-64 Linux. Allow storage for model downloads and rendered media. A GPU is optional. Start with 8 GB of available RAM if possible. The test build locks publishing to manual mode. Each upload needs separate confirmation even if the default visibility is Public. Google credentials are optional.
+
+## Testing and release modes
+
+**Test build.** Open YouTube and look for **Manual · Test build**. No publishing loop runs in this build. The server rejects Autopilot activation, including requests made outside the UI. Signing in, changing defaults, rendering and saving a draft never upload video. Use Studio ZIP to review locally without connecting a Google account. An explicit one-clip upload is a real transfer and can go public if you choose Public. Start with Private.
+
+**Both builds.** Speech recognition, highlight selection, titles, descriptions, editing, rendering and tags run locally. With Qwen active the model also suggests a scene genre and topic tags. Choose **Automatic from genre** under Category for automatic mapping. Comedy uses YouTube Comedy, Animation uses Film & Animation, and the other TV genres use Entertainment. Lightweight scoring uses Entertainment and series tags. You can override any category or tag in a draft. Saved category defaults from older versions remain in effect until changed.
+
+**Release candidate only.** A fresh installation starts in Manual. To use Autopilot, first connect one verified channel and save the correct audience, visibility and defaults for the entire inbox. To publish publicly select Public. Choose **Set up Autopilot**, review the channel and settings, select the upload interval in minutes, and confirm rights and automatic uploads. Only add material you have permission to publish. The first eligible short can be sent immediately. The default gap is 300 minutes from the last successful automatic upload. The dashboard service must be running, but the browser can be closed. Use one dashboard process per installation.
+
+Only new episodes admitted during that activation can be scheduled. Existing inbox names, prior renders, the bundled sample and work from prior activations stay manual. A renamed or recopied source is a new job. Do not copy test inputs back into a live inbox under new names. Saving a draft before transfer removes that short from the automatic queue. **Stop Autopilot** returns remaining shorts to manual review. A transfer already underway may finish. Pausing episode processing does not stop uploads. Disconnecting or an automatic transfer failure stops Autopilot. Check Studio and logs before enabling again. Active settings survive a normal release-service restart. The test build clears the active session on dashboard startup. Never run two builds against the same state concurrently.
+
+## Native Debian 13
+
+Use a guest booted with systemd. Expose a render device or a working NVIDIA device to the guest for acceleration. Solo cannot enable passthrough or install host kernel drivers. If you have local Ollama running at 127.0.0.1:11434, Solo can fetch and use Qwen automatically. Without Ollama, the native install uses the lightweight selector after speech recognition. Run the following in the guest as root.
+
+```sh
+apt-get update
+apt-get install -y unzip
+unzip Afterframe-Solo-v0.6-Test.zip
+cd afterframe-solo
+bash install.sh --with-ollama
+systemctl status afterframe-solo-controller afterframe-solo-dashboard --no-pager
+cat /etc/afterframe-solo/password
+```
+
+The full install uses the official online Ollama installer if the command is missing. This runs as root in the guest and may attempt GPU driver setup. Use plain `bash install.sh` to skip this step, for example when managing Ollama separately. Both paths install FFmpeg, fonts, Python dependencies for Whisper and the Google client, and probe filesystem access and H.264 encoding. Packages, model weights, drivers and Google credentials are not bundled in the ZIP. Allow internet access for installation and first model use.
+
+The installer creates an unprivileged account, application environment, password and two services. Its directories are under /afterframe-solo. Local directories are created if absent. For persistent datasets, map them to the paths below first and grant the mapped identity access. Check `id afterframe-solo`. Container IDs may differ from IDs on the storage host. Only read access is needed for the inbox. Avoid pointing it at your entire library.
+
+| Directory under /afterframe-solo | Purpose |
+| --- | --- |
+| inbox | Top-level episodes ready for editing |
+| work | Extracted audio, transcripts and cut plans |
+| finished | Verified MP4s and episode metadata |
+| state | Job status, upload receipts, thumbnails and logs |
+| models | Speech model cache |
+
+Edit /etc/afterframe-solo/solo.env for settings. Run `systemctl restart afterframe-solo-controller afterframe-solo-dashboard` after changes while idle. Reinstalling preserves the configuration and password. Run the installer again if NVIDIA devices become available after installation, to add the CUDA userspace libraries. Use --no-start to install without starting services. This still downloads packages. To run a storage and encoder check:
+
+```sh
+set -a
+. /etc/afterframe-solo/solo.env
+set +a
+runuser -u afterframe-solo -- /opt/afterframe-solo/launch check
+```
+
+## Docker Compose alternative
+
+Requires a Linux Docker Engine with BuildKit, Compose v2, Bash and openssl. Run from the extracted afterframe-solo directory. For NVIDIA install a working driver and the NVIDIA Container Toolkit with Docker runtime support first. Check nvidia-smi on the host. The helper generates a device override for the available hardware and starts the web UI, processor and local Ollama service. Ollama has no published network port.
+
+```sh
+bash install.sh docker
+cat solo-data/auth/password
+```
+
+The default root is solo-data inside this project, with the same five data folders plus auth and secrets. Set ROOT to an absolute path for another location. Set APP_UID and APP_GID to the owner of existing datasets. Non-root invocation uses the caller's IDs by default, root uses 568. Existing directories retain their permissions. For example, from a shell where these remain set:
+
+```sh
+export ROOT=/srv/solo APP_UID=568 APP_GID=568
+bash install.sh docker
+docker compose -f compose.yaml -f devices.yaml logs --tail 100 controller dashboard ollama
+docker compose -f compose.yaml -f devices.yaml exec controller python preflight.py
+```
+
+Use the same ROOT and IDs on redeploy. On a network with a private certificate authority, BuildKit supports the optional pip_ca build secret for the pip step. Use a trusted CA bundle for your own network. Edit native/solo.env for initial model settings and the OAuth callback before rerunning the helper. Container paths are fixed by compose.yaml. Pass DASHBOARD_BIND or DASHBOARD_PORT in the invoking shell to change published port binding. If a hardware-enabled build fails, `CPU_ONLY=1 bash install.sh docker` omits GPU mappings and CUDA dependencies. A separate local Ollama model volume persists across restarts.
+
+## Dashboard and first episode
+
+Both methods default to HTTP on the server's loopback interface, port 8787. From the same computer visit [http://127.0.0.1:8787](http://127.0.0.1:8787). From a workstation with SSH access use `ssh -N -L 8787:127.0.0.1:8787 user@server` and open that URL on the workstation. Use an HTTPS reverse proxy for permanent LAN access. Keep the username **admin** and generated password off unencrypted networks. Do not expose the HTTP listener publicly.
+
+1. Open **System**. Check the detected CPU threads, available memory, encoder and speech model. The probe runs at startup. The ranking method updates when ranking begins. In **Activity logs**, open an event to see its details. The first model downloads need internet access and may take some time.
+2. Place an episode you have permission to edit in inbox. Use a temporary filename until copying is complete, then rename it to a name like Show.S01E01.mkv. Supported extensions are .mkv, .mp4, .mov and .m4v. Files must stay stable for 90 seconds by default. Keep the original in place until the job finishes.
+3. Select the episode in **Episode queue** and follow extraction, transcription, ranking, rendering and verification. Solo finishes an episode before starting the next one so that models and rendering do not compete for GPU memory. Pausing processing takes effect at episode boundaries.
+4. Watch the results in **Shorts library**. The target is 5–10 non-overlapping 30–60 second shorts per 45 minutes of dialogue. Weak material can yield fewer. Output is 1080 × 1920 H.264/AAC at 30 fps. This version uses the first audio stream and dialogue cues. It can miss visual action and silent reveals. Check the generated metadata and captions before publishing.
+
+## Included sample and timing
+
+For a quick pipeline check, select **System → Whisper transcription → tiny** and **Scene selection → Dialogue rules**, then save. Use the included 43-second synthetic dialogue file. From the extracted project directory, use one of the following commands. Use an empty test inbox.
+
+```sh
+# Debian guest
+install -m 644 sample/Test.S01E01.mp4 /afterframe-solo/inbox/
+# Docker with the default data root
+install -m 644 sample/Test.S01E01.mp4 solo-data/inbox/
+```
+
+Look for one short. Switch back to automatic transcription and selection before trying a full episode. **Episode queue → episode** shows the processing time of the successful attempt and the average per short. This excludes the stable-file wait, queue time and any previous failed attempts. It includes first-use model downloads during processing. Open a short for its individual render and verification time. The activity log records audio, transcription, scene scoring and rendering milestones. All shorts from an episode appear together after verification. The time per short is most useful after two or three representative episodes with cached models.
+
+**System** also controls the cut length range, maximum count, score threshold, burned-in captions and on-screen label. Changes take effect when the next job starts. Short padding around speech can add up to 0.37 seconds. Narrow duration ranges may produce no qualifying scenes. If this happens, widen the range and retry. Existing MP4s stay unchanged.
+
+## Resource selection
+
+| Task | Automatic behavior |
+| --- | --- |
+| CPU and memory | Reads CPU affinity, /proc/meminfo and cgroup v2 ceilings. Uses the smaller effective limits. These are scheduling estimates, not hard reservations. |
+| Transcription | Picks the NVIDIA GPU with the most free VRAM when usable. Uses Whisper Turbo with roughly 4.8 GiB free, Small with about 2.1 GiB, or CPU INT8 Tiny, Base or Small according to resources. A failed CUDA child is retried on CPU. The child exits to free memory before ranking. |
+| Ranking | Chooses a Qwen2.5 1.5B, 3B or 7B model according to resource headroom. A 6 GB RTX 2060 with 32 GB of system RAM normally selects 3B. Local Ollama manages its own GPU offload. Solo requests model unload after ranking. On low memory or when Ollama cannot be reached it uses dialogue rules and excerpts. This fallback scores punctuation, exchanges, vocabulary and endings. It does not have the same contextual understanding as a language model. |
+| Rendering | Performs an actual H.264 encode probe. Tries NVIDIA NVENC, available VAAPI render nodes such as Intel or AMD, then CPU x264. Retries failed hardware renders in software. |
+
+GPU support depends on what Linux, the runtime and installed drivers expose. Whisper acceleration here uses NVIDIA CUDA. Intel and AMD can assist with encoding when their drivers support H.264. GPU temperature and utilization telemetry use nvidia-smi. Solo does not pool GPU memory or require every resource to be busy.
+
+**Initial environment settings** include CPU_ONLY=1, WHISPER_MODEL=tiny, LLM_MODEL=qwen2.5:3b, MIN_SCORE=65 and AUTO_PULL=0. RANKING=auto permits fallback, RANKING=ollama requires the language model and RANKING=lightweight avoids Ollama calls. AUTO_PULL controls Ollama downloads. Whisper still needs its weights on first use. Once saved, dashboard preferences in state/processing.json take precedence over model and scoring defaults. If you need strict AI-only metadata, use RANKING=ollama and check the selected model first.
+
+## Diagnostics
+
+Use **Download diagnostics** to get recent structured events and hardware details. It omits free-form error details, OAuth payloads and transcripts. Raw logs may contain private paths. Review before sharing. Journals in state rotate at approximately 2 MB per file, with four backups per service. Check native startup failures with:
+
+```sh
+journalctl -u afterframe-solo-controller -u afterframe-solo-dashboard -n 100 --no-pager
+```
+
+Fix the reported problem and use **Retry episode**. Completed transcripts and plans are reused. Keep state and work together across upgrades. Renaming or modifying a source creates a new job. If the upload response is lost, check YouTube Studio before touching the .pending receipt in state/uploads. With the dashboard stopped, rename it to .sent if the upload exists. Only remove the pending marker if the clip definitely did not upload.
+
+## YouTube settings and offline exports
+
+**YouTube** stores default visibility, audience, category, language, tags, license, notifications and description footer on this server. Visibility starts private. Choose the audience that fits each video. Only choose Creative Commons if you have the right to grant that license. **Shorts library → short** allows title, description and metadata edits. Save a draft to keep its settings independent of future default changes. Edits do not change words already rendered into the video.
+
+**Studio ZIP** downloads the MP4, plain-text title and description, a settings JSON file, and the preview and SRT captions when available. Extract the ZIP and use YouTube Studio to upload the MP4 and enter the metadata yourself. Studio does not import the JSON directly. The preview is a local reference still. If captions are burned in, uploading a second caption track can duplicate text. Studio exports work without Google credentials. Files you upload independently in Studio do not have a Solo upload receipt.
+
+## Optional connection for one-at-a-time uploads
+
+1. Enable YouTube Data API v3 in Google Cloud, configure the OAuth consent screen and add your account as a test user if needed. Create a **Web application** OAuth client. Register exactly `http://127.0.0.1:8787/youtube/callback` for the default SSH tunnel. Use this same origin to open Solo. For an HTTPS proxy, set YOUTUBE_CALLBACK to the public HTTPS origin plus /youtube/callback and register that URL instead. Disable query logging for the callback and allow enough time for a complete video transfer.
+2. Securely transfer the downloaded client JSON to the server. In a native guest run the first command below as root. For Docker use the second as the owner of the secrets directory, adjusting the path and app IDs if needed. File permissions must allow the dashboard to read the file and write private tokens to its directory.
+
+```sh
+# Native Debian
+install -o afterframe-solo -g afterframe-solo -m 600 client_secret.json /var/lib/afterframe-solo/secrets/client_secret.json
+# Docker when installed as the current non-root user
+install -m 600 client_secret.json solo-data/secrets/client_secret.json
+```
+
+3. Reload **YouTube**, click **Connect YouTube**, select your channel and grant read-only channel and upload permissions. Confirm the verified name and ID. **Check channel** rechecks credentials. **Disconnect** deletes the local token. To revoke access at Google, use your Google account permissions page. Protect the secrets folder, dashboard password and backups. Any dashboard administrator can authorize a manual transfer.
+4. Save the settings and open one short. Choose **Review upload**, check the channel, visibility and audience, confirm you have publishing rights, then click **Upload this short**. This sends that single MP4 and its metadata. Private uploads still send data to Google. This path does not send the SRT or preview. Check YouTube Studio for processing, restrictions and final visibility. Google may restrict uploads to private for unaudited API projects. Testing-mode refresh tokens can expire.
+5. The first transfer binds the local receipt ledger to one channel. A .pending marker blocks resending that clip after an uncertain transfer. Check Studio before changing it. The controller never scans for uploads or uses Google credentials. Legacy UPLOAD_MODE, ALL_SOURCES_CLEARED and interval values have no effect.
+
+## Upgrade from Solo 0.4 or 0.5
+
+Stop both old services first, particularly if uploads were enabled. Back up the data directories, settings and credentials. Install from a clean extracted directory. For Docker keep the same absolute ROOT, APP_UID and APP_GID. For Debian remove any old controller LoadCredential override for YouTube and run the installer again. Use the new dashboard setup for the optional connection. Old output and receipt files stay readable. Old clips may lack timings. Leave the Cluster installation separate.
+
+## Tests
+
+Run `SMOKE=1 python3 -m unittest -v` in a Python environment with the dependencies from requirements.txt, httpx, FFmpeg and DejaVu fonts. Tests mock speech and Google services and use a real synthetic render. No user media or live upload is required.

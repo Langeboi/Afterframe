@@ -1,0 +1,169 @@
+"""Both editions use temporary media, mocked credentials and a fake YouTube client."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import autopilot as ap
+import dashboard as d
+import edition
+import preferences as prefs
+import worker
+import youtube
+from common import write, read
+from test_pipeline import dialogue
+
+
+class Publishing(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root=Path(tmp.name)
+        self.state=root/"state"
+        self.out=root/"finished"
+        self.inbox=root/"inbox"
+        for path in (self.state,self.out,self.inbox,root/"credentials"):
+            path.mkdir()
+        self.enterContext(patch.multiple(d,STATE=self.state,OUT=self.out,INBOX=self.inbox))
+        self.enterContext(patch.object(youtube,"DIRECTORY",root/"credentials"))
+        self.enterContext(patch.object(edition,"RELEASE",True))
+        self.verify=self.enterContext(patch.object(youtube,"verify"))
+        self.send=self.enterContext(patch.object(youtube,"upload",return_value="test-video"))
+        write(youtube.DIRECTORY/"token.json",{})
+        write(youtube.DIRECTORY/"verified.json",dict(id="channel",name="A"))
+        defaults=dict(prefs.DEFAULTS,privacy="public",audience="general")
+        write(self.state/"youtube.json",defaults)
+        self.policy=dict(enabled=True,confirm=True,rights=True,interval=300,channel="channel",defaults=defaults)
+
+    def enable(self):
+        ap.enable(self.state,self.inbox,self.policy)
+
+    def finish(self,key="b"*20,count=1):
+        path=self.out/key
+        path.mkdir()
+        session=ap.configuration(self.state).get("session")
+        write(self.state/f"{key}.json",dict(session=session))
+        clips=[]
+        for i in range(count):
+            name=f"{i}.mp4"
+            (path/name).write_bytes(b"synthetic")
+            clips.append(dict(title="A scene",description="Test",file=name,start=0,end=42,
+                              genre="Comedy",series="Series S01E02",tags=["One tag"]))
+        write(path/"episode.json",dict(session=session,source="Show.mp4",clips=clips))
+
+    def run_scheduler(self):
+        ap.run_once(self.state,self.out,d.clip_file)
+
+    def test_test_build_locked_with_saved_release_state(self):
+        self.enable()
+        self.finish()
+        with patch.object(edition,"RELEASE",False),patch.dict("os.environ",UPLOAD_MODE="public"):
+            self.assertFalse(ap.status(self.state)["enabled"])
+            self.assertFalse(ap.status(self.state)["available"])
+            with self.assertRaises(prefs.Invalid):
+                self.enable()
+            self.run_scheduler()
+            self.assertEqual(d.mutate({"op":"autopilot"},self.policy).status_code,400)
+            self.send.assert_not_called()
+
+    def test_activation_checks(self):
+        for changed in [dict(confirm=False),dict(rights=False),dict(channel="other"),dict(interval=0),
+                        dict(defaults=dict(self.policy["defaults"],privacy="private"))]:
+            with self.assertRaises(prefs.Invalid):
+                ap.enable(self.state,self.inbox,dict(self.policy,**changed))
+        self.assertFalse(ap.status(self.state)["enabled"])
+        self.verify.assert_not_called()
+
+    def test_new_only(self):
+        old=self.inbox/"old.mp4"
+        old.touch()
+        self.finish("a"*20)
+        self.enable()
+        old.write_bytes(b"later")
+        self.assertIsNone(ap.admission(self.state,old))
+        test=self.inbox/"renamed.mp4"
+        test.write_bytes(Path("sample/Test.S01E01.mp4").read_bytes())
+        fresh=self.inbox/"new.mp4"
+        fresh.touch()
+        config=ap.configuration(self.state)
+        config["started"]-=2_000_000_000
+        write(self.state/"autopilot.json",config)
+        self.assertIsNone(ap.admission(self.state,test))
+        self.assertEqual(ap.admission(self.state,fresh),config["session"])
+        self.run_scheduler()
+        self.send.assert_not_called()
+        self.finish()
+        ap.disable(self.state)
+        self.enable()
+        self.run_scheduler()
+        self.send.assert_not_called()
+
+    def test_public_interval_and_metadata(self):
+        self.enable()
+        self.finish(count=2)
+        self.run_scheduler()
+        self.run_scheduler()
+        self.send.assert_called_once()
+        data=self.send.call_args.args[2]
+        self.assertEqual((data["privacy"],data["category"]),("public","23"))
+        self.assertEqual(data["tags"],"Series, Comedy, One tag")
+        config=ap.configuration(self.state)
+        with patch("time.time",return_value=config["next_at"]+1):
+            self.run_scheduler()
+            self.run_scheduler()
+        self.assertEqual(self.send.call_count,2)
+        self.assertEqual(len(list((self.state/"uploads").glob("*.sent"))),2)
+
+    def test_individual_hold(self):
+        self.enable()
+        self.finish()
+        key="b"*20
+        clip=d.clip_file(key,1)[1]
+        self.assertEqual(d.episode(key,None,{})["clips"][0]["status"],"Scheduled")
+        prefs.save_draft(self.state,key,1,prefs.draft(self.state,key,1,clip))
+        self.assertEqual(d.episode(key,None,{})["clips"][0]["status"],"Local")
+        self.run_scheduler()
+        self.send.assert_not_called()
+
+    def test_unknown_completion(self):
+        self.enable()
+        self.finish(count=2)
+        self.send.side_effect=TimeoutError
+        self.run_scheduler()
+        self.run_scheduler()
+        self.send.assert_called_once()
+        self.assertFalse(ap.status(self.state)["enabled"])
+        with self.assertRaises(prefs.Invalid):
+            self.enable()
+
+    def test_channel_change(self):
+        self.enable()
+        self.finish()
+        write(youtube.DIRECTORY/"verified.json",dict(id="another"))
+        self.run_scheduler()
+        self.send.assert_not_called()
+        self.assertFalse(ap.status(self.state)["enabled"])
+
+    def test_generated_metadata(self):
+        def judge(rows,choices):
+            return [dict(id=0,score=97,title="Hello",description="A joke",genre="Comedy",tags=["comedy","#fun"])]
+        pick=worker.select(dialogue(),42,judge)[0]
+        self.assertEqual(pick["genre"],"Comedy")
+        self.assertEqual(pick["tags"],["comedy","fun"])
+
+    def test_baseline_covers_nested_network_library(self):
+        tv=self.state.parent/"tv"
+        movies=self.state.parent/"films"
+        movies.mkdir()
+        (tv/"Show"/"Season 1").mkdir(parents=True)
+        existing=tv/"Show"/"Season 1"/"S01E01.mp4"
+        existing.touch()
+        with patch.dict("os.environ",TV_ROOT=str(tv),MOVIE_ROOT=str(movies)):
+            self.enable()
+            existing.write_bytes(b"finished copying")
+            cfg=ap.configuration(self.state)
+            cfg["started"]=1
+            write(self.state/"autopilot.json",cfg)
+            self.assertIsNone(ap.admission(self.state,existing,self.inbox))
+            (movies/"New (2025).mp4").touch()
+            self.assertEqual(ap.admission(self.state,movies/"New (2025).mp4",self.inbox),cfg["session"])

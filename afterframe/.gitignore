@@ -1,0 +1,10 @@
+.env
+*.env
+*.json
+__pycache__/
+.venv/
+
+!native/controller.env
+!native/worker.env
+!native/speech.env
+!native/ranker.env

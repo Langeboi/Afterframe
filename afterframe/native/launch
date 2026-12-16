@@ -1,0 +1,49 @@
+#!/bin/bash
+set -euo pipefail
+cd /opt/afterframe
+export PATH=/opt/afterframe/venv/bin:/usr/bin:/bin
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+case "$1" in
+dashboard)
+    exec uvicorn dashboard:app --no-access-log --host "$DASHBOARD_BIND" --port "$DASHBOARD_PORT" ;;
+controller|check-controller)
+    if [[ -n ${CREDENTIALS_DIRECTORY:-} ]]; then
+        export YOUTUBE_TOKEN_FILE="$CREDENTIALS_DIRECTORY/youtube"
+    fi
+    case "${AF_ENCODER:-auto}" in
+      auto)
+        intel=()
+        for device in /dev/dri/renderD*; do
+            vendor=/sys/class/drm/${device##*/}/device/vendor
+            if [[ -c $device && -r $vendor && $(cat "$vendor") == 0x8086 ]]; then intel+=("$device"); fi
+        done
+        if [[ ${#intel[@]} == 1 ]]; then
+            export LIBVA_DRIVER_NAME=iHD VAAPI_DEVICE="${intel[0]}"
+            if python preflight.py; then
+                checked=1
+            else
+                echo "Intel encoder test failed. Checking software encoding." >&2
+                unset VAAPI_DEVICE
+            fi
+        else
+            echo "No unique Intel render node. Using CPU. Set AF_ENCODER to select a device." >&2
+        fi ;;
+      cpu) unset VAAPI_DEVICE ;;
+      /dev/dri/renderD[0-9]*) export VAAPI_DEVICE="$AF_ENCODER" LIBVA_DRIVER_NAME=iHD ;;
+      *) echo "Invalid AF_ENCODER" >&2; exit 1 ;;
+    esac
+    if [[ -z ${checked:-} ]]; then python preflight.py; fi
+    if [[ $1 == controller ]]; then exec python controller.py; fi ;;
+ranker|check-ranker)
+    mountpoint -q "$EXCHANGE" || { echo "Mount the NAS exchange first." >&2; exit 1; }
+    if [[ $1 == check-ranker ]]; then exec python preflight.py; fi
+    exec python worker.py ;;
+speech|check-speech|worker|check-worker)
+    [[ -n ${CUDA_VISIBLE_DEVICES:-} ]] || { echo "Set CUDA_VISIBLE_DEVICES to the speech GPU UUID." >&2; exit 1; }
+    mountpoint -q "$EXCHANGE" || { echo "Mount the NAS exchange first." >&2; exit 1; }
+    lib=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia
+    export LD_LIBRARY_PATH="$lib/cublas/lib:$lib/cudnn/lib:${LD_LIBRARY_PATH:-}"
+    if [[ $1 == check-* ]]; then exec python preflight.py; fi
+    exec python worker.py ;;
+*) exit 2 ;;
+esac

@@ -1,0 +1,52 @@
+name: afterframe-compute
+services:
+  ollama:
+    image: ollama/ollama:0.11.10
+    restart: unless-stopped
+    volumes:
+      - llm:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${LLM_GPU:?Set LLM_GPU to the 3080 UUID}"]
+              capabilities: [gpu]
+  pull:
+    image: ollama/ollama:0.11.10
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      MODEL: "${LLM_MODEL:-qwen2.5:7b}"
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ['until ollama list >/dev/null 2>&1; do sleep 3; done; ollama pull "$$MODEL"']
+  analyzer:
+    build:
+      context: .
+      target: analyzer
+    restart: unless-stopped
+    user: "${APP_UID:-568}:${APP_GID:-568}"
+    depends_on:
+      pull:
+        condition: service_completed_successfully
+    environment:
+      LLM_MODEL: "${LLM_MODEL:-qwen2.5:7b}"
+      WHISPER_MODEL: "${WHISPER_MODEL:-turbo}"
+      MIN_SCORE: "${MIN_SCORE:-65}"
+    volumes:
+      - type: bind
+        source: ${EXCHANGE_PATH:?Mount the NAS exchange first}
+        target: /exchange
+        bind:
+          create_host_path: false
+      - ${CACHE_PATH:?Set local model cache path}:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${SPEECH_GPU:?Set SPEECH_GPU to the 2060 UUID}"]
+              capabilities: [gpu]
+volumes:
+  llm:

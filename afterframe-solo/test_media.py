@@ -1,0 +1,164 @@
+"""No network or model calls. Synthetic tracks exercise the actual FFmpeg path."""
+from pathlib import Path
+import tempfile
+import os
+import unittest
+from unittest.mock import patch
+import subprocess
+
+from common import read,write
+from render import FF,probe
+import controller as c
+import dashboard as d
+import media
+import subtitles
+import worker
+from test_pipeline import dialogue,judge
+
+
+def lines():
+    text=dialogue()
+    blocks=[]
+    for i in range(0,len(text),8):
+        chunk=text[i:i+8]
+        blocks.append(f"{i//8+1}\n00:00:{int(chunk[0][0]):02},000 --> 00:00:{int(chunk[0][0])+3:02},990\n"+
+                      " ".join(w[2] for w in chunk)+"\n")
+    return "\n".join(blocks)
+
+
+class Media(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root=Path(tmp.name)
+        self.tv=root/"tv"
+        self.movies=root/"movies"
+        self.tv.mkdir()
+        self.movies.mkdir()
+        env=dict(TV_ROOT=str(self.tv),MOVIE_ROOT=str(self.movies),LIBRARY_SCAN_SECONDS="0",
+                 SETTLE_SECONDS="0",SUBTITLE_LANGUAGE="auto",UPLOAD_MODE="off")
+        self.enterContext(patch.dict(os.environ,env))
+        paths={}
+        for name in ["INBOX","STATE","EXCHANGE","OUT"]:
+            paths[name]=root/name
+            paths[name].mkdir()
+        for module in (c,d):
+            self.enterContext(patch.multiple(module,**paths))
+        self.enterContext(patch.object(d,"PAUSES",{}))
+        if hasattr(worker,"SETTINGS"):
+            self.enterContext(patch.dict(worker.SETTINGS,clear=True))
+
+    def test_priority_and_identity(self):
+        for folder in ["A/Season 1","B/Season 1"]:
+            base=self.tv/folder
+            base.mkdir(parents=True)
+            file=base/"S01E02.mkv"
+            file.touch()
+            os.utime(file,(10000,10000))
+        (self.tv/"A/Season 1/S01E02.nfo").write_text("<aired>2026-03-20</aired>")
+        for y in (2014,2025):
+            (self.movies/f"Film ({y}).1080p.mkv").touch()
+        (self.movies/"extras").mkdir()
+        (self.movies/"extras"/"Trailer.mp4").touch()
+        (self.movies/"link.mp4").symlink_to(self.movies/"Film (2014).1080p.mkv")
+        (self.movies/"Outside").symlink_to(self.tv,target_is_directory=True)
+        result=list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE))
+        self.assertEqual(len(result),4)
+        self.assertEqual([x[2]["label"] for x in result],["A S01E02","Film (2025)","Film (2014)","B S01E02"])
+        self.assertEqual(len({x[1] for x in result}),4)
+        import json
+        self.assertEqual([j["key"] for j in json.loads(d.snapshot(None).body)["jobs"]],[x[1] for x in result])
+
+    def test_settle_and_outage(self):
+        self.movies.rmdir()
+        source=self.tv/"Show.S03E12.mkv"
+        source.touch()
+        seen={}
+        with patch.dict(os.environ,SETTLE_SECONDS="90"):
+            self.assertFalse(list(media.queue(c.INBOX,c.STATE,seen,c.EXCHANGE)))
+            seen[c.identity(source)]-=95
+            self.assertEqual(len(list(media.queue(c.INBOX,c.STATE,seen,c.EXCHANGE))),1)
+            source.write_bytes(b"file changed")
+            self.assertFalse(list(media.queue(c.INBOX,c.STATE,seen,c.EXCHANGE)))
+            self.assertEqual(read(c.STATE/"media-index.json")["roots"][-1]["errors"],1)
+            with self.assertRaises(OSError):
+                media.discover(c.INBOX,strict=True)
+
+    def test_filter_and_language(self):
+        source=self.tv/"Example.S01E01.mp4"
+        source.touch()
+        for suffix in ("en.forced","en.commentary","da","en","en.sdh"):
+            source.with_suffix("."+suffix+".srt").write_text(lines() if suffix!="en" else "invalid")
+        tracks=subtitles.candidates(source,[],"eng")
+        self.assertEqual(len(tracks),2)
+        with patch.dict(os.environ,SUBTITLE_LANGUAGE="en"):
+            words,kind=subtitles.reuse(source,{},45,"test")
+            self.assertTrue(words)
+            self.assertEqual(kind,"Sidecar · en")
+        with patch.dict(os.environ,SUBTITLE_LANGUAGE="off"):
+            self.assertEqual(subtitles.reuse(source,{},45,"test"),(None,"Whisper"))
+        self.assertEqual(subtitles.reuse(source,{},2700,"test"),(None,"Whisper"))
+
+    def test_embedded(self):
+        sub=self.tv/"unrelated.srt"
+        sub.write_text(lines())
+        src=self.movies/"Clock (2025).mkv"
+        subprocess.run(FF+["-f","lavfi","-i","color=size=64x64:rate=1:duration=45","-i",str(sub),
+            "-map","0:v","-map","1:s","-metadata:s:s:0","language=eng","-c:s","srt",str(src)],check=True)
+        words,method=subtitles.reuse(src,probe(src),45,"test")
+        self.assertEqual(method,"Embedded · en")
+        self.assertEqual(words[0][2],"I")
+        self.assertTrue(all(x[1]<=y[0] for x,y in zip(words,words[1:])))
+
+    @unittest.skipUnless(os.getenv("SMOKE"),"set SMOKE=1 to run FFmpeg")
+    def test_movie_subtitle_render(self):
+        source=self.movies/"Clock (2025).mp4"
+        subprocess.run(FF+["-f","lavfi","-i","color=size=480x270:rate=24:duration=45",
+             "-f","lavfi","-i","sine=frequency=300:duration=45","-c:v","libx264","-c:a","aac",str(source)],check=True)
+        source.with_suffix(".en.srt").write_text(lines())
+        key=c.identity(source)
+        job=c.EXCHANGE/key
+        if hasattr(worker,"run_speech"):
+            self.enterContext(patch.dict(worker.PROFILE,encoder="x264",speech="tiny",device="cpu"))
+            self.enterContext(patch.object(worker,"run_speech",side_effect=AssertionError))
+            self.enterContext(patch.dict(os.environ,RANKING="lightweight"))
+        else:
+            self.enterContext(patch.object(worker,"transcribe",side_effect=AssertionError))
+            self.enterContext(patch.object(worker,"ask",side_effect=judge))
+        c.tick({})
+        self.assertFalse((job/"speech.flac").exists())
+        self.assertEqual(read(job/"request.json")["transcript"],"Sidecar · en")
+        if hasattr(worker,"scan"):
+            self.assertFalse(worker.ready(job,"speech"))
+            self.assertTrue(worker.ready(job,"ranker"))
+            worker.scan("ranker",c.EXCHANGE)
+            c.tick({})
+        manifest=read(c.OUT/key/"episode.json")
+        self.assertEqual(manifest["media"]["kind"],"movie")
+        self.assertIn("Clock (2025)",manifest["clips"][0]["title"])
+        self.assertTrue((job/"done.json").is_file())
+
+    def test_bad_input_records_error_and_moves_on(self):
+        bad=self.movies/"Broken (2026).mp4"
+        bad.touch()
+        with patch.object(c,"process",side_effect=ValueError("test")) as process:
+            c.tick({})
+            c.tick({})
+        self.assertEqual(process.call_count,1)
+        self.assertTrue((c.STATE/f"{c.identity(bad)}.error.json").is_file())
+
+    def test_undated_episode_order(self):
+        latest=self.tv/"Show.S02E10.mkv"
+        latest.touch()
+        os.utime(latest,(1234,1234))
+        (self.tv/"Show.S01E03.mkv").touch()
+        queued=list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE))
+        self.assertEqual(queued[0][0],latest)
+
+    def test_pacing_rules(self):
+        dense=dialogue()
+        self.assertIsNotNone(worker.pacing(dense))
+        paused=[[a+(2 if a>1 else 0),b+(2 if a>1 else 0),word] for a,b,word in dense]
+        self.assertIsNone(worker.pacing(paused))
+        paused=[[a+(4 if a>12 else 0),b+(4 if a>12 else 0),word] for a,b,word in dense]
+        self.assertIsNone(worker.pacing(paused))

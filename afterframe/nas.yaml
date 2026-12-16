@@ -1,0 +1,40 @@
+name: afterframe-nas
+services:
+  controller:
+    build:
+      context: .
+      target: controller
+    image: afterframe-controller:local
+    restart: unless-stopped
+    user: "${APP_UID:-568}:${APP_GID:-568}"
+    environment:
+      SUBTITLE_LANGUAGE: "${SUBTITLE_LANGUAGE:-auto}"
+      LIBRARY_SCAN_SECONDS: "${LIBRARY_SCAN_SECONDS:-30}"
+      SETTLE_SECONDS: "${SETTLE_SECONDS:-90}"
+      UPLOAD_MODE: "${UPLOAD_MODE:-off}"
+      CHANNEL_ID: "${CHANNEL_ID:-}"
+      MADE_FOR_KIDS: "${MADE_FOR_KIDS:-}"
+      ALL_SOURCES_CLEARED: "${ALL_SOURCES_CLEARED:-no}"
+      UPLOAD_INTERVAL_SECONDS: "${UPLOAD_INTERVAL_SECONDS:-18000}"
+    volumes:
+      - ${ROOT:?Set ROOT}/inbox:/inbox:ro
+      - ${ROOT}/exchange:/exchange
+      - ${ROOT}/finished:/finished
+      - ${ROOT}/state:/state
+      - ${ROOT}/secrets:/secrets:ro
+  dashboard:
+    build:
+      context: .
+      target: dashboard
+    restart: unless-stopped
+    user: "${APP_UID:-568}:${APP_GID:-568}"
+    ports:
+      - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8787}:8787"
+    environment:
+      UPLOAD_MODE: "${UPLOAD_MODE:-off}"
+    volumes:
+      - ${ROOT}/inbox:/inbox:ro
+      - ${ROOT}/exchange:/exchange
+      - ${ROOT}/finished:/finished:ro
+      - ${ROOT}/state:/state
+      - ${ROOT}/dashboard-auth:/auth:ro

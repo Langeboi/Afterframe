@@ -1,0 +1,5 @@
+*
+!*.py
+!youtube-requirements.txt
+!web/**
+!requirements.txt

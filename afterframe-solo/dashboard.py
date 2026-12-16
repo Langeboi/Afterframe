@@ -1,0 +1,396 @@
+"""Authenticated Solo dashboard and optional release-only scheduler."""
+import threading
+import edition
+import autopilot
+import preferences as prefs
+import youtube
+import delivery
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import RedirectResponse
+import media
+import base64
+from contextlib import asynccontextmanager
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.routing import Route
+
+from common import EXCHANGE, read, write
+from controller import INBOX, OUT, STATE, identity
+import telemetry as t
+
+PASSWORD = Path(os.getenv("DASHBOARD_PASSWORD_FILE","/auth/password"))
+KEY = re.compile("[0-9a-f]{20}")
+ASSETS = Path(__file__).with_name("web")
+PAUSES = {"processing": EXCHANGE/"processing.pause"}
+
+
+@asynccontextmanager
+async def startup(app):
+    t.start("dashboard")
+    if not PASSWORD.is_file():
+        t.event("Set dashboard password to enable access", level="warn")
+    stop=threading.Event()
+    thread=None
+    if edition.RELEASE:
+        thread=threading.Thread(target=autopilot.monitor,args=(stop,STATE,OUT,clip_file),daemon=True)
+        thread.start()
+    elif (STATE/"autopilot.json").exists():
+        autopilot.disable(STATE)
+    try:
+        yield
+    finally:
+        stop.set()
+        if thread:
+            thread.join(timeout=2)
+
+
+def load(path, default=None):
+    try:
+        if path.is_symlink() or path.stat().st_size > 1_000_000:
+            return default
+        return read(path)
+    except (OSError, ValueError):
+        return default
+
+
+def modified(path):
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
+def hosts():
+    pulse=load(STATE/"controller.pulse") or {}
+    pulse["online"]=abs(time.time()-pulse.get("ts",0))<45
+    return {"controller":pulse}
+
+
+def episode(key, source, nodes, indexed=None, config=None):
+    job = EXCHANGE/key
+    local = STATE/f"{key}.json"
+    failure = STATE/f"{key}.error.json"
+    manifest = OUT/key/"episode.json"
+    info = load(local, {})
+    heading = source or info.get("file", key)
+    item = dict(key=key, source=heading, poster=(STATE/"thumbnails"/f"{key}-0.jpg").is_file(), duration=info.get("duration"), clips=[],
+                ts=modified(local) or 0)
+    fields=("kind","label","origin","date","basis","priority","transcript")
+    item.update({k:v for k,v in {**(indexed or {}),**info}.items() if k in fields})
+    if indexed and not info:
+        item["ts"]=indexed["modified"]
+    active = next((h for h in nodes.values() if h["online"] and h.get("job")==key), None)
+    if manifest.is_file():
+        details = load(manifest)
+        if not details:
+            return dict(item, stage="Failed", reason="Unreadable episode manifest")
+        item.update({k:v for k,v in details.get("media",{}).items() if k in fields})
+        item.update(stage="Complete", elapsed_s=details.get("elapsed_s"), ts=modified(manifest), source=details["source"])
+        if config is None:
+            config=autopilot.configuration(STATE)
+        for i, clip in enumerate(details["clips"], 1):
+            ledger = STATE/"uploads"/f"{key}-{i}"
+            status = "Uploaded" if ledger.with_suffix(".sent").exists() else (
+                "Check Studio" if ledger.with_suffix(".pending").exists() else "Local")
+            if status=="Local" and autopilot.eligible(STATE,config,key,details,i):
+                status="Scheduled"
+            item["clips"].append(dict(index=i, genre=clip.get("genre"), poster=(STATE/"thumbnails"/f"{key}-{i}.jpg").is_file(), **prefs.draft(STATE,key,i,clip),
+                                      render_s=clip.get("render_s"),seconds=clip["end"]-clip["start"], status=status))
+    elif failure.exists() or (job/"analysis-error.json").exists():
+        issue = failure if failure.exists() else job/"analysis-error.json"
+        value = load(issue, "See service logs")
+        item.update(stage="Failed", reason=str(value.get("reason") if isinstance(value,dict) else value)[:800],
+                    ts=modified(issue), retry=bool(source))
+    elif active:
+        item.update(stage=active["stage"], ts=active["since"], active=True,
+                    clip=active.get("clip"), total=active.get("total"))
+    elif (job/"done.json").exists():
+        item.update(stage="Archived")
+    elif not source:
+        item.update(stage="Source missing")
+    else:
+        item.update(stage="Waiting")
+        for marker, label in (("plan", "Render queued"), ("words", "Ranking queued"), ("request","Analysis queued")):
+            path = job/f"{marker}.json"
+            if path.exists():
+                item.update(stage=label, ts=modified(path))
+                break
+    return item
+
+
+def snapshot(request):
+    nodes = hosts()
+    keys = {p.name[:20]:None for p in STATE.glob("*.json") if KEY.fullmatch(p.name.split(".")[0])}
+    keys.update({p.parent.name:None for p in OUT.glob("*/episode.json") if KEY.fullmatch(p.parent.name)})
+    catalog=media.catalog(INBOX,STATE)
+    entries=catalog["items"]
+    keys.update({key:Path(row["relative"]).name for key,row in entries.items() if KEY.fullmatch(key)})
+    config=autopilot.configuration(STATE)
+    jobs = [episode(k,v,nodes,entries.get(k),config) for k,v in keys.items()]
+    jobs.sort(key=media.dashboard_order)
+    current=settings()
+    return JSONResponse(dict(nodes=nodes, jobs=jobs, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
+                             pending=any((STATE/"uploads").glob("*.pending")),
+                             mode="autopilot" if current["autopilot"]["enabled"] else "manual", settings=current, now=time.time()))
+
+
+def entries():
+    # Keep reads bounded even with a long-running installation.
+    rows = []
+    for role, base in (("controller",STATE), ("dashboard",STATE)):
+        recent = []
+        for suffix in ("",".1"):
+            path = base/(role+".jsonl"+suffix)
+            if path.is_symlink():
+                continue
+            try:
+                with path.open("rb") as f:
+                    f.seek(max(0, os.fstat(f.fileno()).st_size-512_000))
+                    lines = f.readlines()
+            except FileNotFoundError:
+                continue
+            for line in reversed(lines):
+                try:
+                    row = json.loads(line)
+                    if isinstance(row,dict) and isinstance(row.get("ts"), (float,int)):
+                        row["role"] = role
+                        recent.append(row)
+                except ValueError:
+                    continue
+                if len(recent)>=1000:
+                    break
+            if len(recent)>=1000:
+                break
+        rows.extend(recent)
+    return sorted(rows, key=lambda e:-e["ts"])
+
+
+def logs(request):
+    return JSONResponse(entries())
+
+
+def diagnostics(request):
+    # Explicit allow list. In particular omit ffmpeg stderr, paths and free-form details.
+    allowed = set("ts role level message job stage elapsed_s trace error errno http exit duration_s size_bytes clip total clips words candidates suggestions offset_s attempt percent threshold version visibility gpu_metrics_unavailable ollama_offline".split())
+    events = [{k:v for k,v in row.items() if k in allowed} for row in entries()]
+    return JSONResponse({"version":"0.7", "generated":time.time(), "events":events,
+                         "nodes":{k:{a:b for a,b in v.items() if a in allowed or a in
+                                   ("online","since","free","disk_total","encoder","device","threads","speech","ranking","memory","available","gpu_name","gpu_free","gpu_total","utilization","temperature")}
+                                   for k,v in hosts().items()}},
+                        headers={"Content-Disposition":"attachment; filename=afterframe-diagnostics.json"})
+
+
+def preview(request):
+    key, n = request.path_params["key"], request.path_params["n"]
+    root = STATE/"thumbnails"
+    if not KEY.fullmatch(key) or not 0 <= n <= 10 or root.is_symlink():
+        return Response(status_code=404)
+    path = root/f"{key}-{n}.jpg"
+    if not path.is_file() or path.is_symlink():
+        return Response(status_code=404)
+    return FileResponse(path,media_type="image/jpeg")
+
+
+def clip_file(key,n):
+    if not KEY.fullmatch(key) or not 1<=n<=10:
+        return None
+    folder=OUT/key
+    if folder.is_symlink():
+        return None
+    clips=load(folder/"episode.json",{}).get("clips",[])
+    if n>len(clips):
+        return None
+    clip=clips[n-1]
+    path=folder/clip["file"]
+    if path.is_symlink() or path.parent!=folder or path.suffix!=".mp4" or not path.is_file():
+        return None
+    return path,clip
+
+
+def video(request):
+    key,n=request.path_params["key"],request.path_params["n"]
+    item=clip_file(key,n)
+    if not item:
+        return Response(status_code=404)
+    path,clip=item
+    if request.url.path.startswith("/export/"):
+        response=delivery.bundle(path,prefs.draft(STATE,key,n,clip),STATE/"thumbnails"/f"{key}-{n}.jpg",
+                                 EXCHANGE/key/"plan.json",key,n)
+        t.event("Studio package prepared",key,clip=n)
+        return response
+    return FileResponse(path,media_type="video/mp4")
+
+
+def settings():
+    return dict(autopilot=autopilot.status(STATE),processing=prefs.pipeline(STATE),youtube=prefs.defaults(STATE),
+                connection=youtube.connection(),categories=prefs.CATEGORIES,
+                models=prefs.MODELS,speech=prefs.SPEECH)
+
+
+def mutate(params,data):
+    op=params["op"]
+    if not youtube.LOCK.acquire(blocking=False):
+        return JSONResponse({"error":"A save or transfer is in progress."},409)
+    try:
+        if op in ("draft","upload") and "key" in params:
+            key,n=params["key"],params["n"]
+            item=clip_file(key,n)
+            if not item:
+                return Response(status_code=404)
+            path,clip=item
+            if op=="upload":
+                return JSONResponse(youtube.send_one(STATE,key,n,path,prefs.draft(STATE,key,n,clip),data))
+            if any((STATE/"uploads"/f"{key}-{n}.{ext}").exists() for ext in ("pending","sent")):
+                raise prefs.Invalid("This clip was already sent or needs checking in Studio.")
+            prefs.save_draft(STATE,key,n,data)
+            t.event("YouTube draft saved",key,clip=n)
+            return JSONResponse(prefs.draft(STATE,key,n,clip))
+        if "key" in params:
+            return Response(status_code=404)
+        if op=="autopilot":
+            if data.get("enabled") is False:
+                autopilot.disable(STATE)
+            elif data.get("enabled") is True:
+                autopilot.enable(STATE,INBOX,data)
+            else:
+                raise prefs.Invalid("Choose a publishing mode.")
+        elif op=="processing":
+            write(STATE/"processing.json",prefs.validate_pipeline(data))
+            t.event("Processing settings saved")
+        elif op=="youtube":
+            if autopilot.status(STATE)["enabled"]:
+                raise prefs.Invalid("Stop Autopilot before changing publishing defaults.")
+            write(STATE/"youtube.json",prefs.validate(data))
+            t.event("YouTube defaults saved")
+        elif op=="connect":
+            url,nonce=youtube.begin()
+            result=JSONResponse({"url":url})
+            result.set_cookie("af_oauth",nonce,httponly=True,samesite="lax",max_age=600,
+                              secure=youtube.CALLBACK.startswith("https:"),path="/youtube/callback")
+            return result
+        elif op=="verify":
+            youtube.verify(STATE)
+        elif op=="disconnect":
+            autopilot.disable(STATE)
+            youtube.disconnect()
+        else:
+            return Response(status_code=404)
+        return JSONResponse(settings())
+    except prefs.Invalid as exc:
+        return JSONResponse({"error":str(exc)},400)
+    except Exception as exc:
+        t.failure("Settings or YouTube request failed",exc,params.get("key"))
+        reason="Check YouTube Studio before trying again." if op=="upload" else "Check credentials, storage permissions and activity logs."
+        return JSONResponse({"error":reason},502)
+    finally:
+        youtube.LOCK.release()
+
+
+async def edit(request):
+    if request.headers.get("content-type","").split(";")[0]!="application/json":
+        return Response(status_code=415)
+    raw=bytearray()
+    async for chunk in request.stream():
+        if len(raw)+len(chunk)>48000:
+            return Response(status_code=413)
+        raw.extend(chunk)
+    try:
+        data=json.loads(raw)
+        if not isinstance(data,dict):
+            raise ValueError()
+    except (ValueError,RecursionError):
+        return Response(status_code=400)
+    return await run_in_threadpool(mutate,request.path_params,data)
+
+
+def callback(request):
+    status="failed"
+    try:
+        q=request.query_params
+        with youtube.LOCK:
+            youtube.finish(STATE,q.get("state"),request.cookies.get("af_oauth"),q.get("code"))
+            autopilot.disable(STATE)
+        status="connected"
+    except Exception as exc:
+        t.failure("YouTube authorization failed",exc)
+    response=RedirectResponse("/#youtube?oauth="+status,status_code=303)
+    if status=="connected":
+        response.delete_cookie("af_oauth",path="/youtube/callback")
+    return response
+
+
+def action(request):
+    name, value = request.path_params["name"], request.path_params["value"]
+    if name in PAUSES and value in ("pause","resume"):
+        if value=="pause":
+            write(PAUSES[name], True)
+        else:
+            PAUSES[name].unlink(missing_ok=True)
+        t.event(name.title()+(" paused" if value=="pause" else " resumed"))
+    elif name=="retry" and KEY.fullmatch(value):
+        if (OUT/value).exists() or (EXCHANGE/value).is_symlink():
+            return Response(status_code=409)
+        for marker in (STATE/f"{value}.error.json", EXCHANGE/value/"analysis-error.json"):
+            if marker.is_file():
+                marker.unlink()
+                t.event("Retry requested",value)
+                break
+        else:
+            return Response(status_code=409)
+    else:
+        return Response(status_code=404)
+    return Response(status_code=204)
+
+
+def icon(request):
+    return Response(status_code=204)
+
+
+def asset(request):
+    name = request.path_params.get("name","index.html")
+    if name not in ("index.html","app.js","settings.js","style.css"):
+        return Response(status_code=404)
+    return FileResponse(ASSETS/name)
+
+
+app = Starlette(lifespan=startup,routes=[
+    Route("/favicon.ico", icon), Route("/",asset), Route("/api/state",snapshot), Route("/api/logs",logs),
+    Route("/diagnostics",diagnostics), Route("/preview/{key}/{n:int}",preview), Route("/video/{key}/{n:int}",video),
+    Route("/export/{key}/{n:int}",video), Route("/youtube/callback",callback),
+    Route("/api/settings/{op}",edit,methods=["POST"]),
+    Route("/api/clip/{key}/{n:int}/{op}",edit,methods=["POST"]),
+    Route("/api/{name}/{value}",action,methods=["POST"]), Route("/{name}",asset)])
+
+
+async def access(request,call_next):
+    try:
+        password=PASSWORD.read_bytes().strip()
+    except OSError:
+        password=b""
+    if len(password)<16:
+        return Response("Set a dashboard password of 16 or more characters on the NAS.",503)
+    expected=b"Basic "+base64.b64encode(b"admin:"+password)
+    if not hmac.compare_digest(request.headers.get("authorization","").encode(),expected):
+        return Response(status_code=401,headers={"WWW-Authenticate":'Basic realm="Afterframe"'})
+    if request.method=="POST" and (request.headers.get("x-afterframe")!="console" or request.headers.get("sec-fetch-site","same-origin")!="same-origin"):
+        return Response(status_code=403)
+    try:
+        response=await call_next(request)
+    except Exception as exc:
+        t.failure("Dashboard request failed",exc)
+        return Response(status_code=500)
+    cache = "private, max-age=120" if request.url.path.startswith("/preview/") and response.status_code == 200 else "no-store"
+    response.headers.update({"Referrer-Policy":"no-referrer","Cache-Control":cache,"X-Content-Type-Options":"nosniff",
+                             "Content-Security-Policy":"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"})
+    return response
+
+
+app.add_middleware(BaseHTTPMiddleware, dispatch=access)

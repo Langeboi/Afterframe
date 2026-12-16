@@ -1,0 +1,232 @@
+'use strict';
+function secondsLabel(n){
+ return n<60?n.toFixed(1)+'s':Math.floor(n/60)+'m '+Math.floor(n%60)+'s';
+}
+function timing(j){
+ if(!j.elapsed_s||!j.clips.length)return '';
+ return '<p>Processing time · '+secondsLabel(j.elapsed_s)+' total · '+secondsLabel(j.elapsed_s/j.clips.length)+' per short on average</p>';
+}
+function field(name,label,value,kind='text',extra=''){
+ const attrs='name="'+name+'" '+extra;
+ let control;
+ if(kind==='check')return '<label class="check"><input type="checkbox" '+attrs+(value?' checked':'')+'>'+label+'</label>';
+ if(typeof kind==='object'){
+    const pairs=Array.isArray(kind)?kind.map(x=>[x,x==='auto'?'Automatic':x]):Object.entries(kind);
+    control='<select '+attrs+'>'+pairs.map(([v,text])=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+'>'+esc(text)+'</option>').join('')+'</select>';
+ }else if(kind==='textarea')control='<textarea rows="4" '+attrs+'>'+esc(value)+'</textarea>';
+ else control='<input type="'+kind+'" '+attrs+' value="'+esc(value)+'">';
+ return '<label class="field">'+label+control+'</label>';
+}
+function pair(...fields){return '<div class="pairs">'+fields.join('')+'</div>'}
+function ytFields(d){
+ return pair(field('privacy','Visibility',d.privacy,{private:'Private',unlisted:'Unlisted',public:'Public'}),
+   field('audience','Audience',d.audience,{'':'Choose before upload',general:'Not made for kids',kids:'Made for kids'}))+
+   pair(field('category','Category',d.category,'footer' in d?{...state.settings.categories,auto:'Automatic from genre'}:state.settings.categories),field('language','Language code',d.language,'text','placeholder="e.g. en or da"'))+
+   field('tags','Tags',d.tags,'text','placeholder="Separate tags with commas"')+
+   field('license','License',d.license,{youtube:'Standard YouTube license',creativeCommon:'Creative Commons Attribution'})+
+   field('notify','Notify subscribers',d.notify,'check');
+}
+function pipelineFields(d){
+ const s=state.settings;
+ const number=(k,l,min,max)=>field(k,l,d[k],'number','required min="'+min+'" max="'+max+'"');
+ return head('Local models')+'<div class="fields">'+
+ field('speech','Whisper transcription',d.speech,s.speech)+
+ pair(field('ranking','Scene selection',d.ranking,{auto:'Automatic',ollama:'Ollama required',lightweight:'Dialogue rules'}),
+ field('model','Qwen model',d.model,s.models))+
+ field('pull','Download missing Qwen models',d.pull,'check')+'</div>'+
+ head('Editing')+'<div class="fields">'+
+ pair(number('minimum','Minimum seconds',30,58),number('maximum','Maximum seconds',31,59))+
+ pair(number('score','Minimum score',0,100),number('limit','Shorts per video, up to',1,10))+
+ field('brand','On-screen label',d.brand,'text','required maxlength="24"')+
+ field('captions','Burn in word-by-word captions',d.captions,'check')+
+ '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>';
+}
+function connectionPanel(){
+ const con=state.settings.connection,ch=con.channel,oauth=new URLSearchParams(location.hash.split('?')[1]).get('oauth');
+ const feedback=oauth==='failed'?'<p class="bad">Connection failed. Check Activity logs and your redirect URI.</p>':'';
+ const button=(op,label,primary=false)=>'<button data-account="'+op+'" class="'+(primary?'primary':'')+'">'+label+'</button>';
+ return '<section class="panel" id="publishMode"></section><section class="panel">'+head('Channel',pill(ch.id?'Verified':'Local only',ch.id?'good':''))+
+ '<div class="fields">'+feedback+'<div class="channel"><span>'+icon('youtube',29)+'</span><div><h3>'+esc(ch.name||'No channel connected')+'</h3><small>'+esc(ch.id||'Studio exports are available offline.')+'</small></div></div>'+
+ (ch.checked?'<small>Verified '+esc(new Date(ch.checked*1000).toLocaleString())+'</small>':'')+
+
+ '<div class="line">'+(con.configured?button('connect',ch.id?'Reconnect':'Connect YouTube',!ch.id):'')+
+ (con.token?button('verify','Check channel')+button('disconnect','Disconnect'):'')+'</div>'+
+ '<output role="status" id="accountStatus"></output>'+
+ '<details '+(!con.configured&&!con.token?'open':'')+'><summary>Google account setup</summary>'+
+ '<ol><li>Enable YouTube Data API v3 in <a class="link" target="_blank" rel="noreferrer" href="https://console.cloud.google.com/apis/credentials">Google Cloud</a>. Create a Web application OAuth client.</li>'+
+ '<li>Register this exact redirect URI and open Solo on the same origin.<code>'+esc(con.callback)+'</code></li>'+
+ '<li>Save the downloaded JSON as <b>client_secret.json</b> in the server’s secrets folder. See the installation guide for permissions.</li>'+
+ '<li>Refresh this page, then connect and select your channel.</li></ol></details></div></section>'+
+ '<section class="panel">'+head('Local exports')+'<div class="fields"><p>Open a finished short to review its title, description and audience. Download the video and metadata as a Studio ZIP.</p>'+link('shorts','Open Shorts library')+'</div></section>';
+}
+function values(form){
+ return Object.fromEntries([...form.elements].filter(el=>el.name).map(el=>[el.name,
+ el.type==='checkbox'?el.checked:el.type==='number'?el.valueAsNumber:el.value]));
+}
+async function post(path,data={}){
+ const r=await fetch('/api/'+path,{method:'POST',headers:{'X-Afterframe':'console','Content-Type':'application/json'},body:JSON.stringify(data)});
+ const result=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(result.error||'Request failed ('+r.status+').');
+ return result;
+}
+function notice(el,text,err=false){
+ el.textContent=text;
+ el.className=err?'bad':'good';
+}
+function buildSettings(){
+ const yt=page==='youtube',d=state.settings.youtube;
+ const body=yt?head('Video defaults')+'<div class="fields">'+ytFields(d)+
+ field('footer','Description footer',d.footer,'textarea')+
+ '<small>Solo adds series and genre tags to your defaults. Save an individual draft to override them and keep the short manual.</small></div>':pipelineFields(state.settings.processing);
+ $('content').innerHTML='<div class="setup"><div id="health">'+(yt?connectionPanel():system())+'</div>'+
+ '<form class="panel" id="settingsForm">'+body+'<div class="save"><output role="status"></output><button class="primary">Save '+(yt?'defaults':'settings')+'</button></div></form></div>';
+ const form=$('settingsForm'),status=form.querySelector('output');
+ form.oninput=()=>{status.textContent='Unsaved changes';status.className='muted'};
+ form.onsubmit=async ev=>{
+    ev.preventDefault();
+    const btn=form.querySelector('button');
+    btn.disabled=true;
+    try{
+       state.settings=await post('settings/'+(yt?'youtube':'processing'),values(form));
+       notice(status,'Saved locally');
+       await update();
+    }catch(err){notice(status,err.message,true)}
+    finally{btn.disabled=false}
+ };
+ if(yt)$('health').onclick=async ev=>{
+   const op=ev.target.closest('button')?.dataset.account;
+   if(!op)return;
+   if(op==='autopilot'){
+     const a=state.settings.autopilot;
+     if(!a.enabled){
+        if(status.textContent==='Unsaved changes'){notice($('modeStatus'),'Save your defaults first.',true);return}
+        return reviewMode();
+     }
+     try{
+       state.settings=await post('settings/autopilot',{enabled:false});
+       refreshMode();
+       await update();
+     }catch(err){notice($('modeStatus'),err.message,true)}
+     return;
+   }
+   if(op==='connect'&&location.origin!==new URL(state.settings.connection.callback).origin){
+     notice($('accountStatus'),'Open Solo at the origin shown in the redirect URI.',true);return;
+   }
+   if(op==='connect'&&status.textContent==='Unsaved changes'&&!confirm('Leave without saving your changes?'))return;
+   if(op==='disconnect'&&!confirm('Remove the saved token from Solo? You can also revoke access in your Google account.'))return;
+   const panel=$('health'),out=$('accountStatus');
+   notice(out,'Working…');
+   try{
+     const result=await post('settings/'+op);
+     if(op==='connect'){location.assign(result.url);return}
+     state.settings=result;
+     panel.innerHTML=connectionPanel();
+     refreshMode();
+     await update();
+   }catch(err){notice(out,err.message,true)}
+ };
+}
+function showEditor(j,c,buttons){
+ const key=j.key,n=c.index,target=key+'/'+n,local=['Scheduled','Local'].includes(c.status);
+ const channel=state.settings.connection.channel;
+ const info='<div class="line">'+pill(c.status,local?'':'wait')+
+ (c.genre?pill(c.genre):'')+
+ (c.render_s?'<small>Rendered in '+secondsLabel(c.render_s)+'</small>':'')+jobLink(key)+'</div>';
+ const formHtml=(c.status==='Scheduled'?'<p class="wait">Scheduled for Autopilot. Save a draft to switch this short to manual review.</p>':'')+'<form id="draftForm"><fieldset class="fields" '+(local?'':'disabled')+'>'+
+ field('title','Video title',c.title,'text','maxlength="100" required')+
+ field('description','Description',c.description,'textarea')+ytFields(c)+'</fieldset>'+
+ '<div class="line">'+(local?'<button class="primary">Save draft</button>':'')+
+ '<a class="button" download href="/video/'+target+'">'+icon('download',16)+'MP4</a>'+
+ '<a class="button" id="bundle" download href="/export/'+target+'">'+icon('download',16)+'Studio ZIP</a></div>'+
+ '<output role="status"></output></form>';
+ dialog(nameOf(j)+' · Short '+n,'<div class="player"><div><video src="/video/'+target+'" controls playsinline preload="metadata"></video>'+
+ '<div class="line">'+buttons+'</div>'+info+'</div><div>'+formHtml+
+ (local&&channel.id?'<button id="review">'+icon('youtube')+'Review upload</button>':local?link('youtube','YouTube settings'):'')+'</div></div>');
+ $('modal').classList.add('wide');
+ const form=$('draftForm'),out=form.querySelector('output'),review=$('review'),bundle=$('bundle');
+ const base='clip/'+target+'/';
+ function dirty(flag){
+    if(review)review.disabled=flag;
+    if(flag)bundle.removeAttribute('href');else bundle.href='/export/'+target;
+ }
+ form.oninput=()=>{dirty(true);notice(out,'Save changes before exporting or uploading.',true)};
+ form.onsubmit=async ev=>{
+   ev.preventDefault();
+   const btn=form.querySelector('button');
+   btn.disabled=true;
+   try{
+     const result=await post(base+'draft',values(form));
+     Object.assign(c,result);
+     if(c.status==='Scheduled'){await update();player(key,n);return}
+     for(const [name,value] of Object.entries(result)){
+       if(typeof value==='string')form.elements.namedItem(name).value=value;
+     }
+     dirty(false);
+     notice(out,'Draft saved locally.');
+     await update();
+   }catch(err){notice(out,err.message,true)}
+   finally{btn.disabled=false}
+ };
+ if(review)review.onclick=()=>{
+   const draft=values(form);
+   if(!draft.audience){notice(out,'Choose an audience and save the draft first.',true);return}
+   dialog('Confirm one upload','<p>'+esc(channel.name)+' · '+esc(channel.id)+'</p><pre>'+esc(draft.title)+'\n\n'+esc(draft.description)+'</pre>'+
+     '<p>Visibility · <b>'+esc(draft.privacy)+'</b><br>Audience · '+(draft.audience==='kids'?'Made for kids':'Not made for kids')+
+     '<br>Notify subscribers · '+(draft.notify?'Yes':'No')+'</p>'+
+     '<p>This sends the selected video to Google now. Private videos are also transferred.</p>'+
+     '<div class="fields">'+field('rights','I have permission to publish this clip.',false,'check')+'</div>'+
+     '<div class="line"><button id="back">Back</button><button class="primary" id="sendOne" disabled>Upload this short</button></div><output role="status" id="transfer"></output>');
+   const send=$('sendOne'),back=$('back'),check=$('detail').querySelector('input'),msg=$('transfer');
+   back.onclick=()=>player(key,n);
+   check.onchange=()=>{send.disabled=!check.checked};
+   send.onclick=async()=>{
+      if(!check.checked)return;
+      send.disabled=back.disabled=check.disabled=true;
+      notice(msg,'Uploading… Keep this window open.');
+      try{
+        const result=await post(base+'upload',{draft,channel:channel.id,confirm:true});
+        notice(msg,'YouTube accepted the video. Video ID · '+result.id);
+      }catch(err){notice(msg,err.message+' Check Studio before retrying.',true)}
+      await update();
+   };
+ };
+}
+function refreshMode(){
+ const panel=$('publishMode');
+ if(!panel)return;
+ const a=state.settings.autopilot;
+ const ready=!!state.settings.connection.channel.id&&!!state.settings.youtube.audience;
+ const when=a.next_at>state.now?'Next slot · '+new Date(a.next_at*1000).toLocaleString():'Waiting for an eligible short';
+ const info=!a.available?'Testing is locked to manual uploads. You can review automatic titles, tags and categories before sending each short.':
+ a.enabled?'New videos only. One upload every '+a.interval+' minutes. Saving a draft removes that short from the schedule.':
+ 'Each upload needs your confirmation. Autopilot can publish new videos automatically once enabled.';
+ const action=!a.available?'':a.enabled?'<small>'+esc(when)+'</small><button data-account="autopilot">Stop Autopilot</button>':
+ ready?'<button data-account="autopilot">Set up Autopilot</button>':'<small>Verify your channel and save the audience to set up Autopilot.</small>';
+ const html=head('Publishing mode',pill(a.enabled?'Autopilot':a.available?'Manual':'Manual · Test build',a.enabled?'wait':'good'))+
+ '<div class="fields"><p>'+info+'</p>'+action+'<output id="modeStatus" role="status"></output></div>';
+ if(panel._mode!==html){panel.innerHTML=html;panel._mode=html}
+}
+function reviewMode(){
+ const ch=state.settings.connection.channel,defaults=state.settings.youtube;
+ dialog('Enable Autopilot?', '<p>'+esc(ch.name)+' · '+esc(ch.id)+'</p>'+
+ '<p>Solo will upload every eligible short from newly added videos without asking again. This includes new movies and episodes on all configured shares. The first upload starts as soon as a short is ready.</p>'+
+ '<p>Visibility · <b>'+esc(defaults.privacy)+'</b><br>Audience · '+(defaults.audience==='kids'?'Made for kids':'Not made for kids')+
+ '<br>Notify subscribers · '+(defaults.notify?'Yes':'No')+'</p>'+
+ '<form id="activate"><div class="fields">'+field('interval','Minutes between uploads',300,'number','min="1" max="10080" required')+
+ field('rights','I have permission to publish every new video I add.',false,'check','required')+
+ field('confirm','Allow automatic '+esc(defaults.privacy)+' uploads to this channel.',false,'check','required')+
+ '<button class="primary">Enable Autopilot</button><output role="status"></output></div></form>');
+ const form=$('activate');
+ form.onsubmit=async ev=>{
+    ev.preventDefault();
+    const button=form.querySelector('button');
+    button.disabled=true;
+    try{
+       state.settings=await post('settings/autopilot',{...values(form),enabled:true,channel:ch.id,defaults});
+       $('modal').close();
+       refreshMode();
+       await update();
+    }catch(err){notice(form.querySelector('output'),err.message,true)}
+    finally{button.disabled=false}
+ };
+}

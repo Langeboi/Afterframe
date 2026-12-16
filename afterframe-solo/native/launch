@@ -1,0 +1,13 @@
+#!/bin/bash
+set -euo pipefail
+cd /opt/afterframe-solo
+export PATH=/opt/afterframe-solo/venv/bin:/usr/bin:/bin
+export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+lib=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia
+if [[ -d $lib ]]; then export LD_LIBRARY_PATH="$lib/cublas/lib:$lib/cudnn/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+case "$1" in
+dashboard) export YOUTUBE_DIR=/var/lib/afterframe-solo/secrets; exec uvicorn dashboard:app --no-access-log --host "$DASHBOARD_BIND" --port "$DASHBOARD_PORT" ;;
+controller) exec python controller.py ;;
+check) exec python preflight.py ;;
+*) exit 2 ;;
+esac

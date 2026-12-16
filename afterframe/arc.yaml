@@ -1,0 +1,9 @@
+services:
+  controller:
+    devices:
+      - "${ARC_DEVICE:-/dev/dri/renderD128}:/dev/dri/renderD128"
+    group_add:
+      - "${RENDER_GID:?Set RENDER_GID to the numeric group owning the Arc device}"
+    environment:
+      VAAPI_DEVICE: /dev/dri/renderD128
+      LIBVA_DRIVER_NAME: iHD

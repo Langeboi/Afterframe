@@ -1,0 +1,238 @@
+"""HTTP tests use a temporary NAS and never connect to the real services."""
+from contextlib import ExitStack
+import json
+from pathlib import Path
+from unittest import TestCase, skipUnless
+from unittest.mock import patch
+from tempfile import TemporaryDirectory
+import time
+
+from common import write
+import telemetry as t
+try:
+    from starlette.testclient import TestClient
+    import dashboard as d
+except (ImportError,RuntimeError):
+    TestClient = None
+
+
+@skipUnless(TestClient, "Install Starlette and httpx for dashboard tests")
+class Dashboard(TestCase):
+    def setUp(self):
+        stack=ExitStack()
+        self.addCleanup(stack.close)
+        root=Path(stack.enter_context(TemporaryDirectory()))
+        for name in ("STATE","EXCHANGE","INBOX","OUT"):
+            path=root/name
+            path.mkdir()
+            stack.enter_context(patch.object(d,name,path))
+        stack.enter_context(patch.object(d,"PASSWORD",root/"password"))
+        stack.enter_context(patch.object(d,"PAUSES",{
+            "processing":d.EXCHANGE/"processing.pause"}))
+        self.client=TestClient(d.app)
+        self.addCleanup(self.client.close)
+        self.password="only-for-testing-123456"
+        d.PASSWORD.write_text(self.password)
+        stack.enter_context(patch.object(d.youtube,"DIRECTORY",root/"credentials"))
+        d.youtube.DIRECTORY.mkdir()
+        self.client.auth=("admin",self.password)
+        self.client.headers["X-Afterframe"]="console"
+        self.key="a"*20
+
+    def test_auth(self):
+        d.PASSWORD.unlink()
+        self.assertEqual(self.client.get("/").status_code,503)
+        d.PASSWORD.write_text(self.password)
+        self.client.auth=None
+        for path in ("/","/api/logs","/api/state","/diagnostics",f"/video/{self.key}/1"):
+            self.assertEqual(self.client.get(path).status_code,401)
+        self.assertEqual(self.client.post("/api/publishing/resume").status_code,401)
+
+    def test_pause(self):
+        for name,path in d.PAUSES.items():
+            url=f"/api/{name}/pause"
+            self.assertEqual(self.client.post(url,headers={"Sec-Fetch-Site":"cross-site"}).status_code,403)
+            self.assertEqual(self.client.post(url).status_code,204)
+            self.assertTrue(path.exists())
+            self.assertTrue(self.client.get("/api/state").json()["paused"][name])
+            self.assertEqual(self.client.post(f"/api/{name}/resume").status_code,204)
+            self.assertFalse(path.exists())
+
+    def test_retry(self):
+        source=d.INBOX/"show.s01e02.mkv"
+        source.touch()
+        key=d.identity(source)
+        job=d.EXCHANGE/key
+        job.mkdir()
+        write(job/"analysis-error.json","failure")
+        write(job/"words.json",["transcript"])
+        write(d.STATE/"controller.pulse",{"ts":time.time()-80})
+        state=self.client.get("/api/state").json()
+        self.assertEqual(state["jobs"][0]["stage"],"Failed")
+        self.assertFalse(state["nodes"]["controller"]["online"])
+        self.assertEqual(self.client.post("/api/retry/"+key).status_code,204)
+        self.assertTrue((job/"words.json").exists())
+        self.assertFalse((job/"analysis-error.json").exists())
+        self.assertEqual(self.client.post("/api/retry/"+key).status_code,409)
+
+    def test_log_export(self):
+        row={"message":"Episode failed","ts":1,"job":self.key,"level":"error","detail":"secret /folder",
+             "description":"example dialogue","token":"private"}
+        (d.STATE/"dashboard.jsonl").write_text(json.dumps(row)+"\n{partial")
+        (d.STATE/"controller.jsonl.1").write_text(json.dumps(dict(row,ts=2)))
+        self.assertEqual([x["role"] for x in self.client.get("/api/logs").json()],["controller","dashboard"])
+        export=self.client.get("/diagnostics")
+        self.assertIn(self.key,export.text)
+        for word in ("secret","dialogue","private"):
+            self.assertNotIn(word,export.text)
+        self.assertNotIn("sensitive",str(t.describe(ValueError("sensitive"))))
+
+    def test_video_range(self):
+        folder=d.OUT/self.key
+        folder.mkdir()
+        write(folder/"episode.json",{"clips":[{"file":"sample.mp4"},{"file":"../outside.mp4"}]})
+        (folder/"sample.mp4").write_bytes(b"0123456789")
+        (d.OUT/"outside.mp4").touch()
+        url=f"/video/{self.key}/"
+        part=self.client.get(url+"1",headers={"Range":"bytes=2-5"})
+        self.assertEqual(part.status_code,206)
+        self.assertEqual(part.content,b"2345")
+        self.assertEqual(self.client.get(url+"2").status_code,404)
+
+    def test_preview(self):
+        folder=d.STATE/"thumbnails"
+        folder.mkdir()
+        (folder/f"{self.key}-1.jpg").write_bytes(b"jpeg")
+        (folder/f"{self.key}-2.jpg").symlink_to(d.PASSWORD)
+        url=f"/preview/{self.key}/"
+        self.assertEqual(self.client.get(url+"1").content,b"jpeg")
+        self.assertEqual(self.client.get(url+"2").status_code,404)
+        self.client.auth=None
+        self.assertEqual(self.client.get(url+"1").status_code,401)
+
+
+    def finished(self):
+        folder=d.OUT/self.key
+        folder.mkdir()
+        (folder/"test.mp4").write_bytes(b"mp4 content")
+        write(folder/"episode.json",dict(source="Test.mkv",clips=[dict(file="test.mp4",
+              title="One clip",description="Testing",start=1,end=41)]))
+        self.base=f"/api/clip/{self.key}/1/"
+        self.post=self.client.post
+        return self.state()["jobs"][0]["clips"][0]
+
+    def state(self):
+        return self.client.get("/api/state").json()
+
+    def draft(self):
+        clip=self.finished()
+        return {k:v for k,v in clip.items() if k in set(d.prefs.DEFAULTS)|{"title","description"}}
+
+    def test_draft_export(self):
+        import io,zipfile
+        data=self.draft()
+        data.update(title="Revised short",description="New text",tags="TV, series",audience="general")
+        self.assertEqual(self.post(self.base+"draft",json=dict(data,privacy="unknown")).status_code,400)
+        self.assertEqual(self.post(self.base+"draft",json=data).status_code,200)
+        prefs=self.state()["settings"]["youtube"]
+        self.assertEqual(self.post("/api/settings/youtube",json=dict(prefs,footer="#custom")).status_code,200)
+        self.assertEqual(self.state()["jobs"][0]["clips"][0]["title"],data["title"])
+        plan=d.EXCHANGE/self.key
+        plan.mkdir()
+        write(plan/"plan.json",[dict(start=1,words=[[1,1.5,"Hello"]])])
+        with zipfile.ZipFile(io.BytesIO(self.client.get(f"/export/{self.key}/1").content)) as z:
+            self.assertEqual(z.read("short.mp4"),b"mp4 content")
+            self.assertEqual(z.read("title.txt"),b"Revised short")
+            self.assertIn(b"00:00:00,500",z.read("captions.srt"))
+            self.assertEqual(json.loads(z.read("youtube.json"))["tags"],"TV, series")
+        self.assertEqual(self.client.get("/export/invalid/1").status_code,404)
+
+    def test_processing_options(self):
+        data=self.state()["settings"]["processing"]
+        self.assertEqual(self.client.post("/api/settings/processing",json=dict(data,minimum=59)).status_code,400)
+        data.update(limit=3,brand="Solo TV",ranking="lightweight",captions=False)
+        self.assertEqual(self.client.post("/api/settings/processing",json=data).status_code,200)
+        self.assertEqual(self.state()["settings"]["processing"],data)
+        self.assertEqual(self.client.post("/api/settings/processing",json=data,
+                         headers={"Sec-Fetch-Site":"cross-site"}).status_code,403)
+        self.assertEqual(self.client.post("/api/publishing/resume").status_code,404)
+
+    @patch.dict("os.environ",UPLOAD_MODE="public",ALL_SOURCES_CLEARED="yes")
+    @patch("youtube.upload",side_effect=AssertionError)
+    def test_no_background_upload(self,send):
+        import controller
+        self.finished()
+        with patch.multiple(controller,OUT=d.OUT,EXCHANGE=d.EXCHANGE,STATE=d.STATE,INBOX=d.INBOX):
+            controller.tick({})
+        self.assertEqual(self.state()["mode"],"manual")
+        self.assertNotIn("publishing",self.state()["paused"])
+        send.assert_not_called()
+
+    def setup_send(self):
+        data=self.draft()
+        data["audience"]="general"
+        write(d.youtube.DIRECTORY/"token.json",{"token":"very-private"})
+        write(d.youtube.DIRECTORY/"verified.json",{"name":"Sample","id":"abc"})
+        self.assertEqual(self.post(self.base+"draft",json=data).status_code,200)
+        self.assertNotIn("very-private",str(self.state()))
+        return {"draft":data,"channel":"abc","confirm":True}
+
+    @patch("youtube.verify")
+    @patch("youtube.upload",return_value="videoid")
+    def test_one_manual_upload(self,send,verify):
+        body=self.setup_send()
+        for bad in ({},dict(body,confirm=False),dict(body,channel="wrong"),
+                    dict(body,draft=dict(body["draft"],privacy="public"))):
+            self.assertEqual(self.post(self.base+"upload",json=bad).status_code,400)
+        send.assert_not_called()
+        self.assertEqual(self.post(self.base+"upload",json=body).json(),{"id":"videoid"})
+        self.assertEqual(self.post(self.base+"upload",json=body).status_code,400)
+        self.assertEqual(self.state()["jobs"][0]["clips"][0]["status"],"Uploaded")
+        send.assert_called_once()
+
+    @patch("youtube.verify")
+    @patch("youtube.upload",side_effect=TimeoutError)
+    def test_interrupted_upload(self,send,verify):
+        body=self.setup_send()
+        self.assertEqual(self.post(self.base+"upload",json=body).status_code,502)
+        self.assertEqual(self.post(self.base+"upload",json=body).status_code,400)
+        self.assertEqual(self.state()["jobs"][0]["clips"][0]["status"],"Check Studio")
+        send.assert_called_once()
+
+    def test_api_metadata(self):
+        from unittest.mock import Mock
+        data=self.draft()
+        data.update(audience="kids",tags="Some TV, Comedy",language="da",privacy="unlisted")
+        api=Mock()
+        insert=api.videos.return_value.insert
+        insert.return_value.next_chunk.return_value=(None,{"id":"abc"})
+        path=d.OUT/self.key/"test.mp4"
+        self.assertEqual(d.youtube.upload(api,path,data,self.key,1),"abc")
+        kwargs=insert.call_args.kwargs
+        self.assertFalse(kwargs["notifySubscribers"])
+        self.assertEqual(kwargs["body"]["snippet"]["tags"],["Some TV","Comedy"])
+        self.assertEqual(kwargs["body"]["snippet"]["defaultLanguage"],"da")
+        self.assertEqual(kwargs["body"]["status"],dict(privacyStatus="unlisted",selfDeclaredMadeForKids=True,license="youtube"))
+        kwargs["media_body"].stream().close()
+
+    @patch("youtube.identify",return_value=(None,dict(id="abc",name="Sample",checked=123)))
+    @patch("youtube.urlopen")
+    def test_oauth(self,fetch,identify):
+        import io
+        from urllib.parse import parse_qs,urlsplit
+        write(d.youtube.DIRECTORY/"client_secret.json",dict(web=dict(client_id="abc",client_secret="private-key",
+              redirect_uris=[d.youtube.CALLBACK])))
+        link=self.client.post("/api/settings/connect",json={}).json()["url"]
+        self.assertNotIn("private-key",link)
+        query=parse_qs(urlsplit(link).query)
+        self.assertIn("code_challenge",query)
+        self.assertIn("failed",self.client.get("/youtube/callback?state=bad&code=x",follow_redirects=False).headers["location"])
+        fetch.assert_not_called()
+        token=dict(access_token="secret-access",refresh_token="secret-refresh",scope=" ".join(d.youtube.SCOPES))
+        fetch.return_value=io.BytesIO(json.dumps(token).encode())
+        path="/youtube/callback?state="+query["state"][0]+"&code=sample"
+        self.assertIn("connected",self.client.get(path,follow_redirects=False).headers["location"])
+        self.assertIn("failed",self.client.get(path,follow_redirects=False).headers["location"])
+        self.assertEqual(self.state()["settings"]["connection"]["channel"]["id"],"abc")
+        self.assertNotIn("secret-access",str(self.state()))
+        self.assertFalse(self.client.post("/api/settings/disconnect",json={}).json()["connection"]["token"])

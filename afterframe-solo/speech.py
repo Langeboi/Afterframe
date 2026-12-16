@@ -1,0 +1,19 @@
+"""Short-lived process releases model RAM/VRAM before scene scoring starts."""
+from pathlib import Path
+import sys
+from common import write
+
+
+def transcribe(job, model, device, threads):
+    from faster_whisper import WhisperModel
+    engine = WhisperModel(model, device=device, cpu_threads=int(threads),
+                          compute_type="int8_float16" if device=="cuda" else "int8")
+    segments,_ = engine.transcribe(str(job/"speech.flac"), word_timestamps=True,
+        vad_filter=True,beam_size=3,condition_on_previous_text=False)
+    words=[[round(w.start,3),round(w.end,3),w.word.strip()]
+           for s in segments for w in s.words if w.end>w.start and w.word.strip()]
+    write(job/"words.json",words)
+
+
+if __name__=="__main__":
+    transcribe(Path(sys.argv[1]), *sys.argv[2:])

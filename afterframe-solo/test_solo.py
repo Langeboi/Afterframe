@@ -1,0 +1,85 @@
+from pathlib import Path
+import tempfile
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from common import write, read
+import resources
+from test_pipeline import dialogue, judge
+import worker
+import telemetry as t
+
+
+class SoloTests(unittest.TestCase):
+    def test_device_policy(self):
+        tiny=resources.choose(2, 2000, 0)
+        self.assertEqual((tiny["device"], tiny["speech"],tiny["llm"]), ("cpu","tiny",""))
+        self.assertEqual(resources.choose(12,15000,0)["device"],"cpu")
+        self.assertEqual(resources.choose(12,15000,0)["llm"],"qwen2.5:7b")
+        self.assertEqual(resources.choose(24,26000,5400)["llm"],"qwen2.5:3b")
+        self.assertEqual(resources.choose(8,7200,5200)["speech"],"turbo")
+        self.assertEqual(resources.choose(8,7200,3000)["speech"],"small")
+        self.assertEqual(resources.choose(8,7200,600)["device"],"cpu")
+
+    @patch.dict("os.environ",CPU_ONLY="1")
+    @patch.object(resources,"encoder_probe",return_value=True)
+    @patch.object(resources,"nvidia",side_effect=AssertionError)
+    def test_forced_cpu(self,nvidia,probe):
+        with patch.dict(resources.PROFILE,clear=True):
+            p=resources.configure()
+            self.assertEqual(p["encoder"],"x264")
+            self.assertEqual(p["device"],"cpu")
+            self.assertGreaterEqual(p["threads"],1)
+            nvidia.assert_not_called()
+
+    @patch.dict("os.environ",RANKING="auto")
+    @patch.object(worker,"ollama_ready",side_effect=ConnectionRefusedError)
+    def test_lightweight_fallback(self,ready):
+        plan=worker.rank(dialogue(),42)
+        self.assertTrue(plan)
+        self.assertIn(plan[0]["description"]," ".join(w[2] for w in plan[0]["words"]))
+
+    @patch.dict("os.environ",RANKING="ollama")
+    @patch.object(worker,"ollama_ready",return_value=False)
+    def test_strict_ranking(self,ready):
+        with self.assertRaises(RuntimeError):
+            worker.rank(dialogue(),42)
+
+    @patch.dict("os.environ",RANKING="auto")
+    def test_ollama_release(self):
+        with patch.dict(worker.PROFILE,llm="example"),patch.object(worker,"ollama_ready",return_value=True),\
+             patch.object(worker,"ask",side_effect=judge),patch.object(worker.urllib.request,"urlopen") as post:
+            self.assertEqual(worker.rank(dialogue(),42)[0]["title"],"The missing key")
+            self.assertIn(b'"keep_alive": 0',post.call_args.args[1])
+
+    @patch.dict("os.environ",RANKING="lightweight")
+    def test_retry_cuda_on_cpu_then_reuse_words(self):
+        def transcribe(job):
+            if worker.PROFILE["device"]=="cuda":
+                raise subprocess.CalledProcessError(-6,["speech"])
+            write(job/"words.json",dialogue())
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(worker.PROFILE,
+             device="cuda",speech="turbo",cpu_model="tiny"),patch.object(worker,"run_speech",side_effect=transcribe) as run:
+            job=Path(tmp)
+            write(job/"request.json",{"duration":42})
+            worker.analyze(job)
+            self.assertEqual(worker.PROFILE["device"],"cpu")
+            self.assertEqual(run.call_count,2)
+            worker.analyze(job)
+            self.assertEqual(run.call_count,2)
+
+    def test_inference_heartbeat(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(t,root=Path(tmp),role="controller",
+                current={"device":"cpu","stage":"Transcribing"},latest={"device":"cuda","memory":4096}):
+            t.beat()
+            pulse=read(Path(tmp)/"controller.pulse")
+            self.assertEqual(pulse["device"],"cpu")
+            self.assertEqual(pulse["memory"],4096)
+
+    def test_duration_and_count_preferences(self):
+        words=[[i*.5,i*.5+.4,"end." if i%8==7 else "word"] for i in range(5400)]
+        with patch.dict(worker.SETTINGS,limit=3,minimum=42,maximum=53,score=60):
+            plan=worker.select(words,2700,judge)
+        self.assertEqual(len(plan),3)
+        self.assertTrue(all(42 <= c["end"]-c["start"] <= 53.38 for c in plan))
