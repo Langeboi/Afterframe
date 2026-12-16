@@ -1,4 +1,4 @@
-# Afterframe 0.4 · NAS dashboard
+# Afterframe 0.5 · NAS dashboard
 
 The dashboard runs next to the controller on TrueNAS. It reads the NAS folders directly. No Docker socket, OAuth credential, external database, hosted scripts or extra inbound port on either compute VM is needed.
 

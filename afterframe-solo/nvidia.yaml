@@ -1,0 +1,17 @@
+x-gpu: &gpu
+  resources:
+    reservations:
+      devices:
+        - driver: nvidia
+          count: all
+          capabilities: [gpu]
+services:
+  controller:
+    build:
+      args:
+        ENABLE_CUDA: "1"
+    environment:
+      CPU_ONLY: "0"
+    deploy: *gpu
+  ollama:
+    deploy: *gpu

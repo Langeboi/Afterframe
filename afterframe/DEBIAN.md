@@ -1,4 +1,4 @@
-# Afterframe 0.4 · Native Debian installation
+# Afterframe 0.5 · Native Debian installation
 
 Use a **Debian 13 guest with systemd** on TrueNAS. Run all installation commands inside that guest as root. The TrueNAS host only needs the guest, storage mappings, network and optional render device. The guest does not need Docker. Run one speech service on Server 2 and one ranking service on Server 3. Each can use native Debian or its own Docker Compose file.
 
@@ -21,13 +21,13 @@ For Intel Arc A310 encoding, expose the render device to the guest using TrueNAS
 
 ## 2. Install on Server 1
 
-Transfer the ZIP to the Debian guest using a private share or SCP. From the directory containing the ZIP run the following.
+Clone the repository in the guest. For a ZIP install, extract the project and run the installer from its afterframe directory. See [library setup](../LIBRARIES.md) for external storage.
 
 ```sh
 apt-get update
-apt-get install -y unzip
-unzip Afterframe-Cluster-v0.4.zip
-cd afterframe
+apt-get install -y git
+git clone https://github.com/Langeboi/Afterframe.git
+cd Afterframe/afterframe
 bash install.sh controller
 systemctl status afterframe-controller afterframe-dashboard --no-pager
 cat /etc/afterframe/password

@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Install or refresh the Solo NVIDIA stack using Docker Compose's resolved settings."""
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+COMPOSE = ["docker", "compose", "--env-file", ".env", "-f", "compose.yaml"]
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def update():
+    if not (HERE / ".git").exists():
+        sys.exit("Update requires a Git clone. See README.md for ZIP installations.")
+    if output("git", "branch", "--show-current") != "main" or output("git", "status", "--porcelain"):
+        sys.exit("Update needs a clean main branch. Save your changes first.")
+    subprocess.run(["git", "pull", "--ff-only", "origin", "main"], check=True)
+    os.execv(sys.executable, [sys.executable, str(HERE / "deploy.py"), "up"])
+
+
+def settings():
+    if not Path(".env").is_file():
+        sys.exit("Copy .env.example to .env and edit the two library paths first.")
+    config = json.loads(output(*COMPOSE, "config", "--format", "json"))
+    service = config["services"]["controller"]
+    uid, gid = map(int, service["user"].split(":"))
+    if uid <= 0 or gid <= 0:
+        sys.exit("Use positive numeric APP_UID and APP_GID for an unprivileged user.")
+    if os.geteuid() and (uid, gid) != (os.geteuid(), os.getegid()):
+        sys.exit("Use your own UID/GID or run as root to initialize another account's data.")
+    mounts = {v["target"]: Path(v["source"]) for v in service["volumes"]}
+    root = mounts["/state"].parent.resolve()
+    libraries = [mounts["/library/shows"], mounts["/library/movies"]]
+    for folder in libraries:
+        if not folder.is_dir() or not os.access(folder, os.R_OK | os.X_OK):
+            sys.exit(f"Missing or inaccessible media directory: {folder}")
+    paths = [root, HERE, *(folder.resolve() for folder in libraries)]
+    for i, folder in enumerate(paths):
+        for other in paths[:i]:
+            if folder == other or folder in other.parents or other in folder.parents:
+                sys.exit(f"Use separate folders for the checkout, data and libraries: {folder}, {other}")
+    env = service["environment"]
+    if int(env["LIBRARY_SCAN_SECONDS"]) < 1 or int(env["SETTLE_SECONDS"]) < 0:
+        sys.exit("Use a positive scan interval and a nonnegative settle time.")
+    print("Data", root, "  App user", service["user"])
+    print("TV", libraries[0], "  Movies", libraries[1])
+    return root, uid, gid
+
+
+def prepare(root, uid, gid):
+    os.umask(0o077)
+    for folder in [root] + [root / d for d in ("inbox", "finished", "state", "work", "models", "auth", "secrets")]:
+        if folder.is_symlink():
+            sys.exit(f"Unexpected symlink in data directory: {folder}")
+        if not folder.exists():
+            folder.mkdir(parents=True)
+            if not os.geteuid():
+                os.chown(folder, uid, gid)
+        elif not folder.is_dir():
+            sys.exit(f"Expected a directory: {folder}")
+    password = root / "auth/password"
+    if not password.exists():
+        with password.open("x") as f:
+            f.write(secrets.token_hex(24) + "\n")
+            if not os.geteuid():
+                os.fchown(f.fileno(), uid, gid)
+    if password.is_symlink() or not password.is_file() or not password.stat().st_size:
+        sys.exit(f"Check the existing password file: {password}")
+    print(f"Dashboard user admin. Read {password} privately.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["check", "prepare", "up", "update"], nargs="?", default="up")
+    args = parser.parse_args()
+    os.chdir(HERE)
+    if args.action == "update":
+        update()
+    storage = settings()
+    if args.action == "check":
+        return
+    prepare(*storage)
+    if args.action == "prepare":
+        return
+    subprocess.run(["nvidia-smi", "-L"], check=True)
+    subprocess.run([*COMPOSE, "build", "controller"], check=True)
+    subprocess.run([*COMPOSE, "run", "--rm", "--no-deps", "controller", "python", "preflight.py"], check=True)
+    subprocess.run([*COMPOSE, "up", "-d", "--no-build"], check=True)
+    subprocess.run([*COMPOSE, "ps"], check=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

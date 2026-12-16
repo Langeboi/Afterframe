@@ -71,4 +71,3 @@ class Pipeline(unittest.TestCase):
                 self.assertTrue((job/"done.json").exists())
                 for index in (0, 1):
                     self.assertTrue((root/"thumbnails"/f"{key}-{index}.jpg").is_file())
-

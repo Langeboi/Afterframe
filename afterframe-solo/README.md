@@ -1,8 +1,10 @@
-# Afterframe Solo 0.6 · Manual test build
+# Afterframe Solo 0.7 · Manual test build
 
 One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional manual YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. Solo is a separate installation from Afterframe Cluster. Do not have both watch the same inbox or share queue state.
 
 **Pick one installation method.** Use native Debian 13 inside a TrueNAS Debian container, or Docker Compose on a Linux server. Install in the guest, never in the TrueNAS host shell. This release targets x86-64 Linux. Allow storage for model downloads and rendered media. A GPU is optional. Start with 8 GB of available RAM if possible. The test build locks publishing to manual mode. Each upload needs separate confirmation even if the default visibility is Public. Google credentials are optional.
+
+For the NVIDIA deployment with TV and movie shares, see the [root installer](../README.md) and [library setup](../LIBRARIES.md). The optional libraries are recursive. The top-level inbox still works independently. Text subtitles can bypass Whisper. Movie clips use Film & Animation under automatic category selection.
 
 ## Testing and release modes
 
@@ -12,7 +14,7 @@ One Linux machine handles the inbox, speech recognition, highlight selection, re
 
 **Release candidate only.** A fresh installation starts in Manual. To use Autopilot, first connect one verified channel and save the correct audience, visibility and defaults for the entire inbox. To publish publicly select Public. Choose **Set up Autopilot**, review the channel and settings, select the upload interval in minutes, and confirm rights and automatic uploads. Only add material you have permission to publish. The first eligible short can be sent immediately. The default gap is 300 minutes from the last successful automatic upload. The dashboard service must be running, but the browser can be closed. Use one dashboard process per installation.
 
-Only new episodes admitted during that activation can be scheduled. Existing inbox names, prior renders, the bundled sample and work from prior activations stay manual. A renamed or recopied source is a new job. Do not copy test inputs back into a live inbox under new names. Saving a draft before transfer removes that short from the automatic queue. **Stop Autopilot** returns remaining shorts to manual review. A transfer already underway may finish. Pausing episode processing does not stop uploads. Disconnecting or an automatic transfer failure stops Autopilot. Check Studio and logs before enabling again. Active settings survive a normal release-service restart. The test build clears the active session on dashboard startup. Never run two builds against the same state concurrently.
+Only new videos admitted during that activation can be scheduled. Existing inbox names, prior renders, the bundled samples and work from prior activations stay manual. A renamed or recopied source is a new job. Do not copy test inputs back into a live inbox under new names. Saving a draft before transfer removes that short from the automatic queue. **Stop Autopilot** returns remaining shorts to manual review. A transfer already underway may finish. Pausing episode processing does not stop uploads. Disconnecting or an automatic transfer failure stops Autopilot. Check Studio and logs before enabling again. Active settings survive a normal release-service restart. The test build clears the active session on dashboard startup. Never run two builds against the same state concurrently.
 
 ## Native Debian 13
 
@@ -20,9 +22,9 @@ Use a guest booted with systemd. Expose a render device or a working NVIDIA devi
 
 ```sh
 apt-get update
-apt-get install -y unzip
-unzip Afterframe-Solo-v0.6-Test.zip
-cd afterframe-solo
+apt-get install -y git
+git clone https://github.com/Langeboi/Afterframe.git
+cd Afterframe/afterframe-solo
 bash install.sh --with-ollama
 systemctl status afterframe-solo-controller afterframe-solo-dashboard --no-pager
 cat /etc/afterframe-solo/password
@@ -74,7 +76,7 @@ Use the same ROOT and IDs on redeploy. On a network with a private certificate a
 Both methods default to HTTP on the server's loopback interface, port 8787. From the same computer visit [http://127.0.0.1:8787](http://127.0.0.1:8787). From a workstation with SSH access use `ssh -N -L 8787:127.0.0.1:8787 user@server` and open that URL on the workstation. Use an HTTPS reverse proxy for permanent LAN access. Keep the username **admin** and generated password off unencrypted networks. Do not expose the HTTP listener publicly.
 
 1. Open **System**. Check the detected CPU threads, available memory, encoder and speech model. The probe runs at startup. The ranking method updates when ranking begins. In **Activity logs**, open an event to see its details. The first model downloads need internet access and may take some time.
-2. Place an episode you have permission to edit in inbox. Use a temporary filename until copying is complete, then rename it to a name like Show.S01E01.mkv. Supported extensions are .mkv, .mp4, .mov and .m4v. Files must stay stable for 90 seconds by default. Keep the original in place until the job finishes.
+2. Place an episode you have permission to edit in inbox. Use a temporary filename until copying is complete, then rename it to a name like Show.S01E01.mkv. Supported extensions include .mkv, .mp4, .mov and .m4v. Files must stay stable for 90 seconds by default. Keep the original in place until the job finishes.
 3. Select the episode in **Episode queue** and follow extraction, transcription, ranking, rendering and verification. Solo finishes an episode before starting the next one so that models and rendering do not compete for GPU memory. Pausing processing takes effect at episode boundaries.
 4. Watch the results in **Shorts library**. The target is 5–10 non-overlapping 30–60 second shorts per 45 minutes of dialogue. Weak material can yield fewer. Output is 1080 × 1920 H.264/AAC at 30 fps. This version uses the first audio stream and dialogue cues. It can miss visual action and silent reveals. Check the generated metadata and captions before publishing.
 
@@ -138,7 +140,7 @@ install -m 600 client_secret.json solo-data/secrets/client_secret.json
 4. Save the settings and open one short. Choose **Review upload**, check the channel, visibility and audience, confirm you have publishing rights, then click **Upload this short**. This sends that single MP4 and its metadata. Private uploads still send data to Google. This path does not send the SRT or preview. Check YouTube Studio for processing, restrictions and final visibility. Google may restrict uploads to private for unaudited API projects. Testing-mode refresh tokens can expire.
 5. The first transfer binds the local receipt ledger to one channel. A .pending marker blocks resending that clip after an uncertain transfer. Check Studio before changing it. The controller never scans for uploads or uses Google credentials. Legacy UPLOAD_MODE, ALL_SOURCES_CLEARED and interval values have no effect.
 
-## Upgrade from Solo 0.4 or 0.5
+## Upgrade from Solo 0.4, 0.5 or 0.6
 
 Stop both old services first, particularly if uploads were enabled. Back up the data directories, settings and credentials. Install from a clean extracted directory. For Docker keep the same absolute ROOT, APP_UID and APP_GID. For Debian remove any old controller LoadCredential override for YouTube and run the installer again. Use the new dashboard setup for the optional connection. Old output and receipt files stay readable. Old clips may lack timings. Leave the Cluster installation separate.
 

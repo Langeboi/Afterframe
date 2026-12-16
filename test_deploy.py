@@ -1,0 +1,89 @@
+"""Integration checks with Compose v2. No daemon, GPU or network is required."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BASE = Path(__file__).resolve().parent
+
+
+class Deployment(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.repo = self.root / "project"
+        self.repo.mkdir()
+        for name in ("deploy.py", "compose.yaml"):
+            shutil.copy(BASE/name, self.repo/name)
+        shutil.copytree(BASE/"afterframe-solo", self.repo/"afterframe-solo",
+                        ignore=shutil.ignore_patterns("sample","solo-data",".env","__pycache__"))
+        self.tv, self.movies = self.root/"TV Shows", self.root/"movies"
+        self.tv.mkdir()
+        self.movies.mkdir()
+        self.data = self.root/"data"
+        self.env = {k:v for k,v in os.environ.items()
+                    if k in {"HOME","PATH","DOCKER_CONFIG","XDG_CONFIG_HOME"}}
+        self.config = dict(ROOT=self.data, TV_SHARE=self.tv, MOVIE_SHARE=self.movies,
+                           APP_UID=os.getuid() or 568, APP_GID=os.getgid() or 568,
+                           SUBTITLE_LANGUAGE="da", SETTLE_SECONDS=12)
+        self.write()
+
+    def write(self):
+        (self.repo/".env").write_text("".join(f"{k}={v}\n" for k,v in self.config.items()))
+
+    def deploy(self, action, success=True):
+        result = subprocess.run([sys.executable, self.repo/"deploy.py", action],
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode == 0, success, result.stderr)
+        return result
+
+    def test_prepare_twice(self):
+        self.deploy("check")
+        self.assertFalse(self.data.exists())
+        self.deploy("prepare")
+        password = self.data/"auth/password"
+        saved = password.read_text()
+        self.assertEqual(len(saved.strip()), 48)
+        self.assertEqual(password.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(saved.strip(), self.deploy("prepare").stdout)
+        self.assertEqual(saved, password.read_text())
+        self.assertFalse(any(self.tv.iterdir()))
+        self.assertFalse(any(self.movies.iterdir()))
+
+    def test_missing_and_overlapping(self):
+        self.movies.rmdir()
+        self.deploy("prepare", False)
+        self.assertFalse(self.movies.exists())
+        self.config["MOVIE_SHARE"] = self.tv
+        self.write()
+        self.deploy("prepare", False)
+        self.assertFalse(self.data.exists())
+
+    def test_nvidia_and_paths(self):
+        result = subprocess.check_output(["docker","compose","config","--format","json"],
+                                         cwd=self.repo,env=self.env)
+        services = json.loads(result)["services"]
+        for name in ("ollama", "controller"):
+            devices = services[name]["deploy"]["resources"]["reservations"]["devices"]
+            self.assertEqual(devices[0]["driver"], "nvidia")
+        self.assertEqual(services["controller"]["build"]["args"]["ENABLE_CUDA"], "1")
+        self.assertNotIn("ports", services["ollama"])
+        self.assertEqual(services["dashboard"]["ports"][0]["host_ip"], "127.0.0.1")
+        for name in ("controller","dashboard"):
+            s = services[name]
+            self.assertEqual(s["environment"]["SUBTITLE_LANGUAGE"],"da")
+            self.assertEqual(s["environment"]["SETTLE_SECONDS"],"12")
+            by_target = {v["target"]:v for v in s["volumes"]}
+            for target, path in [("/library/shows",self.tv),("/library/movies",self.movies)]:
+                self.assertEqual(by_target[target]["source"],str(path))
+                self.assertTrue(by_target[target]["read_only"])
+                self.assertFalse(by_target[target].get("bind",{}).get("create_host_path"))
+
+
+if __name__ == "__main__":
+    unittest.main()

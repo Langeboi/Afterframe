@@ -1,10 +1,10 @@
 # Afterframe
 
-**Version 0.4** · [Native Debian 13 guest installation](DEBIAN.md) · [Dashboard and troubleshooting](DASHBOARD.md)
+**Version 0.5** · [Native Debian 13 guest installation](DEBIAN.md) · [Dashboard and troubleshooting](DASHBOARD.md)
 
-For a TrueNAS Debian container, start with DEBIAN.md. The following Docker setup remains available for Docker deployments. Both use the same exchange format.
+For a TrueNAS Debian container, start with DEBIAN.md. See [library setup](../LIBRARIES.md) for read-only TV and movie shares, subtitle reuse and priority. The following Docker setup remains available for Docker deployments. Both use the same exchange format.
 
-A three-host project for turning TV dialogue into single-channel YouTube Shorts. Use episodes you own or have permission to publish. The software cannot establish ownership, determine fair use or guarantee monetization.
+A three-host project for turning TV and movie dialogue into single-channel YouTube Shorts. Use episodes you own or have permission to publish. The software cannot establish ownership, determine fair use or guarantee monetization.
 
 ## Where the work happens
 
@@ -14,7 +14,7 @@ A three-host project for turning TV dialogue into single-channel YouTube Shorts.
 | 2 · Ryzen 5900X · 32 GB | Faster-Whisper Turbo on the RTX 2060 6 GB | Local speech model cache and exchange |
 | 3 · Ryzen 3700X · 16 GB | Qwen2.5 7B through Ollama on the RTX 3080 10 GB, scene selection, titles and descriptions | Local Ollama cache and exchange |
 
-The NAS creates a mono 16 kHz FLAC and publishes a request by atomic rename. A 45-minute track is about 86 MB before lossless compression. Server 2 consumes the FLAC and publishes words.json by atomic rename. Server 3 reads only the request and transcript for each job and publishes plan.json. The two workers can process successive episodes concurrently. The NAS renders and uploads. Only the NAS needs original episodes or YouTube credentials. Both compute hosts are trusted with the exchange. No Ollama port needs to be exposed on the LAN.
+The NAS first checks for usable subtitles. A matching text track supplies words.json directly, skipping the speech worker. Otherwise the NAS creates a mono 16 kHz FLAC and publishes a request by atomic rename. A 45-minute track is about 86 MB before lossless compression. Server 2 consumes the FLAC and publishes words.json by atomic rename. Server 3 reads only the request and transcript for each job and publishes plan.json. The two workers can process successive episodes concurrently. The NAS renders and uploads. Only the NAS needs original episodes or YouTube credentials. Both compute hosts are trusted with the exchange. No Ollama port needs to be exposed on the LAN.
 
 **Upgrading from two machines** — stop the combined analyzer before starting the new services. Preserve the exchange, state, and outputs. A complete transcript or plan is reused. Keep exactly one controller, one speech process and one ranker. The old compute.yaml and worker role remain for the two-machine layout only. Never run both layouts on one exchange.
 
@@ -28,7 +28,7 @@ Use the native Debian instructions for your NAS container. For Docker on any hos
 
 1. Create a dedicated dataset such as `/mnt/tank/afterframe` with subdirectories `inbox`, `exchange`, `finished`, `state` and `secrets` plus `dashboard-auth`. Use a separate NFS-exportable dataset for exchange if needed. Grant the app UID read access to inbox and secrets, and write access to exchange, finished and state. Keep state, finished and credentials private to the NAS. Only trusted operators should have write access. Never put secrets in exchange.
 2. Export **only exchange** over NFS read/write to the two compute guest IPs on a trusted LAN. Map all three app accounts to the same effective NAS identity. JSON files are owner-only. Atomic rename must work. Each compute host is trusted to supply metadata and cut decisions.
-3. Copy `nas.env.example` to `nas.env`. Set ROOT and IDs. Find the Intel render node using `ls -l /dev/dri/by-path` and get its numeric group using `stat -c %g /dev/dri/renderD128` with the correct device. Set ARC_DEVICE and RENDER_GID. The host must recognize the Arc GPU. Leave uploads off.
+3. Copy `nas.env.example` to `nas.env`. Set ROOT and IDs. Find the Intel render node using `ls -l /dev/dri/by-path` and get its numeric group using `stat -c %g /dev/dri/renderD128` with the correct device. Set ARC_DEVICE and RENDER_GID. The host must recognize the Arc GPU. Leave uploads off. Create the [dashboard password](DASHBOARD.md) before starting. Include `-f shares.yaml` on NAS commands when using TV_SHARE and MOVIE_SHARE.
 
 ```sh
 docker compose --env-file nas.env -f nas.yaml -f arc.yaml up -d --build

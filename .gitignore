@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.local
+*.log
+*.key
+*.pem
+*.bundle
+*.zip
+__pycache__/
+.venv/
+data/
+auth/
+secrets/

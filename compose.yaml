@@ -1,0 +1,7 @@
+# Solo for a Linux host with NVIDIA Container Toolkit. Compose v2.24+.
+name: afterframe-solo
+include:
+  - path:
+      - ./afterframe-solo/compose.yaml
+      - ./afterframe-solo/shares.yaml
+      - ./afterframe-solo/nvidia.yaml
