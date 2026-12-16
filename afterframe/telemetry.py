@@ -152,7 +152,7 @@ def start(component):
     log.addHandler(RotatingFileHandler(root/f"{role}.jsonl", maxBytes=2_000_000,
                                       backupCount=4, encoding="utf-8"))
     log.addHandler(logging.StreamHandler())
-    event("Service started", version="0.5")
+    event("Service started", version="0.6")
     if role != "dashboard":
         stage("Idle")
         threading.Thread(target=monitor, daemon=True).start()

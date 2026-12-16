@@ -136,7 +136,7 @@ def process(source, key, item=None):
         render(source, staging/name, c, series, index)
         t.finished("Clip verified", clip=index, size_bytes=(staging/name).stat().st_size)
         thumbnail(source, key, index, c["start"]+3)
-        metadata.append(dict(kind=info.get("kind","tv"),file=name, title=f"{c['title']} | {series}"[:96],
+        metadata.append(dict(style=os.getenv("EDIT_STYLE","focus"),kind=info.get("kind","tv"),file=name, title=f"{c['title']} | {series}"[:96],
                              description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
                              start=c["start"], end=c["end"]))
     if identity(source) != key:

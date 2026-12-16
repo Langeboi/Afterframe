@@ -1,6 +1,6 @@
 # Afterframe
 
-**Version 0.5** · [Native Debian 13 guest installation](DEBIAN.md) · [Dashboard and troubleshooting](DASHBOARD.md)
+**Version 0.6** · [Native Debian 13 guest installation](DEBIAN.md) · [Dashboard and troubleshooting](DASHBOARD.md)
 
 For a TrueNAS Debian container, start with DEBIAN.md. See [library setup](../LIBRARIES.md) for read-only TV and movie shares, subtitle reuse and priority. The following Docker setup remains available for Docker deployments. Both use the same exchange format.
 
@@ -18,7 +18,7 @@ The NAS first checks for usable subtitles. A matching text track supplies words.
 
 **Upgrading from two machines** — stop the combined analyzer before starting the new services. Preserve the exchange, state, and outputs. A complete transcript or plan is reused. Keep exactly one controller, one speech process and one ranker. The old compute.yaml and worker role remain for the two-machine layout only. Never run both layouts on one exchange.
 
-**The look.** A midnight-blue vertical poster with a mint cut number and progress line, tangerine word highlights and a show/episode credit. A 1080 × 608 window preserves widescreen blocking and two-person shots. The editor selects continuous scenes and leaves the original shot order intact. Output is 1080 × 1920, 30 fps H.264, stereo or source-channel AAC, loudness-normalized. See [the synthetic test frame](preview.png).
+**Editing styles.** The controller defaults to Focus with a brief headline, progressive captions and a stable crop for each confidently detected close-up. Uncertain shots keep the full width. Use `EDIT_STYLE=poster` for the persistent headline, progress bar and full composition. See [the synthetic test frame](preview.png) and [the style guide](../README.md#editing). All output is 1080 × 1920 H.264/AAC at 30 fps.
 
 ## Install
 
@@ -77,7 +77,7 @@ Start with one licensed SDR episode. Copy it to inbox under a temporary extensio
 docker compose --env-file nas.env -f nas.yaml -f arc.yaml exec controller python status.py
 ```
 
-Read `finished/<job>/episode.json` and watch the MP4s on the NAS. The first pass aims for 5–10 scenes per 45 minutes. It considers roughly 36- and 53-second intervals at dialogue boundaries and asks Qwen to rank up to two per four-minute window with one minute of lookahead. It rejects overlaps and long speech gaps and keeps up to ten above MIN_SCORE. There is no forced minimum. Raising the threshold reduces output. Scores are subjective. Silent reveals, rapid action, multiple languages and dialogue over loud music can produce poor results. This version has no visual shot analysis, HDR tone mapping or automatic translation. Typography is tuned for Latin-script dialogue. Review the first batch for captions, plot accuracy and cut quality before enabling uploads.
+Read `finished/<job>/episode.json` and watch the MP4s on the NAS. The first pass aims for 5–10 scenes per 45 minutes. It considers roughly 36- and 53-second intervals at dialogue boundaries and asks Qwen to rank up to two per four-minute window with one minute of lookahead. It rejects overlaps and long speech gaps and keeps up to ten above MIN_SCORE. There is no forced minimum. Raising the threshold reduces output. Scores are subjective. Silent reveals, rapid action, multiple languages and dialogue over loud music can produce poor results. Visual analysis runs only on selected clips for framing. HDR tone mapping and translation are unavailable. Typography is tuned for Latin-script dialogue. Review the first batch for captions, plot accuracy and cut quality before enabling uploads.
 
 An unchanged file is skipped after completion. Renaming, touching or replacing an input creates a new job. This is file identity tracking, not content fingerprinting. Avoid reintroducing previous exports. The controller deletes the FLAC after success but retains the transcript and edit plan. Keeping the NAS state, upload receipts and exchange records together prevents accidental reprocessing.
 

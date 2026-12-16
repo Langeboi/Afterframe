@@ -181,7 +181,7 @@ def diagnostics(request):
     # Explicit allow list. In particular omit ffmpeg stderr, paths and free-form details.
     allowed = set("ts role level message job stage elapsed_s trace error errno http exit duration_s size_bytes clip total clips words candidates suggestions offset_s attempt percent threshold version visibility gpu_metrics_unavailable ollama_offline".split())
     events = [{k:v for k,v in row.items() if k in allowed} for row in entries()]
-    return JSONResponse({"version":"0.7", "generated":time.time(), "events":events,
+    return JSONResponse({"version":"0.8", "generated":time.time(), "events":events,
                          "nodes":{k:{a:b for a,b in v.items() if a in allowed or a in
                                    ("online","since","free","disk_total","encoder","device","threads","speech","ranking","memory","available","gpu_name","gpu_free","gpu_total","utilization","temperature")}
                                    for k,v in hosts().items()}},

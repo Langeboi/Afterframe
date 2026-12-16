@@ -8,6 +8,7 @@ services:
     restart: unless-stopped
     user: "${APP_UID:-568}:${APP_GID:-568}"
     environment:
+      EDIT_STYLE: "${EDIT_STYLE:-focus}"
       SUBTITLE_LANGUAGE: "${SUBTITLE_LANGUAGE:-auto}"
       LIBRARY_SCAN_SECONDS: "${LIBRARY_SCAN_SECONDS:-30}"
       SETTLE_SECONDS: "${SETTLE_SECONDS:-90}"

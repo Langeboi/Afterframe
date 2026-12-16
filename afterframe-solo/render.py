@@ -1,4 +1,5 @@
-"""Afterframe / Cue Cut. Preserve the full widescreen composition in a portrait poster."""
+"""Render the selected dialogue scene with Focus or the original poster layout."""
+import focus
 import json
 from resources import PROFILE,encoder_args
 import os
@@ -110,19 +111,25 @@ def render(source, dest, clip, series, index):
     threads=str(PROFILE.get("threads",2))
     device=bool(hw)
     with tempfile.TemporaryDirectory() as tmp:
-        Path(tmp, "cue.ass").write_text(overlay(clip, series, index))
-        filters = (
-            "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1,scale=1080:608:force_original_aspect_ratio=decrease:"
-            "force_divisible_by=2,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,"
-            "pad=1080:1920:0:650:0x0F151E,"
-            "drawbox=x=0:y=0:w=1080:h=650:c=0x131E2B:t=fill,"
-            "drawbox=x=82:y=303:w=78:h=6:c=0xFF9661:t=fill,"
-            "drawbox=x=170:y=305:w=764:h=2:c=0x40606D:t=fill,"
-            "drawbox=x=82:y=1510:w=850:h=2:c=0x40606D:t=fill,"
-            "ass=cue.ass[base];"
-            "color=c=0xC2F791:s=1080x8:r=30[bar];"
-            f"[base][bar]overlay=x='-W+W*t/{length}':y=1258:shortest=1,"
-            + ("format=nv12,hwupload" if device else "format=yuv420p") + "[v]")
+        if clip.get("style", os.getenv("EDIT_STYLE","focus")) == "focus":
+            ratio = focus.aspect(probe(source))
+            crops = focus.plan(source,clip,ratio)
+            Path(tmp, "cue.ass").write_text(focus.overlay(clip,HEADER,stamp,headline,crops,ratio))
+            filters = focus.graph(ratio,crops)+("format=nv12,hwupload" if device else "format=yuv420p")+"[v]"
+        else:
+            Path(tmp, "cue.ass").write_text(overlay(clip, series, index))
+            filters = (
+                "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1,scale=1080:608:force_original_aspect_ratio=decrease:"
+                "force_divisible_by=2,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,"
+                "pad=1080:1920:0:650:0x0F151E,"
+                "drawbox=x=0:y=0:w=1080:h=650:c=0x131E2B:t=fill,"
+                "drawbox=x=82:y=303:w=78:h=6:c=0xFF9661:t=fill,"
+                "drawbox=x=170:y=305:w=764:h=2:c=0x40606D:t=fill,"
+                "drawbox=x=82:y=1510:w=850:h=2:c=0x40606D:t=fill,"
+                "ass=cue.ass[base];"
+                "color=c=0xC2F791:s=1080x8:r=30[bar];"
+                f"[base][bar]overlay=x='-W+W*t/{length}':y=1258:shortest=1,"
+                + ("format=nv12,hwupload" if device else "format=yuv420p") + "[v]")
         subprocess.run(FF + hw + ["-filter_complex_threads",threads,"-threads",threads,"-ss", str(clip["start"]), "-i", str(source.resolve()),
                        "-filter_complex", filters, "-map", "[v]", "-map", "0:a:0",
                        "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.018,afade=t=out:st={length-.08}:d=0.08", "-t", str(length),

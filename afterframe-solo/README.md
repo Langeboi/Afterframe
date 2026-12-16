@@ -1,4 +1,4 @@
-# Afterframe Solo 0.7 · Manual test build
+# Afterframe Solo 0.8 · Manual test build
 
 One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional manual YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. Solo is a separate installation from Afterframe Cluster. Do not have both watch the same inbox or share queue state.
 
@@ -93,6 +93,8 @@ install -m 644 sample/Test.S01E01.mp4 solo-data/inbox/
 
 Look for one short. Switch back to automatic transcription and selection before trying a full episode. **Episode queue → episode** shows the processing time of the successful attempt and the average per short. This excludes the stable-file wait, queue time and any previous failed attempts. It includes first-use model downloads during processing. Open a short for its individual render and verification time. The activity log records audio, transcription, scene scoring and rendering milestones. All shorts from an episode appear together after verification. The time per short is most useful after two or three representative episodes with cached models.
 
+**System → Editing → Editing style** defaults to Focus. It reveals short uppercase phrases as the dialogue plays, clears the headline after 5.2 seconds and uses a steady crop when faces fit. The full width is retained when detection is uncertain. Select Poster for the original full-width template and persistent headline. [Compare the styles](../README.md#editing). Existing files stay as rendered.
+
 **System** also controls the cut length range, maximum count, score threshold, burned-in captions and on-screen label. Changes take effect when the next job starts. Short padding around speech can add up to 0.37 seconds. Narrow duration ranges may produce no qualifying scenes. If this happens, widen the range and retry. Existing MP4s stay unchanged.
 
 ## Resource selection
@@ -140,7 +142,7 @@ install -m 600 client_secret.json solo-data/secrets/client_secret.json
 4. Save the settings and open one short. Choose **Review upload**, check the channel, visibility and audience, confirm you have publishing rights, then click **Upload this short**. This sends that single MP4 and its metadata. Private uploads still send data to Google. This path does not send the SRT or preview. Check YouTube Studio for processing, restrictions and final visibility. Google may restrict uploads to private for unaudited API projects. Testing-mode refresh tokens can expire.
 5. The first transfer binds the local receipt ledger to one channel. A .pending marker blocks resending that clip after an uncertain transfer. Check Studio before changing it. The controller never scans for uploads or uses Google credentials. Legacy UPLOAD_MODE, ALL_SOURCES_CLEARED and interval values have no effect.
 
-## Upgrade from Solo 0.4, 0.5 or 0.6
+## Upgrade from Solo 0.4, 0.5, 0.6 or 0.7
 
 Stop both old services first, particularly if uploads were enabled. Back up the data directories, settings and credentials. Install from a clean extracted directory. For Docker keep the same absolute ROOT, APP_UID and APP_GID. For Debian remove any old controller LoadCredential override for YouTube and run the installer again. Use the new dashboard setup for the optional connection. Old output and receipt files stay readable. Old clips may lack timings. Leave the Cluster installation separate.
 

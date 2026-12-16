@@ -99,7 +99,7 @@ def process(source, key, item=None):
             resources.PROFILE[field]=chosen
         elif field in resources.AUTOMATIC:
             resources.PROFILE[field]=resources.AUTOMATIC[field]
-    t.event("Processing settings applied",key,ranking=settings["ranking"],limit=settings["limit"],
+    t.event("Processing settings applied",key,style=settings["style"],ranking=settings["ranking"],limit=settings["limit"],
             minimum=settings["minimum"],maximum=settings["maximum"],score=settings["score"])
     local = STATE/f"{key}.json"
     probe_data=None
@@ -145,7 +145,7 @@ def process(source, key, item=None):
     metadata = []
     for index, c in enumerate(plan, 1):
         c["kind"]=info.get("kind","tv")
-        c.update(brand=settings["brand"], captions=settings["captions"])
+        c.update(style=settings["style"], brand=settings["brand"], captions=settings["captions"])
         rendering=time.monotonic()
         t.stage("Rendering", key, clip=index, total=len(plan), start_s=c["start"], end_s=c["end"])
         slug = re.sub(r"[^\w]+", "-", c["title"]).strip("-")
@@ -161,7 +161,7 @@ def process(source, key, item=None):
         t.finished("Clip verified", clip=index, size_bytes=(staging/name).stat().st_size)
         render_s=round(time.monotonic()-rendering,2)
         thumbnail(source, key, index, c["start"]+3)
-        metadata.append(dict(kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
+        metadata.append(dict(style=settings["style"],kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
                              file=name,render_s=render_s, title=f"{c['title']} | {series}"[:96],
                              description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
                              start=c["start"], end=c["end"]))

@@ -147,6 +147,17 @@ class Dashboard(TestCase):
             self.assertEqual(json.loads(z.read("youtube.json"))["tags"],"TV, series")
         self.assertEqual(self.client.get("/export/invalid/1").status_code,404)
 
+    def test_style_upgrade_and_selection(self):
+        old = self.state()["settings"]["processing"]
+        old.pop("style")
+        old["limit"]=4
+        write(d.STATE/"processing.json",old)
+        data = self.state()["settings"]["processing"]
+        self.assertEqual(data,dict(old,style="focus"))
+        self.assertEqual(self.client.post("/api/settings/processing",json=dict(data,style="bad")).status_code,400)
+        self.assertEqual(self.client.post("/api/settings/processing",json=dict(data,style="poster")).status_code,200)
+        self.assertEqual(self.state()["settings"]["processing"]["style"],"poster")
+
     def test_processing_options(self):
         data=self.state()["settings"]["processing"]
         self.assertEqual(self.client.post("/api/settings/processing",json=dict(data,minimum=59)).status_code,400)

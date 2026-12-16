@@ -1,4 +1,4 @@
-# Afterframe 0.5 · Native Debian installation
+# Afterframe 0.6 · Native Debian installation
 
 Use a **Debian 13 guest with systemd** on TrueNAS. Run all installation commands inside that guest as root. The TrueNAS host only needs the guest, storage mappings, network and optional render device. The guest does not need Docker. Run one speech service on Server 2 and one ranking service on Server 3. Each can use native Debian or its own Docker Compose file.
 

@@ -5,8 +5,8 @@ Afterframe turns TV episodes and films into captioned portrait clips on local ha
 | Deployment | Entry point |
 | --- | --- |
 | Ryzen 5900X, 32 GB RAM, RTX 2060 6 GB | Use the root Compose setup below |
-| Other GPUs, CPU only, or native Debian | [Solo 0.7](afterframe-solo/README.md) |
-| TrueNAS Debian guest + 2060 speech worker + 3080 ranking worker | [Cluster 0.5](afterframe/README.md) and [Debian instructions](afterframe/DEBIAN.md) |
+| Other GPUs, CPU only, or native Debian | [Solo 0.8](afterframe-solo/README.md) |
+| TrueNAS Debian guest + 2060 speech worker + 3080 ranking worker | [Cluster 0.6](afterframe/README.md) and [Debian instructions](afterframe/DEBIAN.md) |
 
 Use one deployment per library. Keep queue state and output separate between deployments. Only process and publish material you have permission to use.
 
@@ -62,9 +62,13 @@ This uses a fast-forward pull and reruns the installer. Your ignored .env, dashb
 
 ## Editing
 
-<img src="afterframe-solo/preview.png" width="270" alt="Synthetic Clockwork scene with headline, word highlighting, progress line and source credit">
+<img src="afterframe-solo/preview.png" width="270" alt="Synthetic Clockwork scene with headline, a progressive caption and the channel label">
 
-The editor favors an immediate question, disagreement or surprise, a tight exchange and a complete closing line. It rejects long pauses and overlapping selections. It targets 5–10 clips for a dialogue-rich 45-minute episode, with up to 10 per source, including films. A weak source can yield fewer or no usable clips. The template preserves the full widescreen scene, uses a short two- or three-line headline when needed, highlights the active word in orange and has a mint progress line. Audio receives loudness normalization and short fades. Selection is based on dialogue. Silent action, speaker tracking and reframing are outside this version.
+The editor favors an immediate question, disagreement or surprise, a tight exchange and a complete closing line. It rejects long pauses and overlapping selections. It targets 5–10 clips for a dialogue-rich 45-minute episode, with up to 10 per source, including films. A weak source can yield fewer or no usable clips. Selection uses the dialogue, so a great silent moment can be missed. Source order and audio are preserved, with loudness normalization and short fades.
+
+**Focus** is the default for new renders. The hook leaves after 5.2 seconds. Short uppercase captions appear in sync with the speech, with a brighter accent for the end of a phrase. The renderer samples each selected landscape clip locally at 10 fps to estimate shot changes. An OpenCV detector checks a few frames per shot for faces and sets a steady crop for the whole shot. Wide groups and uncertain detections keep the original width over a blurred background. No face identities or images from the detector are saved. The crop follows shot changes, so it can miss profiles or people moving across the frame. Check framing and caption timing in the library.
+
+**Poster** keeps the original widescreen view, persistent title, source label and progress line. In Solo use **System → Editing → Editing style**. In Cluster set `EDIT_STYLE=poster` or `EDIT_STYLE=focus` in the controller environment and restart the controller. Existing renders stay unchanged. Both layouts keep the original soundtrack. Neither adds generated narration or background music.
 
 ## Development checks
 

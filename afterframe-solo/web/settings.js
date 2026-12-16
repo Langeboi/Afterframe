@@ -37,8 +37,9 @@ function pipelineFields(d){
  head('Editing')+'<div class="fields">'+
  pair(number('minimum','Minimum seconds',30,58),number('maximum','Maximum seconds',31,59))+
  pair(number('score','Minimum score',0,100),number('limit','Shorts per video, up to',1,10))+
+ field('style','Editing style',d.style,{focus:'Focus · Shot framing and live captions',poster:'Poster · Full scene and headline'})+
  field('brand','On-screen label',d.brand,'text','required maxlength="24"')+
- field('captions','Burn in word-by-word captions',d.captions,'check')+
+ field('captions','Burn in timed captions',d.captions,'check')+
  '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>';
 }
 function connectionPanel(){
