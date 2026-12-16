@@ -94,24 +94,25 @@ def plan(source, clip, ratio):
     return crops
 
 
-def graph(ratio, crops):
+def graph(ratio, crops, medium=()):
     """Make a low-resolution blurred extension behind the uncropped fallback."""
     base = "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1"
     if ratio <= .64:
         return base+",scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,ass=cue.ass,"
-    graph = base+(",split=3[bg][wide][tight];" if crops else ",split[bg][wide];")
+    layers = [(h, spans) for h, spans in ((720,medium), (1200,crops)) if spans]
+    graph = base+f",split={2+len(layers)}[bg][wide]"+"".join(f"[v{h}]" for h,_ in layers)+";"
     graph += ("[bg]scale=108:192:force_original_aspect_ratio=increase,crop=108:192,"
               "gblur=sigma=8,eq=brightness=-0.12:contrast=0.56:saturation=0.72,scale=1080:1920[matte];"
               "[wide]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2[full];"
               "[matte][full]overlay=(W-w)/2:(H-h)/2:shortest=1")
-    if crops:
-        # Mutually exclusive intervals, evaluated on the clip timeline after seeking.
-        intervals = [f"gte(t,{a:.3f})*lt(t,{b:.3f})" for a,b,_ in crops]
-        xpos = "+".join(f"{active}*{c[2]:.5f}" for active,c in zip(intervals,crops))
+    for height, spans in layers:
+        # Evaluate both filters on the same integer output frame to avoid a flash at cuts.
+        intervals = [f"between(round(t*30),{round(a*30)},{round(b*30)-1})" for a,b,_ in spans]
+        xpos = "+".join(f"{active}*{c[2]:.5f}" for active,c in zip(intervals,spans))
         active = "+".join(intervals)
-        graph += ("[canvas];[tight]scale=-2:1200,"
-                  f"crop=1080:1200:x='iw*({xpos})-ow/2':y=0[subject];"
-                  f"[canvas][subject]overlay=0:360:shortest=1:enable='{active}'")
+        graph += (f"[base{height}];[v{height}]scale=-2:{height},"
+                  f"crop=1080:{height}:x='iw*({xpos})-ow/2':y=0[sub{height}];"
+                  f"[base{height}][sub{height}]overlay=0:{(1920-height)//2}:shortest=1:enable='{active}'")
     return graph+",ass=cue.ass,"
 
 
@@ -142,7 +143,7 @@ def fontsize(text, limit, area=820):
     return min(limit, int(area/max(width,1)))
 
 
-def overlay(clip, header, stamp, headline, crops=(), ratio=16/9):
+def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     events = [header]
     offset = clip["start"]
     duration = clip["end"]-offset
@@ -159,7 +160,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9):
     size = min(fontsize(part,66,930) for part in lines)
     # A compact opening headline slides away, leaving the scene unobstructed.
     end = min(duration,5.2)
-    top = 470 if ratio >= 1.5 and not any(a < end for a,_,_ in crops) else 263
+    top = 470 if not lower and ratio >= 1.5 and not any(a < end for a,_,_ in crops) else 263
     for n,part in enumerate(lines):
         y = int(top + (n-(len(lines)-1)/2)*size*.98)
         accent = "9FFFC2" if n==len(lines)-1 else "FFFFFF"
@@ -173,7 +174,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9):
         finish = min(duration,words[j-1][1]-offset+.35,
                      words[j][0]-offset if j<len(words) else duration)
         tight = ratio < 1.35 or any(a<=begin<b for a,b,_ in crops)
-        y = 1060 if tight else 1120
+        y = 1272 if lower else (1060 if tight else 1120)
         color = PALETTE[seq % len(PALETTE)]
         # Anchor the full phrase, including invisible future words, to prevent horizontal jitter.
         split = len(tokens)

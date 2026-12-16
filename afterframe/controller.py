@@ -133,10 +133,11 @@ def process(source, key, item=None):
         t.stage("Rendering", key, clip=index, total=len(plan), start_s=c["start"], end_s=c["end"])
         slug = re.sub(r"[^\w]+", "-", c["title"]).strip("-")
         name = f"{index:02}-{slug}.mp4"
+        c["style"] = os.getenv("EDIT_STYLE", "close")
         render(source, staging/name, c, series, index)
         t.finished("Clip verified", clip=index, size_bytes=(staging/name).stat().st_size)
         thumbnail(source, key, index, c["start"]+3)
-        metadata.append(dict(style=os.getenv("EDIT_STYLE","focus"),kind=info.get("kind","tv"),file=name, title=f"{c['title']} | {series}"[:96],
+        metadata.append(dict(style=c["style"],kind=info.get("kind","tv"),file=name, title=f"{c['title']} | {series}"[:96],
                              description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
                              start=c["start"], end=c["end"]))
     if identity(source) != key:

@@ -153,10 +153,11 @@ class Dashboard(TestCase):
         old["limit"]=4
         write(d.STATE/"processing.json",old)
         data = self.state()["settings"]["processing"]
-        self.assertEqual(data,dict(old,style="focus"))
+        self.assertEqual(data,dict(old,style="close"))
         self.assertEqual(self.client.post("/api/settings/processing",json=dict(data,style="bad")).status_code,400)
-        self.assertEqual(self.client.post("/api/settings/processing",json=dict(data,style="poster")).status_code,200)
-        self.assertEqual(self.state()["settings"]["processing"]["style"],"poster")
+        for style in ("poster", "focus", "close"):
+            self.assertEqual(self.client.post("/api/settings/processing",json=dict(data,style=style)).status_code,200)
+            self.assertEqual(self.state()["settings"]["processing"]["style"],style)
 
     def test_processing_options(self):
         data=self.state()["settings"]["processing"]

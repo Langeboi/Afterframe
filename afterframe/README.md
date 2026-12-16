@@ -18,7 +18,7 @@ The NAS first checks for usable subtitles. A matching text track supplies words.
 
 **Upgrading from two machines** — stop the combined analyzer before starting the new services. Preserve the exchange, state, and outputs. A complete transcript or plan is reused. Keep exactly one controller, one speech process and one ranker. The old compute.yaml and worker role remain for the two-machine layout only. Never run both layouts on one exchange.
 
-**Editing styles.** The controller defaults to Focus with a brief headline, progressive captions and a stable crop for each confidently detected close-up. Uncertain shots keep the full width. Use `EDIT_STYLE=poster` for the persistent headline, progress bar and full composition. See [the synthetic test frame](preview.png) and [the style guide](../README.md#editing). All output is 1080 × 1920 H.264/AAC at 30 fps.
+**Editing styles.** New controllers default to Close with local face detection, shot-based framing and lower progressive captions. For an existing installation set `EDIT_STYLE=close` in nas.env or /etc/afterframe/controller.env and recreate the Compose controller or restart the native service. Use `focus` for the prior framing or `poster` for a persistent headline and full composition. See [the style guide](../README.md#editing). All output is 1080 × 1920 H.264/AAC at 30 fps.
 
 ## Install
 

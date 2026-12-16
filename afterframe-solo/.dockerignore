@@ -1,5 +1,7 @@
 *
 !*.py
+!yunet.onnx
+!yunet-LICENSE
 !youtube-requirements.txt
 !web/**
 !requirements.txt

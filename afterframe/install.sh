@@ -55,7 +55,7 @@ units=("$role")
 if [[ $role == controller ]]; then
     units+=(dashboard)
     "${pip_install[@]}" -r youtube-requirements.txt opencv-python-headless==4.12.0.88 'starlette>=0.49.1,<2' 'uvicorn>=0.35,<1'
-    files+=(focus.py media.py subtitles.py controller.py dashboard.py render.py youtube.py status.py)
+    files+=(focus.py close.py yunet.onnx yunet-LICENSE media.py subtitles.py controller.py dashboard.py render.py youtube.py status.py)
     install -d -m 755 "$app/web"
     install -m 644 web/app.js web/index.html web/style.css "$app/web"
     if [[ ! -f $conf/password ]]; then

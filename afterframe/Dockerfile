@@ -3,7 +3,7 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
 WORKDIR /app
 COPY youtube-requirements.txt .
 RUN --mount=type=secret,id=cert,target=/run/secrets/ca.pem if [ -f /run/secrets/ca.pem ]; then export PIP_CERT=/run/secrets/ca.pem; fi; pip install --no-cache-dir -r youtube-requirements.txt opencv-python-headless==4.12.0.88
-COPY --chmod=644 *.py .
+COPY --chmod=644 *.py yunet.onnx yunet-LICENSE .
 ENV PYTHONUNBUFFERED=1 HOME=/tmp
 CMD ["python", "controller.py"]
 
@@ -17,7 +17,7 @@ CMD ["python","worker.py"]
 FROM python:3.12-slim-trixie AS dashboard
 WORKDIR /app
 RUN --mount=type=secret,id=cert,target=/run/secrets/ca.pem if [ -f /run/secrets/ca.pem ]; then export PIP_CERT=/run/secrets/ca.pem; fi; pip install --no-cache-dir 'starlette>=0.49.1,<2' 'uvicorn>=0.35,<1'
-COPY --chmod=644 focus.py common.py media.py subtitles.py telemetry.py controller.py dashboard.py render.py youtube.py ./
+COPY --chmod=644 focus.py close.py common.py media.py subtitles.py telemetry.py controller.py dashboard.py render.py youtube.py ./
 COPY --chmod=755 web/ web/
 ENV PYTHONUNBUFFERED=1 HOME=/tmp
 CMD ["uvicorn", "dashboard:app", "--host", "0.0.0.0", "--port", "8787", "--no-access-log"]

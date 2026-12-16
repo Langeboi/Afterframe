@@ -1,4 +1,5 @@
-"""Render the selected dialogue scene with Focus or the original poster layout."""
+"""Render the selected dialogue scene with Close, Focus or Poster."""
+import close
 import focus
 import json
 import os
@@ -111,11 +112,16 @@ def render(source, dest, clip, series, index):
     encode = (["-c:v", "h264_vaapi", "-b:v", "7M"] if device else
               ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"])
     with tempfile.TemporaryDirectory() as tmp:
-        if clip.get("style", os.getenv("EDIT_STYLE","focus")) == "focus":
+        style = clip.get("style", os.getenv("EDIT_STYLE", "close"))
+        if style in ("close", "focus"):
             ratio = focus.aspect(probe(source))
-            crops = focus.plan(source,clip,ratio)
-            Path(tmp, "cue.ass").write_text(focus.overlay(clip,HEADER,stamp,headline,crops,ratio))
-            filters = focus.graph(ratio,crops)+("format=nv12,hwupload" if device else "format=yuv420p")+"[v]"
+            if style == "close":
+                crops, medium = close.plan(source, clip, ratio)
+            else:
+                crops, medium = focus.plan(source, clip, ratio), []
+            script = focus.overlay(clip, HEADER, stamp, headline, crops, ratio, lower=style=="close")
+            Path(tmp, "cue.ass").write_text(script)
+            filters = focus.graph(ratio,crops,medium)+("format=nv12,hwupload" if device else "format=yuv420p")+"[v]"
         else:
             Path(tmp, "cue.ass").write_text(overlay(clip, series, index))
             filters = (

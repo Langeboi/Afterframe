@@ -11,7 +11,7 @@ RUN --mount=type=secret,id=pip_ca \
     if [ "$ENABLE_CUDA" = 1 ]; then \
         pip install --no-cache-dir nvidia-cublas-cu12==12.6.4.1 nvidia-cudnn-cu12==9.5.1.17; \
     fi
-COPY --chmod=644 *.py ./
+COPY --chmod=644 *.py yunet.onnx yunet-LICENSE ./
 COPY --chmod=755 web/ web/
 ENV PYTHONPATH=/app HOME=/tmp PYTHONUNBUFFERED=1 HF_HOME=/models LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib
 CMD ["python", "/app/controller.py"]
