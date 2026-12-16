@@ -71,7 +71,7 @@ def prepare(root, uid, gid):
             f.write(secrets.token_hex(24) + "\n")
             if not os.geteuid():
                 os.fchown(f.fileno(), uid, gid)
-    if password.is_symlink() or not password.is_file() or not password.stat().st_size:
+    if password.is_symlink() or not password.is_file() or len(password.read_bytes().strip()) < 16:
         sys.exit(f"Check the existing password file: {password}")
     print(f"Dashboard user admin. Read {password} privately.")
 

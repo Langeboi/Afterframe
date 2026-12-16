@@ -4,7 +4,7 @@ x-shared: &shared
   working_dir: /app
   pull_policy: never
   restart: unless-stopped
-  user: "${APP_UID}:${APP_GID}"
+  user: "${APP_UID:?Set APP_UID}:${APP_GID:?Set APP_GID}"
   env_file: [native/solo.env]
   environment: &paths
     INBOX: /inbox
@@ -31,11 +31,11 @@ services:
     depends_on:
       - ollama
     volumes:
-      - ${ROOT}/inbox:/inbox:ro
-      - ${ROOT}/finished:/finished
-      - ${ROOT}/work:/work
-      - ${ROOT}/models:/models
-      - ${ROOT}/state:/state
+      - ${ROOT:?Set an absolute data directory}/inbox:/inbox:ro
+      - ${ROOT:?Set an absolute data directory}/finished:/finished
+      - ${ROOT:?Set an absolute data directory}/work:/work
+      - ${ROOT:?Set an absolute data directory}/models:/models
+      - ${ROOT:?Set an absolute data directory}/state:/state
   dashboard:
     <<: *shared
     depends_on:
@@ -44,12 +44,12 @@ services:
     ports:
       - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8787}:8787"
     volumes:
-      - ${ROOT}/inbox:/inbox:ro
-      - ${ROOT}/finished:/finished:ro
-      - ${ROOT}/state:/state
-      - ${ROOT}/work:/work
-      - ${ROOT}/auth:/auth:ro
-      - ${ROOT}/secrets:/secrets
+      - ${ROOT:?Set an absolute data directory}/inbox:/inbox:ro
+      - ${ROOT:?Set an absolute data directory}/finished:/finished:ro
+      - ${ROOT:?Set an absolute data directory}/state:/state
+      - ${ROOT:?Set an absolute data directory}/work:/work
+      - ${ROOT:?Set an absolute data directory}/auth:/auth:ro
+      - ${ROOT:?Set an absolute data directory}/secrets:/secrets
   ollama:
     image: ollama/ollama:0.11.10
     restart: unless-stopped
