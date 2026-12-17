@@ -20,14 +20,15 @@ import telemetry as log
 
 
 def defaults():
-    return dict(enabled=True,hour=1,zone="Europe/Copenhagen",quality=True,voice="af_heart",brand="Afterframe Pulse",music=True,detail=True,
+    return dict(enabled=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice="af_heart",brand="Afterframe Pulse",music=True,detail=True,
                 model="auto",feeds=list(news.FEEDS))
 
 
 def validate(data):
     if (not isinstance(data,dict) or data.keys()!=defaults().keys()
             or type(data["hour"])!=int or not 0<=data["hour"]<=23
-            or any(type(data[k])!=bool for k in ("enabled","music","detail","quality"))
+            or any(type(data[k])!=bool for k in ("enabled","music","detail","quality","cinematic"))
+            or type(data["pace"])!=int or not 90<=data["pace"]<=120
             or not isinstance(data["voice"],str) or data["voice"] not in video.VOICES
             or data["model"] not in ("auto","qwen2.5:3b","qwen2.5:7b")
             or not isinstance(data["brand"],str) or not 1<=len(data["brand"].strip())<=24
@@ -48,7 +49,7 @@ def validate(data):
 def config(state):
     saved=preferences.stored(state/"pulse-settings.json",defaults())
     if isinstance(saved,dict):
-        for key in ("detail","zone","quality"):
+        for key in ("detail","zone","quality","cinematic","pace"):
             saved.setdefault(key,defaults()[key])
     return validate(saved)
 
@@ -162,7 +163,8 @@ def publish_local(out,state,key,date,settings,story,sources,started):
         info=dict(kind="news",origin="pulse",label=story["title"],date=date,basis="Edition",
                   transcript="Kokoro",duration=duration,file=story["title"])
         write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],
-              voice=settings["voice"],quality=settings["quality"],detail=settings["detail"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
+              voice=settings["voice"],quality=settings["quality"],pace=settings["pace"],cinematic=settings["cinematic"],
+              detail=settings["detail"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
         write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip]))
         job=EXCHANGE/key
         job.mkdir(exist_ok=True)
@@ -202,9 +204,9 @@ def tick(state,out,now=None):
     started=time.monotonic()
     record("Running","Preparing today’s story.",quality=settings["quality"])
     log.event("Pulse production started",key,date=date,zone=settings["zone"],manual=manual,
-              quality=settings["quality"],budget_s=7200 if settings["quality"] else None)
+              quality=settings["quality"],budget_s=14400 if settings["quality"] else None)
     try:
-        with production_window(7200 if settings["quality"] else 0):
+        with production_window(14400 if settings["quality"] else 0):
             story,pair=news.research(settings,history(out))
             sources,timings=publish_local(out,state,key,date,settings,story,pair,started)
         check=[i for i,b in enumerate(story["beats"],1) if b.get("reading",{}).get("match",1)<.8]
@@ -212,7 +214,7 @@ def tick(state,out,now=None):
         log.event("Pulse edition ready for manual review",key,elapsed_s=round(time.monotonic()-started,2))
     except BudgetExpired:
         log.event("Pulse production budget exhausted",key,level="warn")
-        record("Failed","The two-hour budget expired. Review Activity and retry.")
+        record("Failed","The four-hour budget expired. Review Activity and retry.")
     except news.Skip as exc:
         record("Skipped",str(exc))
         log.event("Pulse edition skipped",level="warn",reason=str(exc))

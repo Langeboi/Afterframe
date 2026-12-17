@@ -19,12 +19,16 @@ A controller restart resumes scheduling from the saved day and status. Interrupt
 
 ## Quality mode
 
-The default **Quality mode** allows up to two hours per attempt including first-use downloads. Pulse finishes as soon as the checks pass. The timer can interrupt a job, though native processing and cleanup may take additional time. No deliberate delay is added.
+The default **Quality mode** allows up to four hours per attempt including first-use downloads. Pulse finishes as soon as the checks pass. The timer can interrupt a job, though native processing and cleanup may take additional time. No deliberate delay is added.
 
 - Pulse compares matching coverage from two to seven selected publishers. It favors relevant announcements from NVIDIA, Google and Microsoft. It tries up to three writing angles per candidate story, checks each draft and compares the surviving scripts for clarity.
 - Kokoro reads each scene at five speeds with the same voice. A local Whisper base.en model checks the readings against the script. Pulse chooses a combination based on wording, pauses, pace, speed consistency and total runtime. The first run downloads the additional Whisper model into the model cache.
 - The review desk flags scenes with a lower transcript match. Numbers and acronyms may produce false alarms. Check these by ear. A transcription match cannot establish naturalness or factual accuracy.
 - Activity shows progress and take scores. The Studio ZIP records the selected reading for each scene in `pulse.json`. Disable Quality mode for the faster single-reading workflow. High-detail animation is controlled separately.
+
+### Narration speed
+
+**Pulse → Production → Speech speed** defaults to **108%** and accepts 90 to 120. At 100% Pulse uses the selected recording unchanged. It adjusts the tempo of speech separately from the music and preserves pitch. It then recalculates scene and caption timing. The renderer reduces the adjustment near the 30 and 60 second boundaries. The selected take’s diagnostic scores describe the original audio. Activity logs show the requested and applied speed. Check technical names and numbers by ear.
 
 ## Hardware
 
@@ -69,9 +73,17 @@ Kokoro narrates each scene separately. Sentence timings use the synthesized audi
 
 ### Illustrated explanations
 
-**High-detail animation** is on by default, including after an upgrade. It draws hardware at three times the width and height of the illustration area, adds fine details such as socket pins and contact highlights, then scales it down with a Lanczos filter. This takes additional CPU time on either host. For faster test renders, turn it off under **Pulse → Production** and save. Both modes produce the same video resolution and frame rate.
+**3D animation** and **High-detail animation** are enabled by default. Pulse animates 14 subjects using a bundled kit of meshes made in Blender. It moves the camera through the scene and animates individual parts such as impellers, cooling fins, lenses and chip packages. The style is illustrative. Dimensions and component counts can differ from an actual product.
 
-Pulse selects from 14 animated subjects using the scene text and the writer’s choice. Camera motion, accents and component details vary with the text. The parts are stylized examples. Dimensions, chip layouts, fan counts and connectors can differ from a named product.
+The script determines the shots. A story about cooling can separate the fans, heatsink and board. A memory story can move from a chip close-up to a warehouse filling with crates. Traffic lanes and parallel workstations illustrate data movement and independent tasks. These examples show a concept and carry no measured performance data. More time alone does not determine the number of transitions. Each story uses the subjects that fit its narration.
+
+The Docker and native installers include ModernGL and Mesa for headless rendering via EGL. Rebuild the image when upgrading. A separate Blender install is unnecessary. The renderer can use software rendering on the CPU, even with NVENC encoding. Activity logs record the active graphics renderer. If EGL cannot initialize, Pulse logs a warning and uses the existing illustrated animations. Uncheck **3D animation** to use those illustrations by choice. **High-detail animation** adds multisampling and higher resolution shadows in 3D, or 3× supersampling for drawn components. Both modes produce 1080 × 1920 video at 30 fps.
+
+To rebuild the included mesh library from source, run the following command inside `afterframe-solo` with Blender 4.3 installed.
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/make_pulse_meshes.py
+```
 
 For scenes at least four seconds long, Pulse can transition from an illustration to an explanation.
 
@@ -80,7 +92,7 @@ For scenes at least four seconds long, Pulse can transition from an illustration
 - Network examples split a postcard into numbered pieces, show possible routes and reassemble pieces arriving out of order. The postcard is an analogy for data transfer.
 - Other processes can highlight two or three steps. Each label must occur in the narration in the same order. Check that the steps imply the right sequence.
 
-The editorial review receives the proposed diagrams. Scenes without a matching explanation keep their illustration. The activity log records subjects and diagram types. In the Studio ZIP, see `pulse.json` for `detail`, each scene’s `art`, `steps`, `explanation` and timings. Review diagrams and numbers before publishing.
+The editorial review receives the proposed diagrams. Scenes without a matching explanation keep their illustration. The activity log records subjects and diagram types. In the Studio ZIP, see `pulse.json` for `detail`, `cinematic`, `pace`, each scene’s `shot`, `art`, `steps`, `explanation` and timings. Review diagrams and numbers before publishing.
 
 ### Optional illustrations
 

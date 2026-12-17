@@ -157,9 +157,9 @@ class PulseGraphics(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
             settings=dict(pulse.defaults(),brand="Saved name")
-            del settings["detail"],settings["quality"],settings["zone"]
+            del settings["detail"],settings["quality"],settings["zone"],settings["cinematic"],settings["pace"]
             write(state/"pulse-settings.json",settings)
-            self.assertEqual(pulse.config(state),dict(settings,detail=True,zone="Europe/Copenhagen",quality=True))
+            self.assertEqual(pulse.config(state),dict(settings,detail=True,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108))
             self.assertFalse(pulse.validate(dict(pulse.config(state),detail=False))["detail"])
             with self.assertRaises(preferences.Invalid):
                 pulse.validate(dict(pulse.config(state),detail="false"))
@@ -380,3 +380,58 @@ class QualityMode(unittest.TestCase):
             chunks=voice.direct(storyboard()["beats"],lambda line,speed:speed,str,24000,2)
             self.assertEqual(len(chunks),6)
             self.assertEqual([len(x) for x in picker.call_args.args[0]],[5]*6)
+
+
+class Cinematic(unittest.TestCase):
+    def test_pace_range_and_new_defaults(self):
+        self.assertEqual(pulse.defaults()["pace"],108)
+        self.assertTrue(pulse.defaults()["cinematic"])
+        for bad in (89,121,"108",False,1.08):
+            with self.assertRaises(preferences.Invalid):
+                pulse.validate(dict(pulse.defaults(),pace=bad))
+
+    def test_timing_and_pitch(self):
+        import numpy as np
+        tone=np.sin(2*np.pi*440*np.arange(6*video.RATE)/video.RATE).astype("float32")
+        beats=storyboard()["beats"]
+        chunks=video.adjust_pace([tone]*6,beats,108)
+        seconds=len(chunks[0])/video.RATE
+        self.assertAlmostEqual(6/seconds,1.08,places=2)
+        self.assertAlmostEqual(np.argmax(abs(np.fft.rfft(chunks[0])))/seconds,440,delta=2)
+        audio,words=video.score(chunks,beats,False)
+        self.assertLess(words[-1][1],len(audio)/(2*video.RATE))
+        near_min=[tone[:int(4.7*video.RATE)]]*6
+        slowed=video.adjust_pace(near_min,beats,120)
+        self.assertGreaterEqual(sum(map(len,slowed))/video.RATE+2.04,30)
+
+    def test_shot_choices(self):
+        import pulse_motion as motion
+        lines=["A graphics card","See its cooling fans","Look at video memory",
+               "Think of warehouse shelves","Data traffic in lanes","Now the graphics card"]
+        beats=[dict(line=line,art="gpu") for line in lines]
+        motion.plan(beats)
+        self.assertEqual([b["shot"] for b in beats],
+                         ["gpu","cooling","vram","warehouse","traffic","rebuild"])
+        self.assertEqual(motion.shot(dict(art="chip",line="The cores handle parallel tasks.")),"workers")
+
+    def test_illustrated_fallback(self):
+        import pulse_gl
+        with pulse_gl.renderer(False,True) as stage:
+            self.assertIsNone(stage)
+        with patch.dict("sys.modules",moderngl=None),pulse_gl.renderer(True,True) as stage:
+            self.assertIsNone(stage)
+
+    @unittest.skipUnless(__import__("os").getenv("SMOKE"),"set SMOKE=1 to run EGL")
+    def test_animated_kit(self):
+        import pulse_motion as motion
+        import pulse_gl
+        from PIL import ImageChops
+        for detail in (True,False):
+            with pulse_gl.renderer(True,detail) as stage:
+                self.assertIsNotNone(stage)
+                for kind in set(video.ART)|set(motion.SCENES)|{"rebuild","cooling"}:
+                    start=motion.capture(stage,kind,.36,.06)
+                    mid=motion.capture(stage,kind,3,.50)
+                    self.assertTrue(start.getbbox(),kind)
+                    self.assertTrue(mid.getbbox(),kind)
+                    self.assertTrue(ImageChops.difference(start.convert("RGB"),mid.convert("RGB")).getbbox(),kind)

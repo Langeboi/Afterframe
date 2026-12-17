@@ -10,3 +10,4 @@ kokoro-onnx==0.4.9
 Pillow>=11.3,<14
 defusedxml==0.7.1
 tzdata>=2025.2
+moderngl==5.12.0

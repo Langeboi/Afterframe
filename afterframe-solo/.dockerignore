@@ -5,3 +5,4 @@
 !youtube-requirements.txt
 !web/**
 !requirements.txt
+!pulse_meshes.npz

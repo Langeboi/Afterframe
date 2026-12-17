@@ -13,6 +13,7 @@ from common import clean
 from pulse_video import ART
 from pulse_explain import ordered_steps, plan as explanation
 import pulse_parts
+import pulse_motion
 import telemetry as log
 
 FEEDS = {
@@ -260,6 +261,7 @@ def validate(plan,pair):
     if len(used)<2 or not 95<=total<=145:
         raise Skip("The script must draw on at least two sources and fit the runtime.")
     pulse_parts.direct(plan["beats"])
+    pulse_motion.plan(plan["beats"])
     return plan
 
 
@@ -279,6 +281,10 @@ from the narration in chronological order, each up to 20 characters. Otherwise u
 Do not turn lists, predictions or choices into steps.
 For relevant network stories, explain packets using the analogy of mailing pieces of a postcard.
 For GPU memory stories, explain whether a model can fit on the graphics card when the sources support it.
+When helpful, use one clear analogy. Memory can be warehouse shelves, bandwidth can be lanes of
+traffic, and parallel processing can be workers completing independent tasks. Name the analogy
+in the narration. Don't give invented figures or imply a speedup the sources did not report.
+Where it fits the story, return to the opening component at the end.
 Use at least two of the supplied publishers across the story. Cite each beat with its source number and an EXACT 5–12 word contiguous quote from that article.
 Keep the quote separate from narration. Attribute forecasts and company claims. No invented numbers, quotations, links or advice."""
     if angle:

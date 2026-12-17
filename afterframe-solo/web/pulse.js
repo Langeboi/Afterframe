@@ -12,11 +12,13 @@ function drawPulse(){
      pair(field('hour','Start hour',c.hour,'number','min="0" max="23" required'),
           field('zone','Time zone',c.zone,'text','required maxlength="64" list="pulseZones"'))+
      '<datalist id="pulseZones">'+[...new Set(['UTC',c.zone,Intl.DateTimeFormat().resolvedOptions().timeZone,'Europe/Copenhagen',...(Intl.supportedValuesOf?.('timeZone')||[])])].map(z=>'<option value="'+esc(z)+'"></option>').join('')+'</datalist>'+
-     field('quality','Quality mode · up to 2 hours',c.quality,'check')+
+     field('quality','Quality mode · up to 4 hours',c.quality,'check')+
      '<small>Review up to three scripts and check five takes per scene with Whisper. Finish as soon as the draft passes.</small>'+
-     field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'})+
+     pair(field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'}),
+          field('pace','Speech speed (%)',c.pace,'number','min="90" max="120" required'))+
      pair(field('voice','Kokoro · US English',c.voice,p.voices),field('brand','On-screen name',c.brand,'text','required maxlength="24"'))+
-     field('detail','High-detail animation · 3× supersampling (slower)',c.detail,'check')+
+     field('cinematic','3D animation · moving parts and camera transitions',c.cinematic,'check')+
+     field('detail','High-detail animation · smoother edges and shadows',c.detail,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
      '</div>'+head('News sources')+'<div class="fields">'+
      '<small>Choose at least two publishers. Pulse checks recent stories for a match and skips weak or duplicated coverage.</small>'+

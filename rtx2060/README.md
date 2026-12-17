@@ -51,7 +51,7 @@ New installs use Close and manual YouTube review. No Google credentials are need
 
 ## Daily schedule
 
-One Solo controller handles the entire queue. New installs run [Afterframe Pulse](../PULSE.md) at **01:00 Europe/Copenhagen** with a two-hour quality budget. The TV and movie queue waits from midnight until the draft succeeds. Check **Pulse → Production** after upgrading since previously saved hours and switches are retained. For a failed or skipped draft retry from Pulse, or disable the daily switch to allow media processing. Uploads remain manual.
+One Solo controller handles the entire queue. New installs run [Afterframe Pulse](../PULSE.md) at **01:00 Europe/Copenhagen** with a four-hour quality budget and 108% speech speed. The TV and movie queue waits from midnight until the draft succeeds. Check **Pulse → Production** after upgrading since previously saved hours and switches are retained. For a failed or skipped draft retry from Pulse, or disable the daily switch to allow media processing. Uploads remain manual.
 
 ## Updates and recovery
 

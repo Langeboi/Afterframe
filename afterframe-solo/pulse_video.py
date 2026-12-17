@@ -13,6 +13,8 @@ import time
 
 import pulse_explain
 import pulse_parts
+import pulse_gl
+import pulse_motion
 import pulse_voice
 import resources
 import telemetry as log
@@ -85,6 +87,33 @@ def narrate(beats, voice, cache, quality=False):
     if quality:
         return pulse_voice.direct(beats,create,spoken,RATE,options.intra_op_num_threads)
     return [create(spoken(beat["line"]),1.) for beat in beats]
+
+
+def adjust_pace(chunks, beats, percent):
+    """Time-stretch each sentence before mixing, preserving pitch and scene boundaries."""
+    import numpy as np
+    speech=sum(map(len,chunks))/RATE
+    padding=.14+.26*(len(chunks)-1)+.60
+    if percent==100:
+        return chunks
+    # Leave headroom for atempo's overlap windows. Never pad a short script with silence.
+    speed=min(percent/100,speech/(30.35-padding)) if percent>100 else max(percent/100,speech/(59.55-padding))
+    if (percent>100 and speed<=1) or (percent<100 and speed>=1):
+        return chunks
+    adjusted=[]
+    for chunk in chunks:
+        proc=subprocess.run(FF+["-f","f32le","-ar",str(RATE),"-ac","1","-i","pipe:0",
+                            "-af",f"atempo={speed:.6f}","-f","f32le","pipe:1"],
+                            input=np.asarray(chunk,dtype="<f4").tobytes(),capture_output=True,check=True,timeout=30)
+        adjusted.append(np.frombuffer(proc.stdout,dtype="<f4"))
+    actual=sum(map(len,adjusted))/RATE
+    if not 30<=actual+padding<=59.9:
+        log.event("Keeping original pace for Pulse duration",level="warn")
+        return chunks
+    for beat,chunk in zip(beats,adjusted):
+        beat["spoken_s"]=round(len(chunk)/RATE,3)
+    log.event("Pulse speech pace applied",requested_percent=percent,actual_percent=round(100*speech/actual,1))
+    return adjusted
 
 
 def score(chunks, beats, music):
@@ -166,7 +195,48 @@ def groups(words):
         yield chunk
 
 
-def frame(beats, captions, t, brand, stills=None, detail=True):
+@lru_cache(maxsize=1)
+def feather():
+    from PIL import Image
+    import numpy as np
+    y,x=np.ogrid[:824,:1080]
+    dist=np.minimum(np.minimum(x,1079-x),np.minimum(y,823-y))
+    f=np.clip(dist/54,0,1)
+    return Image.fromarray((255*f*f*(3-2*f)).astype("uint8"))
+
+
+def motion_layer(image,stage,beats,i,t,stills):
+    from PIL import Image,ImageChops
+    beat=beats[i]
+    age=t-beat["start"]
+    kind=beat["shot"]
+    u=age/(beat["end"]-beat["start"])
+    art=pulse_motion.capture(stage,kind,t,u)
+    if art is None:
+        return False
+    def layer(model):
+        model.putalpha(ImageChops.multiply(model.getchannel("A"),feather()))
+        base=image.crop((0,470,1080,1294))
+        base.paste(model,(0,0),model)
+        return base
+    current=layer(art)
+    if i and age<.33:
+        previous=beats[i-1]
+        if previous.get("explanation"):
+            prior=image.copy()
+            pulse_explain.draw(prior,previous["explanation"],1.,fit)
+            outgoing=prior.crop((0,470,1080,1294))
+        elif stills and i-1 in stills:
+            outgoing=image.crop((0,470,1080,1294))
+            outgoing.paste(stills[i-1],(92,105))
+        else:
+            outgoing=layer(pulse_motion.capture(stage,previous["shot"],t,1.))
+        current=Image.blend(outgoing,current,pulse_explain.ease(age/.33))
+    image.paste(current,(0,470))
+    return True
+
+
+def frame(beats, captions, t, brand, stills=None, detail=True, stage=None):
     from PIL import Image, ImageDraw
     image=backdrop().copy()
     d=ImageDraw.Draw(image)
@@ -187,14 +257,14 @@ def frame(beats, captions, t, brand, stills=None, detail=True):
         f=1 if n<i else min(1,age/(beat["end"]-beat["start"])) if n==i else 0
         if f:
             d.rectangle((x,237,x+(width-10)*f,243),LIME if n==i else CYAN)
-    shift=round(40*math.exp(-9*age))
+    shift=round(40*math.exp(-9*age))-(56 if stage else 0)
     text(504,343+shift,beat["kicker"].upper(),34,CYAN,810,True)
     text(504,468+shift,beat["label"].upper(),100,WHITE,838)
     board=beat.get("explanation")
     length=beat["end"]-beat["start"]
     reveal=min(2.6,.38*length)
     fade=pulse_explain.ease((age-reveal)/.32) if board else 0
-    area=(54,534,954,1234)
+    area=(0,470,1080,1294) if stage else (54,534,954,1234)
     clean=image.crop(area) if 0<fade<1 else None
     if fade<1 and stills and i in stills:
         image.paste(stills[i],(92,575))
@@ -203,7 +273,8 @@ def frame(beats, captions, t, brand, stills=None, detail=True):
         text(211,597,"AI ILLUSTRATION",22,CYAN,220,True)
         d.line((92,1193,92+824*age/(beat["end"]-beat["start"]),1193),LIME,5)
     elif fade<1:
-        pulse_parts.draw(image,beat,age,detail)
+        if not stage or not motion_layer(image,stage,beats,i,t,stills):
+            pulse_parts.draw(image,beat,age,detail)
     if fade:
         if clean is not None:
             part=image.crop(area)
@@ -218,7 +289,7 @@ def frame(beats, captions, t, brand, stills=None, detail=True):
         f=fit(" ".join(tokens),828,73)
         x=504-f.getlength(" ".join(tokens))/2
         for j,token in enumerate(tokens):
-            d.text((x,1320),token,font=f,anchor="lm",fill=LIME if j==index else WHITE)
+            d.text((x,1350 if stage else 1320),token,font=f,anchor="lm",fill=LIME if j==index else WHITE)
             x+=f.getlength(token+" ")
     text(504,1484,"  /  ".join(beat["publishers"]),28,GREY,825,True)
     return image
@@ -229,6 +300,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
         timings={}
     started=time.monotonic()
     chunks=narrate(beats,settings["voice"],cache,settings.get("quality",False))
+    chunks=adjust_pace(chunks,beats,settings.get("pace",108))
     pcm,words=score(chunks,beats,settings["music"])
     duration=len(pcm)/(2*RATE)
     if not 30<=duration<=59.9:
@@ -241,6 +313,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
     log.stage("Animating Pulse",duration_s=round(duration,2),detail=detail,
               subjects=[b["art"] for b in beats],
               diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
+    pulse_motion.plan(beats)
     audio=folder/"voice.wav"
     with wave.open(str(audio),"wb") as wav:
         wav.setparams((1,2,RATE,0,"NONE","NONE"))
@@ -254,9 +327,17 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
             "-i","pipe:0","-i",str(audio),"-vf",vf,"-af","loudnorm=I=-16:TP=-1.5:LRA=9",
             *codec,"-threads",str(min(8,resources.PROFILE.get("threads",2))),"-c:a","aac",
             "-ar","48000","-b:a","160k","-movflags","+faststart",str(output)]
-        with subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
+        with pulse_gl.renderer(settings.get("cinematic",True),detail) as stage, subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
             for n in range(round(duration*FPS)):
-                img=frame(beats,captions,n/FPS,settings["brand"],stills,detail)
+                try:
+                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,stage)
+                except Exception as exc:
+                    if stage is None:
+                        raise
+                    log.event("Pulse 3D interrupted, switching to illustrations",level="warn",
+                              frame=n,error=type(exc).__name__)
+                    stage=None
+                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail)
                 if n==FPS:
                     img.save(folder/"cover.jpg",quality=92)
                 proc.stdin.write(img.tobytes())
