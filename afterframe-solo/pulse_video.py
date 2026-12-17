@@ -11,6 +11,8 @@ import urllib.request
 import wave
 import time
 
+import pulse_explain
+import pulse_parts
 import resources
 import telemetry as log
 from render import FF, probe
@@ -22,7 +24,7 @@ ASSETS = {
 BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 RATE = 24000
 FPS = 30
-ART = ("chip","memory","network","signal","stack","clock")
+ART = tuple(pulse_parts.SUBJECTS)
 VOICES = {"af_heart":"Heart", "af_bella":"Bella", "am_michael":"Michael", "am_fenrir":"Fenrir"}
 
 
@@ -148,79 +150,6 @@ def backdrop():
     return image
 
 
-def artwork(d, art, t, cx=504, cy=879):
-    """Individual diagrams are schematic illustrations. Never fabricate measured data."""
-    sin,cos,tau = math.sin,math.cos,math.tau
-    def line(points,ink=CYAN,width=4):
-        d.line(points,ink,width,joint="curve")
-    def dot(x,y,r,ink):
-        d.ellipse((x-r,y-r,x+r,y+r),fill=ink)
-    def plane(y,w,h,top,edge,depth=28,x=cx):
-        pts=[(x-w,y),(x,y-h),(x+w,y),(x,y+h)]
-        for a,b,ink in [(pts[0],pts[3],"#153850"),(pts[3],pts[2],"#0C253B")]:
-            d.polygon([a,b,(b[0],b[1]+depth),(a[0],a[1]+depth)],ink,edge,width=2)
-        d.polygon(pts,top,edge,width=3)
-    if art in ("chip","stack","memory"):
-        for i in range(5):
-            for side in (-1,1):
-                y=cy+104+i*23
-                x=cx+side*(230-i*40)
-                pts=[(x,y),(x+side*90,y+45),(x+side*159,y+45)]
-                line(pts,"#286077",3)
-                dot(*pts[-1],5,CYAN if i==int(t*4)%5 else "#3A768D")
-        if art=="chip":
-            plane(cy+28,297,148,"#153144",CYAN,38)
-            for i in range(13):
-                for s in (-1,1):
-                    x=cx+s*(22+i*21)
-                    y=cy+177-(i+1)*10.5
-                    line([(x,y),(x+s*18,y+9)],LIME if (i-int(t*6))%6==0 else CYAN,6)
-            y=cy-34-12*sin(t*2)
-            plane(y,204,102,"#1C5469",CYAN,35)
-            for a in range(-2,3):
-                for b in range(-2,3):
-                    plane(y+17*(a+b),30,15,LIME if (a+b-int(t*3))%5==0 else "#358195","#346E7B",2,cx+34*(a-b))
-        else:
-            count=4 if art=="stack" else 3
-            for i in range(count):
-                y=cy+110-i*(77+9*sin(t*1.6))
-                plane(y,271,122,"#164157",CYAN,23)
-                if i==count-1 and art=="memory":
-                    for j in range(6):
-                        plane(y+(j-2.5)*16,66,34,LIME if (j-int(t*3))%5==0 else "#2592A8",CYAN,14,cx+(j-2.5)*38)
-                else:
-                    plane(y,128,56,"#167D98",LIME if i==count-1 else CYAN,3)
-    elif art=="signal":
-        for i in range(43):
-            x=cx+(i-21)*16
-            h=10+abs(sin(t*3+i*.31)*cos(i*.22-t*2))*212*(1-abs(i-21)/25)
-            d.rounded_rectangle((x-5,cy-h,x+5,cy+h),5,LIME if i%11==int(t*6)%11 else CYAN)
-    else:
-        for i,r in enumerate((119,184,257)):
-            a=t*(24 if i%2 else -28)+100*i
-            box=(cx-r,cy-r,cx+r,cy+r)
-            d.ellipse(box,outline="#285369",width=2)
-            d.arc(box,a,a+115,CYAN if i!=1 else LIME,width=6)
-        if art=="clock":
-            for i in range(60):
-                a=tau*i/60
-                dot(cx+234*cos(a),cy+234*sin(a),6 if i%5==0 else 2,WHITE)
-            for a,r,c in [(t*.55,171,CYAN),(t*.045-2,98,LIME)]:
-                line([(cx,cy),(cx+r*cos(a),cy+r*sin(a))],c,13)
-            dot(cx,cy,19,WHITE)
-        else:
-            for i in range(6):
-                a=tau*i/6+t*.24
-                x,y=cx+239*cos(a),cy+239*sin(a)
-                line([(cx,cy),(x,y)],"#327E9A",3)
-                k=(t*.63+i*.23)%1
-                dot(cx+(x-cx)*k,cy+(y-cy)*k,7,LIME)
-                dot(x,y,28,"#103C50")
-                dot(x,y,14,CYAN)
-            dot(cx,cy,61,"#154A62")
-            dot(cx,cy,32,LIME)
-
-
 def groups(words):
     chunk=[]
     for word in words:
@@ -235,8 +164,8 @@ def groups(words):
         yield chunk
 
 
-def frame(beats, captions, t, brand, stills=None):
-    from PIL import ImageDraw
+def frame(beats, captions, t, brand, stills=None, detail=True):
+    from PIL import Image, ImageDraw
     image=backdrop().copy()
     d=ImageDraw.Draw(image)
     i=max(n for n,beat in enumerate(beats) if beat["start"]<=t)
@@ -259,14 +188,27 @@ def frame(beats, captions, t, brand, stills=None):
     shift=round(40*math.exp(-9*age))
     text(504,343+shift,beat["kicker"].upper(),34,CYAN,810,True)
     text(504,468+shift,beat["label"].upper(),100,WHITE,838)
-    if stills and i in stills:
+    board=beat.get("explanation")
+    length=beat["end"]-beat["start"]
+    reveal=min(2.6,.38*length)
+    fade=pulse_explain.ease((age-reveal)/.32) if board else 0
+    area=(54,534,954,1234)
+    clean=image.crop(area) if 0<fade<1 else None
+    if fade<1 and stills and i in stills:
         image.paste(stills[i],(92,575))
         d.rectangle((92,575,916,1193),outline="#286077",width=3)
         d.rectangle((92,575,331,619),fill="#0b2132")
         text(211,597,"AI ILLUSTRATION",22,CYAN,220,True)
         d.line((92,1193,92+824*age/(beat["end"]-beat["start"]),1193),LIME,5)
-    else:
-        artwork(d,beat["art"],age,cy=883+shift)
+    elif fade<1:
+        pulse_parts.draw(image,beat,age,detail)
+    if fade:
+        if clean is not None:
+            part=image.crop(area)
+            image.paste(clean,area)
+        pulse_explain.draw(image,board,(age-reveal)/(length-reveal),fit)
+        if clean is not None:
+            image.paste(Image.blend(part,image.crop(area),fade),area)
     caption=next((g for g in captions if g[0][0]<=t<g[-1][1]+.14),None)
     if caption:
         index=max(j for j,w in enumerate(caption) if w[0]<=t)
@@ -291,7 +233,12 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
         raise ValueError("Pulse narration outside 30–60 seconds")
     timings["narration"]=round(time.monotonic()-started,2)
     started=time.monotonic()
-    log.stage("Animating Pulse",duration_s=round(duration,2))
+    detail=settings.get("detail",True)
+    for beat in beats:
+        beat["explanation"]=pulse_explain.plan(beat) if beat["end"]-beat["start"]>=4 else None
+    log.stage("Animating Pulse",duration_s=round(duration,2),detail=detail,
+              subjects=[b["art"] for b in beats],
+              diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
     audio=folder/"voice.wav"
     with wave.open(str(audio),"wb") as wav:
         wav.setparams((1,2,RATE,0,"NONE","NONE"))
@@ -307,7 +254,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
             "-ar","48000","-b:a","160k","-movflags","+faststart",str(output)]
         with subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
             for n in range(round(duration*FPS)):
-                img=frame(beats,captions,n/FPS,settings["brand"],stills)
+                img=frame(beats,captions,n/FPS,settings["brand"],stills,detail)
                 if n==FPS:
                     img.save(folder/"cover.jpg",quality=92)
                 proc.stdin.write(img.tobytes())

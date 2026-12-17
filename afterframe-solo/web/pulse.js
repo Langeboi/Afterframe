@@ -12,6 +12,7 @@ function drawPulse(){
      pair(field('hour','Start hour · UTC',c.hour,'number','min="0" max="23" required'),
           field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'}))+
      pair(field('voice','Kokoro · US English',c.voice,p.voices),field('brand','On-screen name',c.brand,'text','required maxlength="24"'))+
+     field('detail','High-detail animation · 3× supersampling (slower)',c.detail,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
      '</div>'+head('News sources')+'<div class="fields">'+
      '<small>Choose at least two publishers. Pulse checks recent stories for a match and skips weak or duplicated coverage.</small>'+

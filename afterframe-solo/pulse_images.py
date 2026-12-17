@@ -7,12 +7,14 @@ import time
 from urllib.parse import urlencode, quote
 import urllib.request
 
+from pulse_parts import SUBJECTS
 import telemetry as log
 
 
 def workflow(checkpoint, title, scene, width):
-    prompt=("Editorial technology illustration, a single isometric object on a deep navy backdrop, "
-            "electric cyan rim light, acid green highlights, physical materials, no typography. "
+    subject=SUBJECTS[scene["art"]]
+    prompt=("Detailed technical illustration of a "+subject+". Three-quarter view on a deep navy backdrop, "
+            "precise geometry, layered materials, cyan rim light, acid green highlights, no typography. "
             + title + ". " + scene["label"] + ". " + scene["line"])
     seed=int(hashlib.sha256(prompt.encode()).hexdigest()[:12],16)
     def node(kind,**inputs):

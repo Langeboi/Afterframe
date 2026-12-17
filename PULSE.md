@@ -50,6 +50,21 @@ Qwen writes six original scenes with per-scene evidence. The code checks quote p
 
 Kokoro narrates each scene separately. Sentence timings use the synthesized audio. Caption timings within a sentence are estimated. Graphics are locally drawn, animated illustrations. The music is synthesized locally. No publisher video or photos are copied. The renderer rejects a video outside the duration window and verifies its codecs and timing. Logs show elapsed time and failure stages. A slow or unreachable feed can delay the next job.
 
+### Illustrated explanations
+
+**High-detail animation** is on by default, including after an upgrade. It draws hardware at three times the width and height of the illustration area, adds fine details such as socket pins and contact highlights, then scales it down with a Lanczos filter. This takes additional CPU time on either host. For faster test renders, turn it off under **Pulse → Production** and save. Both modes produce the same video resolution and frame rate.
+
+Pulse selects from 14 animated subjects using the scene text and the writer’s choice. Camera motion, accents and component details vary with the text. The parts are stylized examples. Dimensions, chip layouts, fan counts and connectors can differ from a named product.
+
+For scenes at least four seconds long, Pulse can transition from an illustration to an explanation.
+
+- Matching capacity or core-count comparisons use one block per unit on the same scale. The label must give two whole values from 1 to 24 and a common unit of GB, MB, TB or cores.
+- An example shows how extra GPU memory can make room for an AI model. The pieces represent a model, with no measured size or performance implied.
+- Network examples split a postcard into numbered pieces, show possible routes and reassemble pieces arriving out of order. The postcard is an analogy for data transfer.
+- Other processes can highlight two or three steps. Each label must occur in the narration in the same order. Check that the steps imply the right sequence.
+
+The editorial review receives the proposed diagrams. Scenes without a matching explanation keep their illustration. The activity log records subjects and diagram types. In the Studio ZIP, see `pulse.json` for `detail`, each scene’s `art`, `steps`, `explanation` and timings. Review diagrams and numbers before publishing.
+
 ### Optional illustrations
 
 By default the built-in diagrams require no image model. To mix in two AI still illustrations, configure a trusted ComfyUI server with a licensed standard SD 1.5 or SDXL checkpoint. In the Pulse checkout put the following variables in an ignored .env file, using an address reachable from the controller. Only use a server you control. The server receives the generated title and scene text. Keep ComfyUI private and avoid exposing its API publicly.

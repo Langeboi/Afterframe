@@ -22,7 +22,7 @@ def storyboard():
     return dict(title="Portable computing",description="Acme unveiled a computer for students.",beats=[
         dict(kicker="Software",label="Acme",art=art,source=1+i%2,quote="new portable computer for students",
              line="Acme introduced a portable computer for students with a detachable keyboard and software that runs locally.")
-        for i,art in enumerate(video.ART)])
+        for i,art in enumerate(video.ART[:6])])
 
 
 class Pulse(unittest.TestCase):
@@ -149,3 +149,79 @@ class Research(unittest.TestCase):
             self.assertEqual(len(draft["beats"]),6)
             self.assertEqual(len(references),2)
             self.assertEqual(api.call_args.args[1]["keep_alive"],0)
+
+
+class PulseGraphics(unittest.TestCase):
+    def test_existing_settings_and_detail_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state=Path(tmp)
+            settings=dict(pulse.defaults(),brand="Saved name")
+            del settings["detail"]
+            write(state/"pulse-settings.json",settings)
+            self.assertEqual(pulse.config(state),dict(settings,detail=True))
+            self.assertFalse(pulse.validate(dict(settings,detail=False))["detail"])
+            with self.assertRaises(preferences.Invalid):
+                pulse.validate(dict(settings,detail="false"))
+
+    def test_assemblies(self):
+        import pulse_parts as parts
+        from PIL import Image,ImageChops
+        self.assertEqual(set(parts.DRAW),set(video.ART))
+        for art,draw in parts.DRAW.items():
+            for n in (0,1):
+                for u in (0,.25,.5,.75,1):
+                    view=parts.View(None,7*u,u,n,False)
+                    draw(view)
+                    x,y,r,b=view.image.getbbox()
+                    self.assertTrue(x>0 and y>0 and r<900 and b<700,(art,u,n,x,y,r,b))
+        beat=dict(art="gpu",start=0,end=7,label="Cooler",line="Fans in motion")
+        def shot(age,detail):
+            image=Image.new("RGB",(1080,1920))
+            parts.draw(image,beat,age,detail)
+            return image
+        still=shot(1,True)
+        self.assertTrue(ImageChops.difference(still,shot(1,False)).getbbox())
+        self.assertTrue(ImageChops.difference(still,shot(2,True)).getbbox())
+        self.assertFalse(ImageChops.difference(still,shot(1,True)).getbbox())
+
+    def test_direct_and_steps(self):
+        import pulse_explain as explain
+        import pulse_parts as parts
+        beats=[dict(art="chip",label=s,kicker="News",line="What changed?") for s in
+               ["Video memory","New cameras","Ethernet","NVMe storage"]]
+        parts.direct(beats)
+        self.assertEqual([b["art"] for b in beats],["vram","camera","network","ssd"])
+        line="Light passes through the lens to a sensor, then becomes a picture file."
+        steps=["lens","sensor","picture file"]
+        self.assertEqual(explain.ordered_steps(line,steps),steps)
+        for invalid in [steps[::-1],["lens","send"],["len","sensor"],["lens","sensor","sensor"],
+                        ["sensor"],"lens",None,[1,2]]:
+            self.assertFalse(explain.ordered_steps(line,invalid))
+        story=storyboard()
+        story["beats"][0].update(steps=["portable computer","keyboard"])
+        story["beats"][1].update(steps=["unrelated","claim"])
+        one,two=news.validate(story,PAIR)["beats"][:2]
+        self.assertEqual(one["explanation"]["kind"],"steps")
+        self.assertIsNone(two["explanation"])
+
+    def test_concepts_and_transitions(self):
+        import pulse_explain as explain
+        from PIL import Image
+        beat=storyboard()["beats"][0]
+        beat.update(start=0,end=7,publishers=["Lab"])
+        for label in ["RTX 2060 vs 3080","6 GB vs 10 TB","2 vs 8 Gb","2 to 128 GB","8 vs 16","0 vs 2 cores"]:
+            self.assertIsNone(explain.plan(dict(beat,label=label)))
+        self.assertIsNone(explain.plan(dict(beat,line="A larger model won't fit on the GPU.")))
+        for kind,label,line in [
+            ("compare","6 GB → 10 GB","The cards have different amounts of memory."),
+            ("compare","12 vs 8 cores","The two processors have different core counts."),
+            ("fit","More room","A larger model may fit in GPU memory."),
+            ("packets","Photo","The network sends the photo in packets."),
+            ("routes","Routes","Routers can send packets down different routes."),
+            ("reassemble","Delivery","Packets arrive and are put back in order.")]:
+            beat.update(label=label,line=line)
+            board=beat["explanation"]=explain.plan(beat)
+            self.assertEqual(board["kind"],kind)
+            for t in (2.76,3.8,5.2,6.9):
+                frame=video.frame([beat],[],t,"Lab",{0:Image.new("RGB",(824,618))},False)
+                self.assertEqual(frame.size,(1080,1920))

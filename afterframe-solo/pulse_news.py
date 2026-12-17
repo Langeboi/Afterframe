@@ -11,6 +11,8 @@ import urllib.request
 
 from common import clean
 from pulse_video import ART
+from pulse_explain import ordered_steps, plan as explanation
+import pulse_parts
 import telemetry as log
 
 FEEDS = {
@@ -196,6 +198,7 @@ def schema(**fields):
 
 STRING={"type":"string"}
 BEAT=schema(kicker=STRING,label=STRING,art=dict(type="string",enum=list(ART)),line=STRING,
+            steps=dict(type="array",items=STRING,maxItems=3),
             source=dict(type="integer",enum=[1,2]),quote=STRING)
 PLAN=schema(title=STRING,description=STRING,beats=dict(type="array",items=BEAT,minItems=6,maxItems=6))
 REVIEW=schema(same_event={"type":"boolean"},all_supported={"type":"boolean"},no_contradictions={"type":"boolean"})
@@ -234,12 +237,15 @@ def validate(plan,pair):
         b["line"]=check(b["line"],205,evidence)
         b["kicker"]=check(b["kicker"],36,evidence)
         b["label"]=check(b["label"],25,evidence)
+        b["steps"]=ordered_steps(b["line"],b.get("steps"))
+        b["explanation"]=explanation(b)
         b["publishers"]=[source["name"]]
         if len(b["line"].split())<6 or any(len(w)>32 for w in b["line"].split()):
             raise Skip("A narration line needs rewriting.")
     total=sum(len(b["line"].split()) for b in plan["beats"])
     if len(used)!=2 or not 95<=total<=145:
         raise Skip("The script must draw on both sources and fit the runtime.")
+    pulse_parts.direct(plan["beats"])
     return plan
 
 
@@ -248,7 +254,15 @@ def write_story(model,pair):
     prompt="""Cover a single shared news event. Create a short title, one-sentence description and six scenes.
 Write original conversational narration. Each line must be 18–21 spoken words, about 115 total.
 Open on a specific consequence. Explain the change, mechanism and caveats. End with a useful takeaway.
-For each beat select a schematic illustration, a kicker up to 30 characters and a vivid label up to 20 characters.
+Choose the most relevant physical component for each scene. Vary subjects where possible.
+Give each scene a kicker up to 30 characters and a vivid label up to 20 characters.
+Explain one hard idea in plain language. Show what changes and why it matters to someone using it.
+When a source compares memory capacities or core counts, use a label like '6 GB vs 10 GB' or '12 vs 8 cores'
+using only the actual source values. For a process, give steps as 2 or 3 brief phrases copied EXACTLY
+from the narration in chronological order, each up to 20 characters. Otherwise use an empty array.
+Do not turn lists, predictions or choices into steps.
+For relevant network stories, explain packets using the analogy of mailing pieces of a postcard.
+For GPU memory stories, explain whether a model can fit on the graphics card when the sources support it.
 Use both sources across the story. Cite each beat with its source number and an EXACT 5–12 word contiguous quote from that article.
 Keep the quote separate from narration. Attribute forecasts and company claims. No invented numbers, quotations, links or advice."""
     for attempt in range(2):
@@ -260,7 +274,7 @@ Keep the quote separate from narration. Attribute forecasts and company claims. 
                 raise Skip("Writer could not produce a grounded, timed storyboard.") from exc
             prompt+=" Revise carefully. "+(str(exc) if isinstance(exc,Skip) else "Ensure valid JSON.")
     verdict=ask(model,"""Audit independently. Reject different events even if companies overlap.
-Check each narration line, heading, title and description against the articles. Reject unsupported claims,
+Check narration, headings, title, description and the meaning of any explanatory diagrams and steps against the articles. Reject unsupported claims,
 contradictions, speculative details stated as facts, or misleading use of numbers.""",
         dict(articles=material,script=plan),REVIEW)
     if not all(verdict.get(k) is True for k in REVIEW["required"]):

@@ -17,14 +17,14 @@ import telemetry as log
 
 
 def defaults():
-    return dict(enabled=False,hour=14,voice="af_heart",brand="Afterframe Pulse",music=True,
+    return dict(enabled=False,hour=14,voice="af_heart",brand="Afterframe Pulse",music=True,detail=True,
                 model="auto",feeds=list(news.FEEDS))
 
 
 def validate(data):
     if (not isinstance(data,dict) or data.keys()!=defaults().keys()
             or type(data["hour"])!=int or not 0<=data["hour"]<=23
-            or any(type(data[k])!=bool for k in ("enabled","music"))
+            or any(type(data[k])!=bool for k in ("enabled","music","detail"))
             or not isinstance(data["voice"],str) or data["voice"] not in video.VOICES
             or data["model"] not in ("auto","qwen2.5:3b","qwen2.5:7b")
             or not isinstance(data["brand"],str) or not 1<=len(data["brand"].strip())<=24
@@ -37,7 +37,10 @@ def validate(data):
 
 
 def config(state):
-    return validate(preferences.stored(state/"pulse-settings.json",defaults()))
+    saved=preferences.stored(state/"pulse-settings.json",defaults())
+    if isinstance(saved,dict):
+        saved.setdefault("detail",True)
+    return validate(saved)
 
 
 def today():
@@ -94,7 +97,7 @@ def publish_local(out,state,key,date,settings,story,sources,started):
         info=dict(kind="news",origin="pulse",label=story["title"],date=date,basis="Edition",
                   transcript="Kokoro",duration=duration,file=story["title"])
         write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],
-              voice=settings["voice"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
+              voice=settings["voice"],detail=settings["detail"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
         write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip]))
         job=EXCHANGE/key
         job.mkdir(exist_ok=True)
