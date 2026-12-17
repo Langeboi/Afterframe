@@ -225,3 +225,8 @@ dialog.wide{width:min(980px,95vw)}
 .mediaRun .line{flex-wrap:wrap}
 .mediaRun .line:empty{display:none}
 .sourceCounts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+
+.event .hasReason{white-space:normal;overflow-wrap:anywhere;min-width:0}
+.event .hasReason small{display:block;color:var(--sub);margin-top:4px;line-height:1.45}
+.pager .icon:first-child svg{transform:rotate(180deg)}
+.pager small{font-variant-numeric:tabular-nums;white-space:nowrap}

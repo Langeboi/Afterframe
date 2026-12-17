@@ -32,6 +32,7 @@ def writer_output(pair=PAIR):
         source=beat.pop("source")
         beat.pop("quote")
         beat["passage"]=next(n for n,(index,_) in options.items() if index==source)
+    draft["beats"]=dict(zip(news.SCENES,draft["beats"]))
     return draft
 
 
@@ -148,12 +149,54 @@ class Illustrations(unittest.TestCase):
             self.assertEqual(images.illustrate("Title",plan["beats"]),{})
 
 class Research(unittest.TestCase):
+    def test_publisher_constraints_before_generation(self):
+        # Reproduce a writer that always picks the first permitted ID.
+        pair=[dict(PAIR[0],name=name) for name in
+              ("Empty","Google","Google Research","NVIDIA Developer","Ars Technica")]
+        pair[0]["text"]="No excerpts."
+        def generate(model,prompt,payload,schema):
+            if "beats" not in schema["required"]:
+                return dict.fromkeys(schema["required"],True)
+            plan=storyboard()
+            scenes=schema["properties"]["beats"]["properties"]
+            rows={}
+            for name,b in zip(scenes,plan["beats"]):
+                b.pop("source")
+                b.pop("quote")
+                ids=scenes[name]["properties"]["passage"]["enum"]
+                rows[name]=dict(b,passage=ids[0])
+            return dict(plan,beats=dict(reversed(list(rows.items()))))
+        with patch.object(news,"ask",side_effect=generate) as writer:
+            plan=news.write_story("local",pair,"Trace the mechanism.")
+        self.assertEqual(writer.call_count,2)
+        self.assertEqual(plan["beats"][0]["publishers"],["Google"])
+        self.assertEqual(plan["beats"][3]["publishers"],["NVIDIA Developer"])
+        self.assertEqual(plan["beats"][3]["source"],4)
+        self.assertIn(plan["beats"][3]["quote"],pair[3]["text"])
+        with self.assertRaisesRegex(news.Skip,"distinct publishers"):
+            news.evidence_options(pair[:3])
+
+    def test_single_publisher_is_never_relabelled(self):
+        draft=writer_output()
+        for b in draft["beats"].values():
+            b["passage"]=1
+        with patch.object(news,"ask",return_value=draft) as ask:
+            with self.assertRaisesRegex(news.Skip,"Scene 4"):
+                news.write_story("local",PAIR)
+        self.assertEqual(ask.call_count,2)
+        self.assertEqual(draft["beats"]["evidence"]["passage"],1)
+        plan=storyboard()
+        for b in plan["beats"]:
+            b["source"]=1
+        with self.assertRaisesRegex(news.Skip,"two different publishers"):
+            news.validate(plan,PAIR)
+
     def test_retry_uses_passage_ids_and_preserves_grounding(self):
         broken=writer_output()
-        broken["beats"][0]["passage"]=123456
+        broken["beats"]["opening"]["passage"]=123456
         def respond(model,prompt,payload,schema):
             if "beats" in schema["required"]:
-                self.assertIn("passage",schema["properties"]["beats"]["items"]["required"])
+                self.assertIn("passage",schema["properties"]["beats"]["properties"]["opening"]["required"])
                 if "Revise carefully" in prompt:
                     self.assertIn("Scene 1 needs a valid passage",prompt)
                     return writer_output()
@@ -165,7 +208,7 @@ class Research(unittest.TestCase):
             for beat in result["beats"]:
                 self.assertIn(beat["quote"],PAIR[beat["source"]-1]["text"])
         bad=writer_output()
-        bad["beats"][0]["line"]+=" Save 98%."
+        bad["beats"]["opening"]["line"]+=" Save 98%."
         with patch.object(news,"ask",side_effect=[bad,writer_output() | {"title":"Only 45 dollars"}]):
             with self.assertRaisesRegex(news.Skip,"Title includes a number"):
                 news.write_story("local",PAIR,"Explain how it works.")

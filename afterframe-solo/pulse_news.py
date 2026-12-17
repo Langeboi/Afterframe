@@ -283,6 +283,9 @@ def schema(**fields):
 
 
 STRING={"type":"string"}
+SCENES=("opening","context","mechanism","evidence","limits","takeaway")
+
+
 def evidence_options(pair):
     """Number contiguous passages. The writer selects a citation without retyping it."""
     material=[]
@@ -304,25 +307,45 @@ def evidence_options(pair):
                 excerpts.append(dict(id=number,text=excerpt))
         if excerpts:
             material.append(dict(publisher=item["name"],headline=item["title"],passages=excerpts))
-    if len(material)<2:
+    if len({publisher(x["publisher"]) for x in material})<2:
         raise Skip("Too few readable passages from distinct publishers.")
     return material,options
 
 
-def storyboard_schema(options):
-    beat=schema(passage=dict(type="integer",enum=list(options)),line=STRING,
-                kicker=STRING,label=STRING,art=dict(type="string",enum=list(ART)),
-                steps=dict(type="array",items=STRING,maxItems=3))
-    return schema(title=STRING,description=STRING,beats=dict(type="array",items=beat,minItems=6,maxItems=6))
+def citation_choices(pair,options):
+    # The first readable article may be later in the original list. Group by
+    # publisher, so Google Research cannot corroborate Google and likewise NVIDIA.
+    groups={number:publisher(pair[source-1]["name"]) for number,(source,_) in options.items()}
+    lead=next(iter(groups.values()))
+    choices={name:list(options) for name in SCENES}
+    choices["opening"]=[n for n,group in groups.items() if group==lead]
+    choices["evidence"]=[n for n,group in groups.items() if group!=lead]
+    return choices
 
 
-def attach_evidence(plan,options):
-    for i,beat in enumerate(plan["beats"],1):
+def storyboard_schema(choices):
+    # Named fields let Ollama constrain each scene's citation independently.
+    def scene(ids):
+        return schema(passage=dict(type="integer",enum=ids),line=STRING,
+                      kicker=STRING,label=STRING,art=dict(type="string",enum=list(ART)),
+                      steps=dict(type="array",items=STRING,maxItems=3))
+    return schema(title=STRING,description=STRING,
+                  beats=schema(**{key:scene(ids) for key,ids in choices.items()}))
+
+
+def attach_evidence(plan,options,choices):
+    scenes=plan["beats"]
+    if not isinstance(scenes,dict) or set(scenes)!=set(SCENES):
+        raise Skip("The writer must return all six named scenes.")
+    beats=[]
+    for i,name in enumerate(SCENES,1):
+        beat=dict(scenes[name])
         number=beat.pop("passage")
-        if type(number)!=int or number not in options:
-            raise Skip(f"Scene {i} needs a valid passage ID.")
+        if type(number)!=int or number not in choices[name]:
+            raise Skip(f"Scene {i} needs a valid passage ID from the assigned publisher group.")
         beat["source"],beat["quote"]=options[number]
-    return plan
+        beats.append(beat)
+    return dict(plan,beats=beats)
 
 
 REVIEW=schema(same_event={"type":"boolean"},all_supported={"type":"boolean"},no_contradictions={"type":"boolean"})
@@ -382,7 +405,8 @@ def validate(plan,pair):
 
 def write_story(model,pair,angle=""):
     material,options=evidence_options(pair)
-    output=storyboard_schema(options)
+    choices=citation_choices(pair,options)
+    output=storyboard_schema(choices)
     prompt="""Cover a single shared news event. Create a short title, one-sentence description and six scenes.
 Write for one listener. Aim for 110–125 spoken words total. Vary scene lengths within 10–26 words.
 Mix short sentences with longer explanations. Vary sentence openings and everyday verbs.
@@ -402,8 +426,9 @@ When helpful, use one clear analogy. Memory can be warehouse shelves, bandwidth 
 traffic, and parallel processing can be workers completing independent tasks. Name the analogy
 in the narration. Don't give invented figures or imply a speedup the sources did not report.
 Where it fits the story, return to the opening component at the end.
-For each scene choose the integer passage ID that supports its claims. Use at least two different
-publishers across the six scenes. Do not speak passage IDs. Keep digits exactly as in the source.
+Write opening, context, mechanism, evidence, limits and takeaway in that order. Select each
+passage before writing its line. Base the line on that passage. In evidence, add a relevant fact
+from a different publisher than the opening. Do not speak passage IDs. Keep digits as in the source.
 Use at most 96 characters for the title, 380 for the description and 205 per narration line. Attribute forecasts and company claims. No invented numbers, quotations, links or advice."""
     if angle:
         prompt+="""
@@ -413,9 +438,13 @@ and practical consequence. Explain one causal chain in everyday language. Name a
 choice and how it changes the outcome. Give the relevant test conditions if reporting a measurement.
 If numbers are absent, explain the documented behavior. Never invent a comparison or caveat.
 Define an unfamiliar term before relying on it. Write for the ear. """+angle
+    prompt+=f"""
+Only use these passage IDs for opening: {choices['opening']}.
+Only use these passage IDs for evidence: {choices['evidence']}.
+Other scenes may cite any supplied passage. Never invent support to satisfy a citation."""
     for attempt in range(2):
         try:
-            plan=attach_evidence(ask(model,prompt,material,output),options)
+            plan=attach_evidence(ask(model,prompt,material,output),options,choices)
             validate(plan,pair)
             break
         except (Skip,KeyError,ValueError,TypeError,AttributeError) as exc:
@@ -424,6 +453,9 @@ Define an unfamiliar term before relying on it. Write for the ear. """+angle
                 raise Skip(reason) from exc
             log.event("Retrying Pulse storyboard",level="warn",reason=reason)
             prompt+=" Revise carefully. "+reason
+    log.event("Pulse storyboard validated",model=model,
+              publishers=sorted({b["publishers"][0] for b in plan["beats"]}),
+              words=sum(len(b["line"].split()) for b in plan["beats"]))
     return audit(model,review_material(pair),plan,bool(angle))
 
 

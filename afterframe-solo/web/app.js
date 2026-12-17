@@ -160,19 +160,35 @@ function mediaInfo(j){
  if(j.transcript)details.push('Captions · '+j.transcript);
  return '<p>'+details.map(esc).join(' &nbsp; / &nbsp; ')+'</p>';
 }
-function table(list,summary){
- return '<section class="panel">'+head(summary?'Media queue':list.length+' videos',summary?link('queue','View all'):'')+
+const queueSize=100;
+let queuePage=0;
+function queueTable(){
+ const list=state.jobs.filter(j=>typeMatch(j)&&matching(j));
+ const pages=Math.ceil(list.length/queueSize);
+ queuePage=Math.max(0,Math.min(queuePage,pages-1));
+ const start=queuePage*queueSize;
+ const controls=pages<=1?'':'<div class="line pager">'+
+   '<button class="icon" data-queue-page="'+(queuePage-1)+'" aria-label="Previous page" '+(queuePage?'':'disabled')+'>'+icon('next',16)+'</button>'+
+   '<small>'+(queuePage+1)+' / '+pages+'</small>'+
+   '<button class="icon" data-queue-page="'+(queuePage+1)+'" aria-label="Next page" '+(queuePage+1<pages?'':'disabled')+'>'+icon('next',16)+'</button></div>';
+ return table(list.slice(start,start+queueSize),false,list.length,controls);
+}
+function table(list,summary,total=list.length,controls=''){
+ return '<section class="panel">'+head(summary?'Media queue':fmt(total)+(total===1?' video':' videos'),summary?link('queue','View all'):controls)+
  (list.length?'<table><thead><tr><th>Title</th><th>Status</th><th>Shorts</th><th></th></tr></thead><tbody>'+list.map(j=>
  '<tr><td><button class="episode" data-episode="'+j.key+'">'+poster(j)+'<span><b>'+esc(nameOf(j))+'</b><small>'+(j.kind==='news'?'Tech news':j.kind==='movie'?'Movie':'TV')+' · '+(j.duration?Math.round(j.duration/60)+' min · ':'')+esc(j.date||age(j.ts))+(j.transcript?' · '+esc(j.transcript):'')+'</small></span></button></td><td>'+status(j)+'</td><td>'+(j.clip?j.clip+'/'+j.total:j.clips.length||'—')+'</td><td><button class="icon" aria-label="Inspect video" data-episode="'+j.key+'">'+icon('next')+'</button></td></tr>').join('')+'</tbody></table>':empty('queue',summary?'No videos yet':'No matching videos',summary?'Add a movie or episode to a connected source.':'Check your inbox or search.'))+'</section>';
 }
 function nodes(summary){
  return '<section class="panel nodes">'+head('Server health',summary?link('system','Details'):'')+Object.keys(state.nodes).map(host).join('')+'</section>';
 }
-function matching(obj){return JSON.stringify(obj).toLowerCase().includes($('query').value.toLowerCase().trim())}
+function matching(obj){
+ const q=$('query').value.toLowerCase().trim();
+ return !q||JSON.stringify(obj).toLowerCase().includes(q);
+}
 function journal(summary){
  const rows=events.map((e,i)=>({e,i})).filter(({e})=>summary||((!$('level').value||e.level===$('level').value)&&(!$('service').value||e.role===$('service').value)&&matching(e)));
- return '<section class="panel">'+head(summary?'Recent activity':rows.length+' events',summary?link('logs','View logs'):'')+'<div class="events">'+
- (rows.length?rows.slice(0,summary?5:500).map(({e,i})=>'<button class="event" data-event="'+i+'"><time>'+time(e.ts)+'</time><span class="level '+esc(e.level)+'">'+esc(e.level)+'</span><span class="muted">'+esc(e.role)+'</span><span class="ellipsis">'+esc(e.message)+(e.clip?' · '+esc(e.clip)+(e.total?' / '+esc(e.total):''):'')+(e.error?' · '+esc(e.error):'')+(e.elapsed_s!=null?' · '+esc(e.elapsed_s)+'s':'')+'</span><code>'+esc(e.job?.slice(0,8)||'—')+'</code></button>').join(''):empty('logs','No events here','New matching events will appear automatically.'))+'</div>'+(rows.length>500?'<div class="head">Showing the latest 500 matches. Narrow your search to see older events.</div>':'')+'</section>';
+ return '<section class="panel">'+head(summary?'Recent activity':fmt(rows.length)+(rows.length===1?' event':' events'),summary?link('logs','View logs'):'')+'<div class="events">'+
+ (rows.length?rows.slice(0,summary?5:500).map(({e,i})=>'<button class="event" data-event="'+i+'"><time>'+time(e.ts)+'</time><span class="level '+esc(e.level)+'">'+esc(e.level)+'</span><span class="muted">'+esc(e.role)+'</span><span class="ellipsis'+(e.reason?' hasReason':'')+'">'+esc(e.message)+(e.clip?' · '+esc(e.clip)+(e.total?' / '+esc(e.total):''):'')+(e.error?' · '+esc(e.error):'')+(e.elapsed_s!=null?' · '+esc(e.elapsed_s)+'s':'')+(e.reason?'<small>'+esc(e.reason)+'</small>':'')+'</span><code>'+esc(e.job?.slice(0,8)||'—')+'</code></button>').join(''):empty('logs','No events here','New matching events will appear automatically.'))+'</div>'+(rows.length>500?'<div class="head">Showing the latest 500 matches. Narrow your search to see older events.</div>':'')+'</section>';
 }
 function clips(j,items){
  return items.map(c=>'<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="tile">'+icon('play')+'</div><div><b>'+esc(c.title)+'</b><small>Cut '+c.index+' · '+Math.round(c.seconds)+'s</small></div>'+pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait')+'</button>').join('');
@@ -196,13 +212,14 @@ function draw(){
    return;
  }
  const body=page==='overview'?metrics()+shelf()+'<div class="grid">'+table(state.jobs.slice(0,6),true)+nodes(true)+'</div>'+journal(true):
- page==='queue'?(state.settings.pulse.pulseOnly?'':'<section class="panel runPanel">'+mediaControls()+'</section>')+table(state.jobs.filter(j=>typeMatch(j)&&matching(j)),false):page==='logs'?journal(false):page==='system'?system():library();
+ page==='queue'?(state.settings.pulse.pulseOnly?'':'<section class="panel runPanel">'+mediaControls()+'</section>')+queueTable():page==='logs'?journal(false):page==='system'?system():library();
  if(body!==$('content')._body){
     $('content').innerHTML=body;
     $('content')._body=body;
  }
 }
 function route(){
+ queuePage=0;
  const [view,query]=location.hash.slice(1).split('?');
  $('content')._body=null;
  $('content').replaceChildren();
@@ -261,6 +278,11 @@ document.addEventListener('click',async ev=>{
    $('modal').close();
    if(b.hash&&b.hash===location.hash)route();
  }
+ if(d.queuePage!==undefined){
+    queuePage=Number(d.queuePage);
+    draw();
+    return;
+ }
  if(d.mediaRun!==undefined){
     b.disabled=true;
     try{
@@ -299,7 +321,7 @@ document.addEventListener('click',async ev=>{
 });
 $('modal').addEventListener('close',()=>{$('detail').replaceChildren()});
 $('glass').innerHTML=icon('search');
-$('filters').addEventListener('input',draw);
+$('filters').addEventListener('input',()=>{queuePage=0;draw()});
 $('freeze').onclick=()=>{frozen=!frozen;$('freeze').textContent=frozen?'Resume':'Freeze';if(!frozen)update()};
 $('theme').onclick=()=>applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
 applyTheme(localStorage.getItem('afterframe-theme')||'dark');
