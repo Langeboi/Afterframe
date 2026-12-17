@@ -4,12 +4,37 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-COMPOSE = ["docker", "compose", "--env-file", ".env", "-f", "compose.yaml"]
+
+
+def compose_command():
+    """Check the client before passing Compose-only flags to the Docker CLI."""
+    diagnostics = []
+    for command in (["docker", "compose"], ["docker-compose"]):
+        name = " ".join(command)
+        try:
+            probe = subprocess.run([*command, "version", "--short"], capture_output=True, text=True)
+        except OSError as exc:
+            diagnostics.append(f"{name}: {exc.strerror}")
+            continue
+        version = probe.stdout.strip()
+        match = re.match(r"^v?(\d+)\.(\d+)(?:\D|$)", version)
+        if probe.returncode or not match:
+            diagnostics.append(f"{name}: cannot read version (try '{name} version')")
+        elif tuple(map(int, match.groups())) < (2, 24):
+            diagnostics.append(f"{name}: {version} is too old")
+        else:
+            print(f"Using {name} {version}", flush=True)
+            return [*command, "--env-file", ".env", "-f", "compose.yaml"]
+    sys.exit("Afterframe requires Docker Compose 2.24 or newer.\n" + "\n".join(diagnostics) +
+             "\nFor Docker CE install docker-compose-plugin. For Ubuntu docker.io install "
+             "docker-compose-v2 if available. See README.md for Debian and other setups.\n"
+             "Then run python3 deploy.py check again.")
 
 
 def output(*args):
@@ -25,10 +50,8 @@ def update():
     os.execv(sys.executable, [sys.executable, str(HERE / "deploy.py"), "up"])
 
 
-def settings():
-    if not Path(".env").is_file():
-        sys.exit("Copy .env.example to .env and edit the two library paths first.")
-    config = json.loads(output(*COMPOSE, "config", "--format", "json"))
+def settings(compose):
+    config = json.loads(output(*compose, "config", "--format", "json"))
     service = config["services"]["controller"]
     uid, gid = map(int, service["user"].split(":"))
     if uid <= 0 or gid <= 0:
@@ -83,17 +106,20 @@ def main():
     os.chdir(HERE)
     if args.action == "update":
         update()
-    storage = settings()
+    if not Path(".env").is_file():
+        sys.exit("Copy .env.example to .env and edit the two library paths first.")
+    compose = compose_command()
+    storage = settings(compose)
     if args.action == "check":
         return
     prepare(*storage)
     if args.action == "prepare":
         return
     subprocess.run(["nvidia-smi", "-L"], check=True)
-    subprocess.run([*COMPOSE, "build", "controller"], check=True)
-    subprocess.run([*COMPOSE, "run", "--rm", "--no-deps", "controller", "python", "preflight.py"], check=True)
-    subprocess.run([*COMPOSE, "up", "-d", "--no-build"], check=True)
-    subprocess.run([*COMPOSE, "ps"], check=True)
+    subprocess.run([*compose, "build", "controller"], check=True)
+    subprocess.run([*compose, "run", "--rm", "--no-deps", "controller", "python", "preflight.py"], check=True)
+    subprocess.run([*compose, "up", "-d", "--no-build"], check=True)
+    subprocess.run([*compose, "ps"], check=True)
 
 
 if __name__ == "__main__":

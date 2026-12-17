@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import deploy
 
 BASE = Path(__file__).resolve().parent
 
@@ -64,8 +65,41 @@ class Deployment(unittest.TestCase):
         self.deploy("prepare", False)
         self.assertFalse(self.data.exists())
 
+    def fake_client(self, name, script):
+        executable = self.root/name
+        executable.write_text("#!/bin/sh\n" + script + "\n")
+        executable.chmod(0o755)
+        self.env["PATH"] = str(self.root)
+
+    def test_missing_plugin(self):
+        self.fake_client("docker", "echo 'unknown flag: --env-file' >&2; exit 125")
+        result = self.deploy("up", False)
+        self.assertIn("Docker Compose 2.24", result.stderr)
+        self.assertIn("docker-compose-plugin", result.stderr)
+        self.assertNotIn("unknown flag", result.stderr)
+        self.assertFalse(self.data.exists())
+
+    def test_old_compose(self):
+        self.fake_client("docker", "echo v2.9.9")
+        self.fake_client("docker-compose", "echo 1.29.2")
+        result = self.deploy("check", False)
+        self.assertIn("v2.9.9 is too old", result.stderr)
+        self.assertIn("1.29.2 is too old", result.stderr)
+
+    def test_standalone_fallback(self):
+        self.fake_client("docker", "exit 125")
+        self.fake_client("docker-compose", """
+if [ "$1" = version ]; then echo v2.24.0; exit 0; fi
+test "$*" = '--env-file .env -f compose.yaml config --format json' || exit 1
+echo '{"services":{"controller":{"user":"0:0"}}}'
+""")
+        result = self.deploy("check", False)
+        self.assertIn("Using docker-compose v2.24.0", result.stdout)
+        self.assertIn("APP_UID", result.stderr)
+        self.assertFalse(self.data.exists())
+
     def test_nvidia_and_paths(self):
-        result = subprocess.check_output(["docker","compose","config","--format","json"],
+        result = subprocess.check_output([*deploy.compose_command(),"config","--format","json"],
                                          cwd=self.repo,env=self.env)
         services = json.loads(result)["services"]
         for name in ("ollama", "controller"):
@@ -86,4 +120,6 @@ class Deployment(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["check"]:
+        sys.exit("To check your installation run python3 deploy.py check. This file runs developer tests.")
     unittest.main()

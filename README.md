@@ -41,6 +41,27 @@ Read `ROOT/auth/password` privately, for example `cat /srv/afterframe-solo/auth/
 ssh -N -L 8787:127.0.0.1:8787 user@SERVER_IP
 ```
 
+### If Docker reports `unknown flag: --env-file`
+
+Check Compose as the same user who runs Afterframe. A plugin installed in a user's home directory may be missing when running as root. The installer tries `docker compose` first and then `docker-compose`. Either command must provide Compose 2.24 or newer to load this project's included files. Legacy Compose 1.x cannot load them.
+
+```sh
+docker compose version
+docker-compose version
+cat /etc/os-release
+apt-cache policy docker-ce-cli docker.io docker-compose-plugin docker-compose-v2 docker-compose
+```
+
+If neither command provides a compatible version, run `sudo apt update` and install the package that matches your Docker installation. Omit `sudo` in a root shell.
+
+| Docker installation | Command |
+| --- | --- |
+| Docker CE from Docker's official APT repository | `sudo apt install docker-compose-plugin` |
+| Ubuntu's docker.io with a compatible package available | `sudo apt install docker-compose-v2` |
+| Debian's docker.io with a docker-compose candidate of 2.24 or newer | `sudo apt install docker-compose` |
+
+If no suitable package is available, follow [Docker's Compose plugin instructions](https://docs.docker.com/compose/install/linux/). Keep the existing `.env`. Retry `python3 deploy.py check` from the repository root. Once the check passes, run `python3 deploy.py up`. When using only the standalone client, substitute `docker-compose` for `docker compose` in manual commands such as logs and stop.
+
 ## Test a clip
 
 Check **System** for the GPU, encoder and models. For a deterministic first run select **Dialogue rules** and save. With the default ROOT, run the following as a user who can write to the inbox. The SRT must arrive before the video.
