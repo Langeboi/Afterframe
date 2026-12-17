@@ -387,7 +387,7 @@ def validate(plan,pair):
             raise Skip("A supporting passage was missing from its article.")
         b["line"]=check(b["line"],205,evidence,f"Scene {i} line")
         b["kicker"]=check(b["kicker"],36,evidence,f"Scene {i} kicker")
-        b["label"]=check(b["label"],25,evidence,f"Scene {i} label")
+        b["label"]=check(b["label"],50,evidence,f"Scene {i} label")
         b["steps"]=ordered_steps(b["line"],b.get("steps"))
         b["explanation"]=explanation(b)
         b["publishers"]=[source["name"]]
@@ -414,7 +414,9 @@ Once a subject is clear, refer back with a pronoun, a natural synonym or a short
 Keep names, units and precise technical terms consistent. Avoid repeating a point in different words.
 Open on a specific consequence. Explain the change, mechanism and caveats. End with a useful takeaway.
 Choose the most relevant physical component for each scene. Vary subjects where possible.
-Give each scene a kicker up to 30 characters and a vivid label up to 20 characters.
+Give each scene a short kicker up to 30 characters and a specific label up to 48 characters.
+Vary the labels. Open with a clear question or situation. Use brief complete sentences for consequences.
+A two-word label is fine when it conveys the point. Avoid generic labels or repeating the kicker.
 Explain one hard idea in plain language. Show what changes and why it matters to someone using it.
 When a source compares memory capacities or core counts, use a label like '6 GB vs 10 GB' or '12 vs 8 cores'
 using only the actual source values. For a process, give steps as 2 or 3 brief phrases copied EXACTLY

@@ -76,6 +76,9 @@ def hosts():
     return {"controller":pulse}
 
 
+PROGRESS_FIELDS="percent started clip total clipPercent phase window windows speechPercent start_s end_s".split()
+
+
 def episode(key, source, nodes, indexed=None, config=None):
     job = EXCHANGE/key
     local = STATE/f"{key}.json"
@@ -83,7 +86,7 @@ def episode(key, source, nodes, indexed=None, config=None):
     manifest = OUT/key/"episode.json"
     info = load(local, {})
     heading = source or info.get("file", key)
-    item = dict(key=key, source=heading, poster=(STATE/"thumbnails"/f"{key}-0.jpg").is_file(), duration=info.get("duration"), clips=[],
+    item = dict(key=key, percent=0, source=heading, poster=(STATE/"thumbnails"/f"{key}-0.jpg").is_file(), duration=info.get("duration"), clips=[],
                 ts=modified(local) or 0)
     fields=("kind","label","origin","date","basis","priority","transcript")
     item.update({k:v for k,v in {**(indexed or {}),**info}.items() if k in fields})
@@ -95,7 +98,7 @@ def episode(key, source, nodes, indexed=None, config=None):
         if not details:
             return dict(item, stage="Failed", reason="Unreadable episode manifest")
         item.update({k:v for k,v in details.get("media",{}).items() if k in fields})
-        item.update(stage="Complete", elapsed_s=details.get("elapsed_s"), ts=modified(manifest), source=details["source"])
+        item.update(stage="Complete", percent=100, elapsed_s=details.get("elapsed_s"), ts=modified(manifest), source=details["source"])
         if config is None:
             config=autopilot.configuration(STATE)
         for i, clip in enumerate(details["clips"], 1):
@@ -104,18 +107,22 @@ def episode(key, source, nodes, indexed=None, config=None):
                 "Check Studio" if ledger.with_suffix(".pending").exists() else "Local")
             if status=="Local" and autopilot.eligible(STATE,config,key,details,i):
                 status="Scheduled"
-            item["clips"].append(dict(index=i, genre=clip.get("genre"), poster=(STATE/"thumbnails"/f"{key}-{i}.jpg").is_file(), **prefs.draft(STATE,key,i,clip),
+            item["clips"].append(dict(index=i,sync=clip.get("sync"),edit=clip.get("edit"),genre=clip.get("genre"), poster=(STATE/"thumbnails"/f"{key}-{i}.jpg").is_file(), **prefs.draft(STATE,key,i,clip),
                                       render_s=clip.get("render_s"),seconds=clip["end"]-clip["start"], status=status))
     elif failure.exists() or (job/"analysis-error.json").exists():
         issue = failure if failure.exists() else job/"analysis-error.json"
         value = load(issue, "See service logs")
         item.update(stage="Failed", reason=str(value.get("reason") if isinstance(value,dict) else value)[:800],
                     ts=modified(issue), retry=bool(source))
+        if isinstance(value,dict) and value.get("progress"):
+            stopped=value["progress"]
+            item.update({k:stopped[k] for k in PROGRESS_FIELDS if k in stopped})
+            item["stopped"]=stopped.get("stage")
     elif active:
-        item.update(stage=active["stage"], ts=active["since"], active=True,
-                    clip=active.get("clip"), total=active.get("total"))
+        item.update(stage=active["stage"], ts=active["since"], active=True)
+        item.update({k:active[k] for k in PROGRESS_FIELDS if k in active})
     elif (job/"done.json").exists():
-        item.update(stage="Archived")
+        item.update(stage="Archived",percent=100)
     elif not source:
         item.update(stage="Source missing")
     else:
@@ -123,7 +130,12 @@ def episode(key, source, nodes, indexed=None, config=None):
         for marker, label in (("plan", "Render queued"), ("words", "Ranking queued"), ("request","Analysis queued")):
             path = job/f"{marker}.json"
             if path.exists():
-                item.update(stage=label, ts=modified(path))
+                item.update(stage=label, ts=modified(path),percent={"request":8,"words":32,"plan":50}[marker])
+                if marker=="plan":
+                    saved=load(job/"render-progress.json",{})
+                    if saved.get("total"):
+                        count=len(saved.get("clips",[]))
+                        item.update(percent=50+int(48*count/saved["total"]),saved=count,total=saved["total"])
                 break
     return item
 
@@ -181,7 +193,7 @@ def logs(request):
 
 def diagnostics(request):
     # Explicit allow list. In particular omit ffmpeg stderr, paths and free-form details.
-    allowed = set("ts role level message job stage elapsed_s trace error errno http exit duration_s size_bytes clip total clips words candidates suggestions offset_s attempt percent threshold version visibility gpu_metrics_unavailable ollama_offline".split())
+    allowed = set("ts role level message job stage elapsed_s trace error errno http exit duration_s size_bytes clip total clips words candidates suggestions offset_s attempt percent phase clipPercent window windows matched count coverage shift_ms audio_verified cuts trim_s threshold version visibility gpu_metrics_unavailable ollama_offline".split())
     events = [{k:v for k,v in row.items() if k in allowed} for row in entries()]
     return JSONResponse({"version":"0.8", "generated":time.time(), "events":events,
                          "nodes":{k:{a:b for a,b in v.items() if a in allowed or a in
@@ -224,8 +236,9 @@ def video(request):
         return Response(status_code=404)
     path,clip=item
     if request.url.path.startswith("/export/"):
+        plan=EXCHANGE/key/"caption-plan.json"
         response=delivery.bundle(path,prefs.draft(STATE,key,n,clip),STATE/"thumbnails"/f"{key}-{n}.jpg",
-                                 EXCHANGE/key/"plan.json",key,n)
+                                 plan if plan.is_file() else EXCHANGE/key/"plan.json",key,n)
         t.event("Studio package prepared",key,clip=n)
         return response
     return FileResponse(path,media_type="video/mp4")

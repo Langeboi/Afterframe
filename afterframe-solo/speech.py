@@ -8,10 +8,17 @@ def transcribe(job, model, device, threads):
     from faster_whisper import WhisperModel
     engine = WhisperModel(model, device=device, cpu_threads=int(threads),
                           compute_type="int8_float16" if device=="cuda" else "int8")
-    segments,_ = engine.transcribe(str(job/"speech.flac"), word_timestamps=True,
+    segments,info = engine.transcribe(str(job/"speech.flac"), word_timestamps=True,
         vad_filter=True,beam_size=3,condition_on_previous_text=False)
-    words=[[round(w.start,3),round(w.end,3),w.word.strip()]
-           for s in segments for w in s.words if w.end>w.start and w.word.strip()]
+    words=[]
+    last=0
+    for segment in segments:
+        words.extend([round(w.start,3),round(w.end,3),w.word.strip()]
+                     for w in segment.words if w.end>w.start and w.word.strip())
+        percent=int(100*segment.end/max(.01,info.duration))
+        if percent>last:
+            print(f"speech:{percent}",flush=True)
+            last=percent
     write(job/"words.json",words)
 
 

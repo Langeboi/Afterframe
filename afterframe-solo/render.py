@@ -1,4 +1,7 @@
 """Render the selected dialogue scene with Close, Focus or Poster."""
+import math
+import re
+import telemetry
 import close
 import focus
 import json
@@ -95,15 +98,71 @@ def overlay(clip, series, index):
         if j<len(words) and j-i>=3 and words[j-1][2].casefold() in {"the","a","an","my","your","to"}:
             j-=1
         phrase=[clean(w[2],25) for w in words[i:j]]
-        size=min(74,int(820/max(1,sum(.93 if c.isupper() else .63 for c in " ".join(phrase)))))
+        face,color,slant,_=focus.caption_face(clip,i,j)
+        area=740 if face=="DejaVu Serif" else 820
+        size=min(64,int(area/max(1,sum(.93 if c.isupper() else .63 for c in " ".join(phrase)))))
         for k in range(i,j):
             parts=phrase.copy()
-            parts[k-i]=r"{\c&H6196FF&}"+parts[k-i]+r"{\c&HF3F7FA&}"
+            parts[k-i]=r"{\c&H"+color+"&}"+parts[k-i]+r"{\c&HF3F7FA&}"
             a=words[k][0]-clip["start"]
             b=min(words[k][1]+.42,words[k+1][0] if k+1<len(words) else clip["end"])
-            line("Voice",rf"\an5\pos(505,1382)\fs{size}"," ".join(parts),a,b-clip["start"])
+            line("Voice",rf"\an5\pos(505,1382)\fn{face}\i{int(slant)}\bord5\3c&H000000&\fs{size}"," ".join(parts),a,b-clip["start"])
         i=j
     return "".join(events)
+
+
+def tighten(source,clip,minimum):
+    """Remove at most three quiet stretches. All offsets are on the 30 fps output grid."""
+    start=clip["start"]
+    budget=int((clip["end"]-start-minimum)*30)
+    words=clip["words"]
+    edit=clip.get("edit")
+    if not edit or budget<12:
+        return
+    gaps=[(w[1]-start+.42,v[0]-start-.30) for w,v in zip(words,words[1:])
+          if v[0]-w[1]>=1.35 and w[2].endswith((".","!")) and v[0]-start<edit["payoff"]-.1]
+    if not gaps:
+        return
+    try:
+        log=subprocess.run(FF+["-v","info","-ss",str(start),"-i",str(source),"-t",str(clip["end"]-start),
+            "-map","0:a:0","-af","silencedetect=n=-36dB:d=0.45","-f","null","-"],
+            check=True,stderr=subprocess.PIPE,timeout=20).stderr.decode(errors="replace")
+    except (OSError,subprocess.SubprocessError):
+        telemetry.event("Silence check unavailable, keeping pauses",level="warn")
+        return
+    quiet=re.findall(r"silence_start: ([\d.]+).*?silence_end: ([\d.]+)",log,re.S)
+    cuts=[]
+    for a,b in gaps:
+        for x,y in quiet:
+            lo=math.ceil(max(a,float(x)+.10)*30)
+            hi=min(math.floor(min(b,float(y)-.10)*30),lo+budget)
+            if hi-lo>=12 and len(cuts)<3:
+                cuts.append((lo,hi))
+                budget-=hi-lo
+                break
+    if not cuts:
+        return
+    def shift(t):
+        return t-sum(b-a for a,b in cuts if t>=b/30)/30
+    clip["cuts"]=cuts
+    clip["words"]=[[start+shift(a-start),start+shift(b-start),w] for a,b,w in words]
+    clip["end"]=start+shift(clip["end"]-start)
+    clip["edit"]=dict(edit,cuts=len(cuts),trim_s=round(sum(b-a for a,b in cuts)/30,2),
+                      turn=round(shift(edit["turn"]),3),payoff=round(shift(edit["payoff"]),3))
+    telemetry.event("Tightened quiet pauses",cuts=len(cuts),trim_s=clip["edit"]["trim_s"])
+
+
+def encode_progress(cmd,tmp,length,correcting):
+    first,last,phase=(74,97,"Correcting captions") if correcting else (5,60,"Encoding")
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(cmd,cwd=tmp,stdout=subprocess.PIPE,stderr=errors) as proc:
+        for line in proc.stdout:
+            if line.startswith(b"out_time_us="):
+                value=line.strip().split(b"=")[1]
+                if value.isdigit():
+                    telemetry.clip_progress(first+(last-first)*min(1,int(value)/1e6/length),phase)
+        if proc.wait():
+            errors.seek(0)
+            raise subprocess.CalledProcessError(proc.returncode,cmd,stderr=errors.read()[-2000:])
 
 
 def render(source, dest, clip, series, index):
@@ -115,10 +174,26 @@ def render(source, dest, clip, series, index):
         style = clip.get("style", os.getenv("EDIT_STYLE", "close"))
         if style in ("close", "focus"):
             ratio = focus.aspect(probe(source))
-            if style == "close":
-                crops, medium = close.plan(source, clip, ratio)
-            else:
-                crops, medium = focus.plan(source, clip, ratio), []
+            if "_framing" not in clip:
+                original=clip.get("_source",clip)
+                if style == "close":
+                    crops,medium=close.plan(source,original,ratio)
+                    # On a held single shot, reveal the close-up on a story beat.
+                    if ratio>1.5 and original.get("edit"):
+                        tight=[]
+                        for a,b,x in crops:
+                            for field in ("payoff","turn"):
+                                beat=original["edit"][field]
+                                if a+2.5<beat<b-1.0:
+                                    medium.append((a,beat,x))
+                                    a=beat
+                                    break
+                            tight.append((a,b,x))
+                        crops=tight
+                else:
+                    crops,medium=focus.plan(source,original,ratio),[]
+                clip["_framing"]=(crops,medium)
+            crops,medium=clip["_framing"]
             script = focus.overlay(clip, HEADER, stamp, headline, crops, ratio, lower=style=="close")
             Path(tmp, "cue.ass").write_text(script)
             filters = focus.graph(ratio,crops,medium)+("format=nv12,hwupload" if device else "format=yuv420p")+"[v]"
@@ -136,11 +211,18 @@ def render(source, dest, clip, series, index):
                 "color=c=0xC2F791:s=1080x8:r=30[bar];"
                 f"[base][bar]overlay=x='-W+W*t/{length}':y=1258:shortest=1,"
                 + ("format=nv12,hwupload" if device else "format=yuv420p") + "[v]")
-        subprocess.run(FF + hw + ["-filter_complex_threads",threads,"-threads",threads,"-ss", str(clip["start"]), "-i", str(source.resolve()),
+        audio=""
+        if clip.get("cuts"):
+            keep="not("+"+".join(f"between(n,{a},{b-1})" for a,b in clip["cuts"])+")"
+            video=f"select='{keep}',setpts=N/(30*TB),"
+            filters=filters.replace("ass=cue.ass",video+"ass=cue.ass")
+            audio=f"aresample=48000,asetnsamples=n=1600:p=0,aselect='{keep}',asetpts=N/SR/TB,"
+        filters=filters.replace("ass=cue.ass","eq=contrast=1.045,ass=cue.ass")
+        encode_progress(FF + hw + ["-progress","pipe:1","-nostats","-filter_complex_threads",threads,"-threads",threads,"-ss", str(clip["start"]), "-i", str(source.resolve()),
                        "-filter_complex", filters, "-map", "[v]", "-map", "0:a:0",
-                       "-af", f"loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:d=0.018,afade=t=out:st={length-.08}:d=0.08", "-t", str(length),
+                       "-af", audio+f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.65,afade=t=in:d=0.018,afade=t=out:st={length-.08}:d=0.08", "-t", str(length),
                        *encode, "-threads",threads, "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
-                       "-movflags", "+faststart", str(dest.resolve())], cwd=tmp, check=True, stderr=subprocess.PIPE)
+                       "-movflags", "+faststart", str(dest.resolve())],tmp,length,clip.get("_correcting",False))
     data = probe(dest)
     streams = {s["codec_type"]: s for s in data["streams"]}
     v = streams["video"]

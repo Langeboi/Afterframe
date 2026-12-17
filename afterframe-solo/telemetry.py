@@ -66,12 +66,44 @@ def event(message, job=None, level="info", **data):
     log.info(json.dumps(record, ensure_ascii=False))
 
 
+# Percentages weight stages, not wall-clock time. 100 is reserved for published manifests.
+STAGES = {"Inspecting media":2,"Checking subtitles":4,"Extracting audio":6,
+          "Transcribing":8,"Ranking scenes":32,"Checking edit plan":49,
+          "Reading Pulse feeds":2,"Downloading Pulse writer":6,"Writing and checking Pulse":12,
+          "Comparing Pulse scripts":21,"Editing repeated Pulse wording":23,
+          "Illustrating Pulse":25,"Downloading Pulse voice":28,"Narrating Pulse":30,
+          "Loading Pulse speech reviewer":31,"Aligning Pulse captions":50,
+          "Animating Pulse":54,"Verifying Pulse audio":97}
+
+
 def stage(name, job="", **data):
     global current
-    current = dict(stage=name, job=job, since=time.time(), **data)
+    now=time.time()
+    same=(current.get("job")==job and (job or ("Pulse" in current.get("stage","") and "Pulse" in name)))
+    percent=STAGES.get(name)
+    if name=="Reviewing Pulse narration":
+        percent=32+int(17*((data["scene"]-1)+(data["take"]-1)/data["takes"])/6)
+    if name=="Rendering":
+        percent=50+int(48*(data["clip"]-1)/data["total"])
+    if percent is not None:
+        data.update(percent=max(percent,current.get("percent",0) if same else 0),
+                    started=current.get("started",now) if same else now)
+    current = dict(stage=name, job=job, since=now, **data)
     beat()
     if name != "Idle":
         event(name, job, **data)
+
+
+def progress(percent, **details):
+    current.update(percent=max(current.get("percent",0),min(99,int(percent))),**details)
+    beat()
+
+
+def clip_progress(percent,phase):
+    if current.get("stage")!="Rendering":
+        return
+    total=current["total"]
+    progress(50+48*(current["clip"]-1+percent/100)/total,clipPercent=int(percent),phase=phase)
 
 
 def finished(message, **data):

@@ -1,4 +1,5 @@
 """Single-host Afterframe Solo processor."""
+import caption_sync
 import resources
 import worker
 import media
@@ -12,7 +13,7 @@ import time
 import telemetry as t
 
 from common import EXCHANGE, clean, number, read, write
-from render import FF, probe, render
+from render import FF, probe, render, tighten
 import preferences
 import pulse
 import autopilot
@@ -88,6 +89,17 @@ def media_allowed(key=None):
     if t.current.get("pulse_hold"):
         t.stage("Idle")
     return True
+
+
+def encode_clip(source, destination, c, series, index):
+    try:
+        render(source, destination, c, series, index)
+    except (subprocess.CalledProcessError, ValueError) as exc:
+        if resources.PROFILE.get("encoder","x264")=="x264":
+            raise
+        t.event("Hardware render failed. Retrying in software",level="warn",**t.describe(exc))
+        resources.PROFILE["encoder"]="x264"
+        render(source, destination, c, series, index)
 
 
 def process(source, key, item=None, admitted=None):
@@ -167,7 +179,7 @@ def process(source, key, item=None, admitted=None):
     digest=hashlib.sha256((job/"plan.json").read_bytes()).hexdigest()
     progress=read(checkpoint) if checkpoint.is_file() else {}
     previous=progress.get("clips",[]) if progress.get("plan")==digest and progress.get("settings")==settings else []
-    metadata = []
+    metadata,captions = [],[]
     for index, c in enumerate(plan, 1):
         if admitted and not admitted():
             t.event("Media held at clip boundary",key,completed=len(metadata))
@@ -179,28 +191,42 @@ def process(source, key, item=None, admitted=None):
         slug = re.sub(r"[^\w]+", "-", c["title"]).strip("-")
         name = f"{index:02}-{slug}.mp4"
         if index<=len(previous) and previous[index-1]["file"]==name and (staging/name).is_file():
+            saved=progress.get("captions",[])
+            captions.append(saved[index-1] if index<=len(saved) else dict(start=c["start"],words=c["words"]))
             metadata.append(previous[index-1])
             t.event("Reusing verified clip",key,clip=index)
             continue
-        try:
-            render(source, staging/name, c, series, index)
-        except (subprocess.CalledProcessError, ValueError) as exc:
-            if resources.PROFILE.get("encoder","x264")=="x264":
-                raise
-            t.event("Hardware render failed. Retrying in software",key,"warn",**t.describe(exc))
-            resources.PROFILE["encoder"]="x264"
-            render(source, staging/name, c, series, index)
+        t.clip_progress(1,"Planning cuts")
+        c["_source"]=c.copy()
+        tighten(source,c,settings["minimum"])
+        t.clip_progress(4,"Framing shots")
+        encode_clip(source,staging/name,c,series,index)
+        t.clip_progress(62,"Checking speech")
+        timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
+        c["words"]=timed
+        if sync["status"]=="aligned" and c["captions"]:
+            t.clip_progress(74,"Correcting captions")
+            reference=caption_sync.samples(staging/name)
+            c["_correcting"]=True
+            encode_clip(source,staging/name,c,series,index)
+            t.clip_progress(98,"Verifying audio")
+            caption_sync.verify(reference,staging/name,sync)
+        t.event("Caption timing checked",clip=index,level="info" if sync["status"] in ("aligned","checked") else "warn",**sync)
+        captions.append(dict(start=c["start"],words=timed))
+        t.clip_progress(99,"Saving Short")
         t.finished("Clip verified", clip=index, size_bytes=(staging/name).stat().st_size)
         render_s=round(time.monotonic()-rendering,2)
         thumbnail(source, key, index, c["start"]+3)
-        metadata.append(dict(style=settings["style"],kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
+        metadata.append(dict(sync=sync,edit=c.get("edit"),style=settings["style"],kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
                              file=name,render_s=render_s, title=f"{c['title']} | {series}"[:96],
                              description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
                              start=c["start"], end=c["end"]))
-        write(checkpoint,dict(plan=digest,settings=settings,clips=metadata))
+        write(checkpoint,dict(plan=digest,settings=settings,total=len(plan),clips=metadata,captions=captions))
     if identity(source) != key:
         raise ValueError("File changed during render")
     elapsed=round(time.monotonic()-started,2)
+    t.progress(99,phase="Saving media",clipPercent=100)
+    write(job/"caption-plan.json",captions)
     write(staging/"episode.json", dict(source=source.name, media={k:info[k] for k in ("kind","label","origin","priority","date","basis","transcript") if k in info}, session=info.get("session"), clips=metadata,elapsed_s=elapsed))
     staging.rename(final)
     checkpoint.unlink(missing_ok=True)
@@ -228,7 +254,7 @@ def tick(seen):
             if (OUT/key).exists():
                 break
         except Exception as exc:
-            write(STATE/f"{key}.error.json", dict(source=path.name, reason=t.failure("Media processing failed", exc, key)))
+            write(STATE/f"{key}.error.json", dict(source=path.name, progress=t.current if t.current.get("job")==key else {}, reason=t.failure("Media processing failed", exc, key)))
         finally:
             if t.current.get("job"):
                 t.stage("Idle")

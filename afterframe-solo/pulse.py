@@ -194,7 +194,7 @@ def publish_local(out,state,key,date,settings,story,sources,started):
             s["name"]+" · "+s["url"] for s in references)+"\n\nAI narration and illustrative graphics. #TechNews #Shorts"
         clip=dict(title=story["title"],description=description,file="pulse.mp4",start=0,end=duration,
                   kind="news",style="pulse",genre="Science & Technology",series=settings["brand"],
-                  tags=["Tech News"],render_s=timings.get("render",elapsed))
+                  tags=["Tech News"],sync=timings.get("sync"),render_s=timings.get("render",elapsed))
         info=dict(kind="news",origin="pulse",label=story["title"],date=date,basis="Edition",
                   transcript="Kokoro",duration=duration,file=story["title"])
         write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],

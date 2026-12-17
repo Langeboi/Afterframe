@@ -157,6 +157,33 @@ class Dashboard(TestCase):
             self.assertEqual(json.loads(z.read("youtube.json"))["tags"],"TV, series")
         self.assertEqual(self.client.get("/export/invalid/1").status_code,404)
 
+    def test_export_uses_corrected_timing(self):
+        import io,zipfile
+        self.finished()
+        job=d.EXCHANGE/self.key
+        job.mkdir()
+        write(job/"plan.json",[dict(start=1,words=[[1,1.5,"Hello"]])])
+        write(job/"caption-plan.json",[dict(start=1,words=[[1.2,1.8,"Hello"]])])
+        with zipfile.ZipFile(io.BytesIO(self.client.get(f"/export/{self.key}/1").content)) as z:
+            self.assertIn(b"00:00:00,200 --> 00:00:00,800",z.read("captions.srt"))
+        self.assertEqual(self.state()["jobs"][0]["percent"],100)
+
+    def test_media_progress_checkpoint_and_failure(self):
+        job=d.EXCHANGE/self.key
+        job.mkdir()
+        write(job/"plan.json",[])
+        write(job/"render-progress.json",dict(total=4,clips=[{}]))
+        def lookup(nodes):
+            return d.episode(self.key,"example.mp4",nodes)
+        self.assertEqual(lookup({})["percent"],62)
+        active=dict(stage="Rendering",job=self.key,since=time.time(),online=True,clip=2,total=4,
+                    percent=68,phase="Encoding",clipPercent=50)
+        self.assertEqual(lookup({"controller":active})["clipPercent"],50)
+        write(d.STATE/(self.key+".error.json"),dict(reason="failed",progress=active))
+        stopped=lookup({})
+        self.assertEqual(stopped["percent"],68)
+        self.assertEqual(stopped["stopped"],"Rendering")
+
     def test_start_media_controls(self):
         endpoint="/api/settings/media-run"
         def send(target):

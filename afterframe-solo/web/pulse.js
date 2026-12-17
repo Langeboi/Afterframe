@@ -84,6 +84,7 @@ function drawPulse(){
  $('edition').innerHTML='<div class="pulseBanner"><div>'+icon('pulse',29)+' '+esc(c.brand)+'</div><strong>'+esc(label)+'</strong><span>'+schedule+' · Manual publishing</span></div>'+
    '<div class="fields"><p>'+esc(s.note||'Create a narrated tech Short with six illustrated scenes. Each draft includes links to its sources.')+'</p>'+
    (s.stage==='Skipped'?link('logs?job=Pulse','View Pulse activity'):'')+
+   (running&&job.online&&job.percent!=null?meter(job):s.stage==='Ready'?meter({stage:'Ready',percent:100}):'')+
    (running&&job.take?'<small>Scene '+Number(job.scene)+' of 6 · Take '+Number(job.take)+' of '+Number(job.takes)+'</small>':'')+
    '<div class="between">'+pill(s.model||'Local AI',s.stage==='Failed'?'bad':'good')+
    '<button class="primary" id="runPulse" '+(canRun?'':'disabled')+'>'+(p.done?'Created today':busy?'In queue':['Skipped','Failed'].includes(s.stage)?'Retry Pulse':'Create today’s draft')+'</button></div>'+
@@ -94,9 +95,10 @@ function drawPulse(){
    catch(err){notice($('runMessage'),err.message,true)}
  };
  const recent=allClips().filter(({j})=>j.kind==='news');
- const html='<p>Check each claim and its source before approving an upload. Speaker timing is estimated within each sentence.</p>'+
+ const html='<p>Check each claim and its source before approving an upload. Check the highlighted words against the narration.</p>'+
    (s.check?.length?'<p>Double-check speech in scene '+esc(s.check.join(', '))+'. Whisper heard differences in the selected take.</p>':'')+
-   (s.timings?'<small>'+Object.entries(s.timings).map(([k,v])=>esc(k)+' '+secondsLabel(v)).join(' · ')+'</small>':'')+
+   syncInfo(s.timings?.sync)+
+   (s.timings?'<small>'+Object.entries(s.timings).filter(([,v])=>typeof v==='number').map(([k,v])=>esc(k)+' '+secondsLabel(v)).join(' · ')+'</small>':'')+
    (s.sources||[]).map(row=>'<a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(row.url)+'">'+esc(row.name+' · '+row.title)+icon('arrow',16)+'</a>').join('')+
    (recent.length?'<div class="pulseCards">'+recent.slice(0,2).map(card).join('')+'</div>':s.stage==='Skipped'?'':link('logs?job=Pulse','View Pulse activity'));
  if($('pulseDesk').innerHTML!==html)$('pulseDesk').innerHTML=html;

@@ -1,4 +1,6 @@
 """Local speech, motion graphics and sound design for Pulse."""
+import caption_sync
+import focus
 import hashlib
 from functools import lru_cache
 import math
@@ -175,13 +177,35 @@ CYAN, LIME, WHITE, GREY = "#5DE9FF","#C5FC74","#F1F6FF","#93A9BE"
 @lru_cache(maxsize=80)
 def font(size, mono=False):
     from PIL import ImageFont
-    return ImageFont.truetype("DejaVuSansMono.ttf" if mono else "DejaVuSans-Bold.ttf", size)
+    families={"reveal":"DejaVuSerif-Bold.ttf","figure":"DejaVuSansMono-Bold.ttf",
+              "question":"DejaVuSans-BoldOblique.ttf"}
+    if mono in families:
+        try:
+            return ImageFont.truetype(families[mono],size)
+        except OSError:
+            return ImageFont.truetype("DejaVuSans-Bold.ttf",size)
+    return ImageFont.truetype("DejaVuSansMono.ttf" if mono is True else "DejaVuSans-Bold.ttf",size)
 
 
 def fit(text,limit,size,mono=False):
     while size>14 and font(size,mono).getlength(text)>limit:
         size -= 2
     return font(size,mono)
+
+
+@lru_cache(maxsize=64)
+def heading(value):
+    """Fit scene titles above the artwork. Keep the two lines close in visual width."""
+    value=value.upper()
+    if font(62).getlength(value)<=838:
+        return (value,),fit(value,838,96)
+    words=value.split()
+    if len(words)<2:
+        return (value,),fit(value,838,62)
+    pairs=[(" ".join(words[:i])," ".join(words[i:])) for i in range(1,len(words))]
+    lines=min(pairs,key=lambda pair:max(font(48).getlength(s) for s in pair)
+              + (50 if pair[0].split()[-1] in {"THE","A","AN","OF","TO"} else 0))
+    return lines,fit(max(lines,key=font(48).getlength),838,50)
 
 
 @lru_cache(maxsize=1)
@@ -275,9 +299,12 @@ def frame(beats, captions, t, brand, stills=None, detail=True, stage=None):
         f=1 if n<i else min(1,age/(beat["end"]-beat["start"])) if n==i else 0
         if f:
             d.rectangle((x,237,x+(width-10)*f,243),LIME if n==i else CYAN)
-    shift=round(40*math.exp(-9*age))-(56 if stage else 0)
+    shift=round(22*math.exp(-9*age))-(56 if stage else 0)
     text(504,343+shift,beat["kicker"].upper(),34,CYAN,810,True)
-    text(504,468+shift,beat["label"].upper(),100,WHITE,838)
+    lines,face=heading(beat["label"])
+    for row,line in enumerate(lines):
+        y=451 if len(lines)==1 else 416+row*54
+        d.text((504,y+shift),line,font=face,anchor="mm",fill=WHITE if row==0 else LIME)
     board=beat.get("explanation")
     length=beat["end"]-beat["start"]
     reveal=min(2.6,.38*length)
@@ -300,14 +327,18 @@ def frame(beats, captions, t, brand, stills=None, detail=True, stage=None):
         pulse_explain.draw(image,board,(age-reveal)/(length-reveal),fit)
         if clean is not None:
             image.paste(Image.blend(part,image.crop(area),fade),area)
-    caption=next((g for g in captions if g[0][0]<=t<g[-1][1]+.14),None)
+    caption=next((g for g in reversed(captions) if g[0][0]<=t<g[-1][1]+.14),None)
     if caption:
         index=max(j for j,w in enumerate(caption) if w[0]<=t)
         tokens=[w[2] for w in caption]
-        f=fit(" ".join(tokens),828,73)
+        phrase=" ".join(tokens)
+        takeaway=i==len(beats)-1 and caption is captions[-1]
+        kind=focus.impact(phrase,"payoff" if takeaway else "")
+        f=fit(phrase,828,62,kind)
+        highlight="#"+focus.INK[kind][1]
         x=504-f.getlength(" ".join(tokens))/2
         for j,token in enumerate(tokens):
-            d.text((x,1350 if stage else 1320),token,font=f,anchor="lm",fill=LIME if j==index else WHITE)
+            d.text((x,1350 if stage else 1320),token,font=f,anchor="lm",fill=highlight if j==index else "#ffffff",stroke_width=4,stroke_fill="#050709")
             x+=f.getlength(token+" ")
     text(504,1484,"  /  ".join(beat["publishers"]),28,GREY,825,True)
     return image
@@ -327,14 +358,16 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
     detail=settings.get("detail",True)
     for beat in beats:
         beat["explanation"]=pulse_explain.plan(beat) if beat["end"]-beat["start"]>=4 else None
-    log.stage("Animating Pulse",duration_s=round(duration,2),detail=detail,
-              subjects=[b["art"] for b in beats],
-              diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
     pulse_motion.plan(beats)
     audio=folder/"voice.wav"
     with wave.open(str(audio),"wb") as wav:
         wav.setparams((1,2,RATE,0,"NONE","NONE"))
         wav.writeframes(pcm)
+    log.stage("Aligning Pulse captions")
+    words,sync=caption_sync.review(audio,words,0,duration,pulse=True,pull=os.getenv("AUTO_PULL","1")=="1")
+    log.stage("Animating Pulse",duration_s=round(duration,2),detail=detail,
+              subjects=[b["art"] for b in beats],
+              diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
     output=folder/"pulse.mp4"
     captions=list(groups(words))
     def encode(encoder):
@@ -345,7 +378,10 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
             *codec,"-threads",str(min(8,resources.PROFILE.get("threads",2))),"-c:a","aac",
             "-ar","48000","-b:a","160k","-movflags","+faststart",str(output)]
         with pulse_gl.renderer(settings.get("cinematic",True),detail) as stage, subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
-            for n in range(round(duration*FPS)):
+            frames=round(duration*FPS)
+            for n in range(frames):
+                if n%FPS==0:
+                    log.progress(54+42*n/frames,frame=n,frames=frames)
                 try:
                     img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,stage)
                 except Exception as exc:
@@ -368,6 +404,10 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
             raise
         log.event("Retrying Pulse on CPU",level="warn")
         encode("x264")
+    log.stage("Verifying Pulse audio")
+    caption_sync.verify(caption_sync.samples(audio),output,sync)
+    timings["sync"]=sync
+    log.event("Pulse caption timing checked",level="info" if sync["status"] in ("aligned","checked") else "warn",**sync)
     audio.unlink()
     streams={s["codec_type"]:s for s in probe(output)["streams"]}
     v,a=streams["video"],streams["audio"]

@@ -84,7 +84,7 @@ function host(key){
  const encoder=h.encoder?.startsWith('/dev/dri/')?'VAAPI · '+h.encoder.split('/').pop():h.encoder;
  let detail='<div class="between"><h3>Local processor</h3>'+pill(h.online?'Online':h.ts?'Stale':'Unknown',h.online?'good':h.ts?'bad':'')+'</div>';
  if(h.online){
-   detail+=row('Stage',h.stage);
+   detail+=row('Stage',h.stage+(h.percent!=null?' · '+h.percent+'%':''));
    if(h.memory)detail+=bar('Memory', (h.available/1024).toFixed(1)+' of '+(h.memory/1024).toFixed(1)+' GiB available',100-100*h.available/h.memory,'blue');
    if(h.gpu_name&&h.utilization!=null)detail+=bar(esc(h.gpu_name),h.utilization+'%',h.utilization,'mint');
    if(h.disk_total)detail+=bar('Storage',bytes(h.free)+' available',100-100*h.free/h.disk_total,'violet');
@@ -142,9 +142,42 @@ function palette(){
  input.oninput();
  input.focus();
 }
+function meter(j){
+ const n=Number(j.percent||0);
+ const parts=[];
+ if(j.window)parts.push('Dialogue window '+j.window+' of '+j.windows);
+ if(j.speechPercent!=null)parts.push('Transcription '+j.speechPercent+'%');
+ if(j.clip)parts.push('Short '+j.clip+' of '+j.total+' · '+(j.clipPercent||0)+'% of this Short');
+ if(j.saved)parts.push(j.saved+' of '+j.total+' Shorts saved');
+ if(j.frames)parts.push(fmt(j.frame)+' of '+fmt(j.frames)+' frames');
+ if(j.stopped)parts.push('Stopped during '+(j.phase||j.stopped).toLowerCase());
+ if(j.started&&!j.stopped)parts.push(secondsLabel(Math.max(0,state.now-j.started))+' elapsed');
+ return '<div class="jobMeter"><div class="between"><b>'+esc(j.stopped?'Failed':j.phase||j.stage)+'</b><strong>'+n+'%</strong></div>'+
+ '<progress aria-label="Estimated progress" max="100" value="'+n+'"></progress><small>'+
+ esc(parts.concat(n===100?[]:['Estimated progress']).join(' · '))+'</small></div>';
+}
+function syncInfo(s){
+ if(!s)return '';
+ const label={aligned:'Timing adjusted',checked:'Timing checked',review:'Review timing',unavailable:'Timing unchecked'};
+ const parts=[label[s.status]||'Review captions'];
+ if(s.coverage!=null)parts.push(s.matched+'/'+s.count+' words matched ('+s.coverage+'%)');
+ if(s.shift_ms!=null)parts.push('Largest shift '+s.shift_ms+' ms');
+ if(s.audio_verified)parts.push('Final audio checked');
+ if(s.reason)parts.push(s.reason);
+ return '<small class="syncNote '+(['aligned','checked'].includes(s.status)?'':'warnSync')+'">'+esc(parts.join(' · '))+'</small>';
+}
+function editInfo(c){
+ const e=c.edit;
+ if(!e)return '';
+ const jump=(label,n)=>'<button type="button" data-seek="'+Number(n)+'">'+label+' · '+secondsLabel(n)+'</button>';
+ return '<div class="editBeats">'+jump('Opening',0)+jump('Turn',e.turn)+jump('Closing line',e.payoff)+'</div>'+
+ '<small class="syncNote">'+esc((e.editor==='rules'?'Dialogue rules':'Local model')+
+ ' · '+secondsLabel(e.tail)+' after closing line'+(e.cuts?' · '+e.cuts+' pause cuts ('+secondsLabel(e.trim_s)+' removed)':''))+'</small>';
+}
 function status(j){
  const style=j.active?'busy':j.stage==='Complete'?'good':['Failed','Source missing'].includes(j.stage)?'bad':'';
- return pill(j.stage,style);
+ if(j.active||j.percent>0&&j.percent<100)return '<div class="jobCompact"><b>'+esc(j.stage==='Failed'?j.stage:j.phase||j.stage)+' · '+Number(j.percent)+'%</b><progress aria-label="Estimated progress" max="100" value="'+Number(j.percent)+'"></progress></div>';
+ return pill(j.stage+(j.percent===100?' · 100%':''),style);
 }
 function nameOf(j){return j.label||titlePlain(j.source)}
 function typeMatch(j){return !$('mediaType').value||(j.kind||'tv')===$('mediaType').value}
@@ -191,14 +224,31 @@ function journal(summary){
  (rows.length?rows.slice(0,summary?5:500).map(({e,i})=>'<button class="event" data-event="'+i+'"><time>'+time(e.ts)+'</time><span class="level '+esc(e.level)+'">'+esc(e.level)+'</span><span class="muted">'+esc(e.role)+'</span><span class="ellipsis'+(e.reason?' hasReason':'')+'">'+esc(e.message)+(e.clip?' · '+esc(e.clip)+(e.total?' / '+esc(e.total):''):'')+(e.error?' · '+esc(e.error):'')+(e.elapsed_s!=null?' · '+esc(e.elapsed_s)+'s':'')+(e.reason?'<small>'+esc(e.reason)+'</small>':'')+'</span><code>'+esc(e.job?.slice(0,8)||'—')+'</code></button>').join(''):empty('logs','No events here','New matching events will appear automatically.'))+'</div>'+(rows.length>500?'<div class="head">Showing the latest 500 matches. Narrow your search to see older events.</div>':'')+'</section>';
 }
 function clips(j,items){
- return items.map(c=>'<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="tile">'+icon('play')+'</div><div><b>'+esc(c.title)+'</b><small>Cut '+c.index+' · '+Math.round(c.seconds)+'s</small></div>'+pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait')+'</button>').join('');
+ return items.map(c=>'<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="tile">'+icon('play')+'</div><div><b>'+esc(c.title)+'</b><small>Cut '+c.index+' · '+Math.round(c.seconds)+'s</small>'+syncInfo(c.sync)+'</div>'+pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait')+'</button>').join('');
 }
 function system(){
  return '<div class="settings">'+sources()+nodes(false)+'<div class="panel">'+head('Controls')+
  '<div class="between"><div><h3>Video processing</h3><p>Active work finishes before a pause.</p></div>'+toggle('processing')+'</div></div></div>';
 }
+function episodeBody(j){
+    const p=state.settings.pulse;
+    const canStart=!p.pulseOnly&&!state.paused.processing&&!j.active&&j.kind!=='news'&&
+      ['Waiting','Render queued','Ranking queued','Analysis queued'].includes(j.stage);
+    const start=canStart&&p.release!=='all'?'<button class="primary" data-media-run="'+j.key+'" '+
+      (p.release===j.key?'disabled':'')+'>'+icon('play',15)+(p.release===j.key?'Selected':p.hold?'Make Shorts from this video':'Make Shorts next')+'</button>':'';
+    return (j.active||j.percent>0&&j.percent<100?meter(j):status(j))+mediaInfo(j)+timing(j)+'<p>Job <code>'+j.key+'</code></p>'+(j.reason?'<pre>'+esc(j.reason)+'</pre>':'')+
+    '<div class="line">'+start+jobLink(j.key)+(j.retry?'<button data-retry="'+j.key+'">'+icon('refresh')+'Retry video</button>':'')+'</div>'+clips(j,j.clips);
+}
 function draw(){
  if(!state)return;
+ const detail=$('mediaProgress');
+ if(detail&&$('modal').open){
+    const j=state.jobs.find(row=>row.key===detail.dataset.key);
+    if(j){
+       const html=episodeBody(j);
+       if(html!==detail._body){detail.innerHTML=html;detail._body=html}
+    }
+ }
  $('alert').textContent=[(state.sources||[]).some(r=>r.errors)?'A media source reported read errors. Check the mounts in System.':'',state.settings.autopilot.stopped||'',state.mode==='autopilot'?'Autopilot is on · '+state.settings.youtube.privacy+' uploads for new videos.':'',failed?'Connection lost. Showing the last known state.':'',state.pending?'Transfer started or unconfirmed. Check YouTube Studio if it was interrupted.':'',state.paused.processing?'Processing paused. Active stages will finish.':''].filter(Boolean).join(' ');
  const h=state.nodes.controller;
  $('errors').classList.toggle('has-errors',events.some(e=>e.level==='error'));
@@ -274,6 +324,11 @@ document.addEventListener('click',async ev=>{
  const b=ev.target.closest('button,a');
  if(!b)return;
  const d=b.dataset;
+ if(d.seek!==undefined){
+    const player=$('detail').querySelector('video');
+    if(player)player.currentTime=Math.max(0,Number(d.seek)-.2);
+    return;
+ }
  if(d.close){
    $('modal').close();
    if(b.hash&&b.hash===location.hash)route();
@@ -295,13 +350,7 @@ document.addEventListener('click',async ev=>{
  }
  if(d.episode){
     const j=state.jobs.find(j=>j.key===d.episode);
-    const p=state.settings.pulse;
-    const canStart=!p.pulseOnly&&!state.paused.processing&&!j.active&&j.kind!=='news'&&
-      ['Waiting','Render queued','Ranking queued','Analysis queued'].includes(j.stage);
-    const start=canStart&&p.release!=='all'?'<button class="primary" data-media-run="'+j.key+'" '+
-      (p.release===j.key?'disabled':'')+'>'+icon('play',15)+(p.release===j.key?'Selected':p.hold?'Make Shorts from this video':'Make Shorts next')+'</button>':'';
-    dialog(nameOf(j),status(j)+mediaInfo(j)+timing(j)+'<p>Job <code>'+j.key+'</code></p>'+(j.reason?'<pre>'+esc(j.reason)+'</pre>':'')+
-    '<div class="line">'+start+jobLink(j.key)+(j.retry?'<button data-retry="'+j.key+'">'+icon('refresh')+'Retry video</button>':'')+'</div>'+clips(j,j.clips));
+    dialog(nameOf(j),'<div id="mediaProgress" data-key="'+j.key+'">'+episodeBody(j)+'</div>');
  }
  if(d.event){
     const e=events[+d.event];

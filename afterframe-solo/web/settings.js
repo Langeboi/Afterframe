@@ -132,7 +132,7 @@ function showEditor(j,c,buttons){
  const channel=state.settings.connection.channel;
  const info='<div class="line">'+pill(c.status,local?'':'wait')+
  (c.genre?pill(c.genre):'')+
- (c.render_s?'<small>Rendered in '+secondsLabel(c.render_s)+'</small>':'')+jobLink(key)+'</div>';
+ (c.render_s?'<small>Rendered in '+secondsLabel(c.render_s)+'</small>':'')+jobLink(key)+'</div>'+editInfo(c)+syncInfo(c.sync);
  const formHtml=(c.status==='Scheduled'?'<p class="wait">Scheduled for Autopilot. Save a draft to switch this short to manual review.</p>':'')+'<form id="draftForm"><fieldset class="fields" '+(local?'':'disabled')+'>'+
  field('title','Video title',c.title,'text','maxlength="100" required')+
  field('description','Description',c.description,'textarea')+ytFields(c)+'</fieldset>'+
