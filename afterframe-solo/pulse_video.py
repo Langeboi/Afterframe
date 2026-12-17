@@ -63,13 +63,22 @@ def spoken(text):
     text = re.sub(r"\b(RTX|GTX) ([1-5]\d)(\d\d)\b", r"\1 \2 \3", text)
     text = re.sub(r"(\d)\s*GB\b",r"\1 gigabytes",text,flags=re.I)
     text = re.sub(r"(\d)\s*nm\b",r"\1 nanometers",text)
-    for token in ("AI","VRAM","GPU","CPU","RTX","SSD","API","LLM","USB","AMD","GPT"):
-        name = "V ram" if token=="VRAM" else " ".join(token)
-        text = re.sub(r"\b"+token+r"(s?)\b",name+r"\1",text)
+    # Keep initialisms intact. With spaces eSpeak reduces the first A to an article.
+    text = re.sub(r"\bA\.\s*I\.(?=\s+[a-z]|-)", "AI", text)
+    text = re.sub(r"\bA(?:\.\s*| +)I\b", "AI", text)
+    text = re.sub(r"\bVRAM\b","V RAM",text)
+    text = re.sub(r"(\d)\s*GHz\b",r"\1 gigahertz",text)
+    text = re.sub(r"(\d)\s*MHz\b",r"\1 megahertz",text)
     return text
 
 
-def narrate(beats, voice, cache, quality=False):
+def pronunciation(tokenizer,line):
+    # Apply stress after contextual phonemization. Keep punctuation and caption text.
+    phones=tokenizer.phonemize(line,"en-us")
+    return phones.replace("ˌeɪˈaɪ","ˈeɪ ˈaɪ").replace("ˌeɪpˌiːˈaɪ","ˈeɪ pˌiː ˈaɪ")
+
+
+def narrate(beats, voice, cache, quality=False, pace=100):
     import numpy as np
     import onnxruntime as rt
     from kokoro_onnx import Kokoro
@@ -78,15 +87,20 @@ def narrate(beats, voice, cache, quality=False):
     options.intra_op_num_threads = min(6,resources.PROFILE.get("threads",2))
     engine = Kokoro.from_session(rt.InferenceSession(model, options, providers=["CPUExecutionProvider"]),styles)
     log.stage("Narrating Pulse", model=voice)
+    @lru_cache(maxsize=12)
+    def phones(line):
+        return pronunciation(engine.tokenizer,line)
     def create(line,speed):
-        sound, rate = engine.create(line,voice=voice,lang="en-us",speed=speed)
+        sound, rate = engine.create(phones(line),voice=voice,is_phonemes=True,speed=speed)
         sound = np.asarray(sound,dtype=np.float32).reshape(-1)
         if rate!=RATE or not RATE < len(sound) < RATE*20 or not np.isfinite(sound).all() or np.max(abs(sound)) < .03:
             raise ValueError("Check Pulse narration")
         return sound
     if quality:
-        return pulse_voice.direct(beats,create,spoken,RATE,options.intra_op_num_threads)
-    return [create(spoken(beat["line"]),1.) for beat in beats]
+        return pulse_voice.direct(beats,create,spoken,RATE,options.intra_op_num_threads,
+                                  adjust=lambda chunks:adjust_pace(chunks,beats,pace))
+    chunks=[create(spoken(beat["line"]),1.) for beat in beats]
+    return adjust_pace(chunks,beats,pace)
 
 
 def adjust_pace(chunks, beats, percent):
@@ -220,6 +234,7 @@ def motion_layer(image,stage,beats,i,t,stills):
         base.paste(model,(0,0),model)
         return base
     current=layer(art)
+    pulse_motion.annotate(current,stage,kind,t,u,fit)
     if i and age<.33:
         previous=beats[i-1]
         if previous.get("explanation"):
@@ -299,8 +314,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
     if timings is None:
         timings={}
     started=time.monotonic()
-    chunks=narrate(beats,settings["voice"],cache,settings.get("quality",False))
-    chunks=adjust_pace(chunks,beats,settings.get("pace",108))
+    chunks=narrate(beats,settings["voice"],cache,settings.get("quality",False),settings.get("pace",108))
     pcm,words=score(chunks,beats,settings["music"])
     duration=len(pcm)/(2*RATE)
     if not 30<=duration<=59.9:

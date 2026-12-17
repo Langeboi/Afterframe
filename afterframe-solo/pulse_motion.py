@@ -24,8 +24,22 @@ def mix(a,b,u):
     return a+(b-a)*u
 
 
-def shot(beat):
+ATTENTION=re.compile(r"\b(?:flash[ -]?attention|full attention|dense attention|self[ -]attention|attention scores)\b",re.I)
+
+
+def shot(beat,attention=False):
     line=beat["line"].lower()
+    if attention or ATTENTION.search(line):
+        if ("full attention" in line or "dense attention" in line) and "token" in line and (
+                "double" in line or "doubling" in line or "quadratic" in line):
+            return "pairs"
+        if re.search(r"\b(tiles?|tiling|blocks?)\b",line):
+            if re.search(r"\b(running (result|sum|total)|partial result)\b",line):
+                return "accumulate"
+            if re.search(r"\b(on[ -]chip|flash[ -]?attention|sram)\b",line):
+                return "tiles"
+        if "scores" in line and "memory" in line and "writ" in line and "read" in line:
+            return "roundtrip"
     if re.search(r"\b(warehouse|storage shelves|shelves)\b",line):
         if re.search(r"\b(travel|traffic|trips|transfer|back and forth)\b",line):
             return "traffic"
@@ -42,8 +56,9 @@ def shot(beat):
 
 
 def plan(beats):
+    attention=any(ATTENTION.search(b["line"]) for b in beats)
     for i,b in enumerate(beats):
-        b["shot"]=shot(b)
+        b["shot"]=shot(b,attention)
         if b["shot"]=="gpu" and i==len(beats)-1 and beats[0]["shot"]=="gpu":
             b["shot"]="rebuild"
 
@@ -56,6 +71,24 @@ def screw(p,x,y,z):
     p("pin",(x,y,z),(.13,.13,.06),METAL)
     for a in (.37,1.94):
         p("box",(x,y,z+.031),(.084,.019,.01),INK,a)
+
+
+def memory_die(p,t,x,y,z,open_amount):
+    """Expose the package substrate, bond pads, and banks below a sliding lid."""
+    p("case",(x,y,z),(.71,.63,.091),BODY)
+    p("case",(x,y,z+.046),(.665,.585,.011),GOLD)
+    p("case",(x,y,z+.054),(.608,.524,.014),PCB)
+    for i in range(12):
+        for side in (-1,1):
+            p("box",(x+(i-5.5)*.045,y+side*.263,z+.063),(.022,.048,.009),GOLD)
+    for i in range(8):
+        for j in range(6):
+            a=(i-3.5)*.068
+            b=(j-2.5)*.074
+            q=(t*3+i*.24+j*.052)%2
+            p("box",(x+a,y+b,z+.069),(.059,.064,.017),AQUA if q<.24 else DIE if i%2 else TEAL)
+    p("box",(x,y,z+.081),(.56,.008,.015),LIME)
+    p("case",(x+open_amount*1.25,y,z+.106+open_amount*.15),(.714,.63,.044),INK)
 
 
 def electronics(p,t,lift,zoom):
@@ -93,10 +126,16 @@ def electronics(p,t,lift,zoom):
                              [(s*1.48,y) for s in (-1,1) for y in (-.41,.41)]):
         z=.155+lift*(.29+.08*cos(4*t+i*.72))+(zoom*1.18 if i==1 else 0)
         p("case",(x,y,.08),(.76,.67,.03),GOLD)
-        p("case",(x,y,z),(.71,.63,.126),INK)
-        p("box",(x,y-.224,z+.066),(.53,.04,.008),AQUA if i==1 else TEAL)
+        lid=ease((zoom-.52)/.38) if i==1 else 0
+        if i==1:
+            memory_die(p,t,x,y,z,lid)
+            top=z+.13+.15*lid
+        else:
+            p("case",(x,y,z),(.71,.63,.126),INK)
+            top=z+.066
+        p("box",(x+1.25*lid,y-.224,top),(.53,.04,.008),AQUA if i==1 else TEAL)
         for j in range(3):
-            p("box",(x-.08,y+.12-j*.05,z+.066),(.31-.06*j,.014,.009),GUN)
+            p("box",(x+1.25*lid-.08,y+.12-j*.05,top),(.31-.06*j,.014,.009),GUN)
         for j in range(6):
             p("box",(x-.24+j*.098,y,z-.073),(.045,.65,.045),GOLD)
     p("case",(0,0,.161),(1.77,1.59,.18),PCB)
@@ -108,7 +147,7 @@ def electronics(p,t,lift,zoom):
             p("box",((i-2.5)*.205,(j-2.5)*.187,.336),(.186,.168,.01),c)
 
 
-def cooler(p,t,h,f,heat):
+def cooler(p,t,h,f,heat,gap):
     p("case",(0,0,h-.19),(1.96,1.67,.24),COPPER)
     for k in (-1,1):
         for j in range(39):
@@ -141,7 +180,16 @@ def cooler(p,t,h,f,heat):
         for k in (-1,1):
             for i in range(3):
                 p("stripe",(side*(3.28-i*.116),k*1.13,f+.23),(.08,.51,.048),METAL,side*k*.59)
-            screw(p,side*.35,k*1.435,f+.23)
+            # Captive fasteners turn and rise ahead of the shroud.
+            for x in (side*.35,side*3.085):
+                y=k*1.391
+                turn=ease(gap*2.7)
+                height=f+.264+.562*turn
+                p("pin",(x,y,f+.211),(.183,.183,.034),INK)
+                p("pin",(x,y,height-.126),(.069,.069,.271),GUN)
+                p("pin",(x,y,height),(.158,.158,.085),SILVER)
+                for angle in (.25,1.82):
+                    p("box",(x,y,height+.045),(.118,.027,.009),INK,angle+turn*6.28)
             p("case",(side*1.75,1.685*k,f), (2.67,.058,.068),AQUA)
     for i in range(4):
         p("stripe",(0,.54-i*.36,f+.19),(.201,.26,.06),GUN)
@@ -166,7 +214,7 @@ def card(p,kind,t,u):
         away=0
         a=mix(-33,26,ease(u))
     electronics(p,t,0,0)
-    cooler(p,t,.66+1.38*gap+6*away,1.21+2.94*gap+8*away,kind=="cooling")
+    cooler(p,t,.66+1.38*gap+6*away,1.21+2.94*gap+8*away,kind=="cooling",gap)
     if kind=="cooling" and gap>.12 and away<.6:
         # Rising pulses connect the hot die to the detached cooling assembly.
         for j in range(24):
@@ -179,7 +227,7 @@ def card(p,kind,t,u):
             r=.046*gap*(1-away)
             p("orb",((j%2-.5)*3.48+cos(j*1.6),sin(j*1.6),1.08+1.38*gap+q*1.375*gap),
               (r,r,r*3.3),AQUA)
-    width=10.27+1.08*gap-.66*sin(pi*u)
+    width=10.27+1.6*gap-.66*sin(pi*u)
     return (a,46-24*gap+5*away+2*sin(u*tau),width,(0,0,.67+1.23*gap-1.73*away))
 
 
@@ -201,6 +249,15 @@ def warehouse(p,t,u):
     for level in range(4):
         p("case",(0,1.17,level*1.03),(4.54,1.34,.11),METAL)
         p("box",(0,.493,level*1.03),(4.54,.053,.041),GOLD)
+    # Scanner gantry and three independent optical heads above the conveyor.
+    for side in (-1,1):
+        p("case",(-2.87,-1.32+.59*side,.81),(.141,.141,1.53),METAL)
+    p("key",(-2.87,-1.32,1.64),(.49,1.53,.39),GUN)
+    for j in range(3):
+        p("box",(-2.87+(j-1)*.119,-2.093,1.65),(.067,.029,.16),AQUA if j==int(6*t)%3 else TEAL)
+    for i in range(9):
+        x=-2.87+.124*sin(t*12)
+        p("box",(x,-1.32+(i-4)*.1,.88),(.012,.012,1.07),AQUA)
     for rail in (-1.83,-.82):
         p("case",(0,rail,.06),(7.2,.086,.2),METAL)
     for j in range(28):
@@ -218,14 +275,27 @@ def warehouse(p,t,u):
             progress=ease((u-.12)/.245)
             crate(p,progress*x,mix(-1.32,1.17,progress),mix(2.35,z,progress),TEAL)
         else:
-            crate(p,mix(-3.25,x,ease(q/.16)),mix(-1.32,1.17,ease((q-.27)/.17)),
-                  mix(.504,z,ease((q-.165)/.105)),(TEAL,GOLD,TEAL,DIE)[j%4])
+            height=mix(.504,z,ease((q-.165)/.105))
+            depth=mix(-1.32,1.17,ease((q-.27)/.17))
+            if .14<q<.45:
+                platform=ease((q-.14)/.025)*(1-ease((q-.42)/.03))
+                for side in (-1,1):
+                    p("box",(x+side*.26,depth,height-.362),(.117,.887*platform,.065),GOLD)
+                p("box",(x,-1.32,height/2-.13),(.24,.24,max(.01,height-.42)),METAL)
+            crate(p,mix(-3.25,x,ease(q/.16)),depth,height,(TEAL,GOLD,TEAL,DIE)[j%4])
     return (mix(12,-28,reveal)+51*u,mix(65,24,reveal),mix(1.7,10.36,reveal)-.64*u,
             (0,-1.32*(1-reveal),mix(2.35,1.24,reveal)))
 
 
 def traffic(p,t,u):
     p("case",(0,0,0),(7.9,3.4,.15),INK)
+    for side in (-1,1):
+        x=side*3.58
+        for y in (-1.7,1.7):
+            p("box",(x,y,.6),(.26,.143,1.19),GUN)
+        p("case",(x,0,1.26),(.31,3.72,.23),METAL)
+        for j in range(4):
+            p("box",(x,(j-1.5)*.82,1.394),(.159,.58,.051),LIME if (2*t-j*.38)%1<.63 else HOT)
     for j in range(4):
         y=(j-1.5)*.82
         direction=(-1)**j
@@ -238,6 +308,12 @@ def traffic(p,t,u):
             p("key",(x,y,.32),(.83,.51,.41),TEAL if j%2 else GOLD)
             p("case",(x+.246*direction,y,.551),(.208,.43,.14),BODY)
             p("box",(x+.416*direction,y,.36),(.02,.35,.08),AQUA)
+            for i in range(4):
+                p("box",(x-.155*direction+(i-1.5)*.094,y,.547),(.042,.43,.031),GUN)
+            for sx in (-1,1):
+                for sy in (-1,1):
+                    p("pin",(x+sx*.255,y+sy*.233,.21),(.192,.192,.094),INK,0,pi/2)
+                    p("pin",(x+sx*.255,y+sy*.286,.21),(.104,.104,.018),METAL,0,pi/2)
             for s in (-1,1):
                 p("box",(x-direction*.68,y+s*.137,.22),(.56,.03,.021),AQUA if j%2 else HOT)
     return (24-54*u,58+14*sin(pi*u),10.55-3.7*sin(pi*u)**2,(0,0,.15))
@@ -464,3 +540,188 @@ SCENES.update(chip=chip, workers=workers, memory=modules, ssd=lambda *a:modules(
               camera=camera,phone=phone,battery=battery,laptop=laptop,stack=rack,
               network=lambda *a:rack(*a,switch=True),clock=clock,signal=sound,
               microphone=lambda *a:sound(*a,mic=True))
+
+
+def annotate(image,stage,kind,t,u,fit):
+    """Tie one brief, readable annotation to a moving component at a time."""
+    from PIL import Image,ImageDraw
+    if kind in ("pairs","tiles","accumulate","roundtrip"):
+        draw_math(image,kind,u,fit)
+        return
+    if kind=="cooling":
+        start,end=.28,.756
+        anchor=(-1.8,-1.67,.78+1.38*ease(u/.49))
+        text="Heat pipes"
+    elif kind=="vram":
+        start,end=.1,.61
+        focus=ease((u-.32)/.68)
+        anchor=(0,-1.32,.285+ease(u*3.1)*(.29+.08*cos(4*t+.72))+focus*1.18)
+        text="Memory chip"
+    elif kind=="chip":
+        start,end=.25,.74
+        anchor=(0,-1.19,.535)
+        text="Socket contacts"
+    elif kind=="warehouse":
+        start,end=.56,.975
+        anchor=(1.58,.74,1.43)
+        text="Stored data"
+    elif kind=="traffic":
+        start,end=.12,.92
+        phase=(t*.26+1/3)%1
+        if not .25<phase<.75:
+            return
+        anchor=(7.04*phase-3.52,-1.23,.54)
+        text="Data in transit"
+    elif kind=="rebuild":
+        start,end=.045,.379
+        anchor=(0,0,.37)
+        text="Processor"
+    else:
+        return
+    if not start<u<end:
+        return
+    x,y=stage.project(anchor)
+    if not 22<=x<=1058 or not 22<=y<=802:
+        return
+    alpha=ease((u-start)/.058)*ease((end-u)/.053)
+    if kind=="traffic":
+        alpha*=ease((phase-.25)/.08)*ease((.75-phase)/.08)
+    overlay=Image.new("RGBA",image.size)
+    d=ImageDraw.Draw(overlay)
+    right=kind in ("cooling","vram","rebuild")
+    top=kind not in ("cooling","rebuild")
+    cx,cy=(760 if right else 267),(77 if top else 742)
+    f=fit(text,328,36)
+    half=round(f.getlength(text)/2)+26
+    elbow=cx-half-29 if right else cx+half+29
+    aqua="#63EBF9"
+    for width,color in ((7,"#0B202A"),(3,aqua)):
+        d.line([(x,y),(elbow,cy),(cx,cy)],color,width,joint="curve")
+    radius=13+round(3*sin(6*t))
+    d.ellipse((x-radius,y-radius,x+radius,y+radius),"#081622",aqua,3)
+    d.ellipse((x-5,y-5,x+5,y+5),"#D0FF88")
+    d.rounded_rectangle((cx-half,cy-36,cx+half,cy+36),14,fill="#0A1B2A",outline=aqua,width=2)
+    d.text((cx,cy),text,font=f,anchor="mm",fill="#F4F9FF")
+    if alpha<1:
+        overlay.putalpha(overlay.getchannel("A").point(lambda a:round(a*alpha)))
+    image.paste(overlay,(0,0),overlay)
+
+
+def pairs(p,t,u):
+    """Illustrative full attention, expanding one 4×4 quadrant into four."""
+    grow=ease((u-.38)/.3)
+    for i in range(8):
+        for j in range(8):
+            x=(i-1.5-grow*2)*.61
+            y=(1.5-j+grow*2)*.61
+            show=1 if max(i,j)<4 else ease((u-.39-.024*(max(i,j)-4)-.012*min(i,j))/.18)
+            if show<=0:
+                continue
+            active=(int(t*4)-i-j)%10==0
+            c=(LIME if active else TEAL) if max(i,j)<4 else (AQUA if active else DIE)
+            z=show*(.16+.065*(1+sin(i+3*j+t*4)))
+            p("case",(x,y,z/2),(.547*show,.547*show,z),c)
+            p("box",(x,y,z+.01),(.325*show,.042,.016),AQUA if active else BODY)
+    for i in range(8):
+        if i>=4 and grow<.12:
+            continue
+        x=(i-1.5-2*grow)*.61
+        y=(2.55+2*grow)*.61
+        p("pin",(x,y,0),(.291,.291,.12),GOLD)
+        p("pin",(-y,-x,0),(.291,.291,.12),GOLD)
+    return (14*cos(pi*u),65+12*grow,6.8+3.61*grow,(0,0,.1))
+
+
+def flow(p,t,u,kind):
+    """Follow a table or a tile between the large store and a smaller workspace."""
+    tiled=kind!="roundtrip"
+    repeat=4 if tiled else 2
+    step=min(repeat-1,int(repeat*u))
+    q=repeat*u-step
+    direction=-1 if not tiled and step==0 else 1
+    for side in (-1,1):
+        cx=2.23*side
+        p("case",(cx,0,0),(3.22,3.55,.29),BODY)
+        p("case",(cx,0,.16),(2.98,3.31,.072),PCB if side>0 else INK)
+        for j in range(11):
+            for edge in (-1,1):
+                p("pin",(cx+1.49*edge,(j-5)*.291,.221),(.084,.084,.057),GOLD)
+    for j in range(6):
+        y=(j-2.5)*.365
+        p("box",(0,y,.045),(1.32,.049,.024),GUN)
+        p("box",(direction*((t*1.6+j*.11)%1-.5),y,.085),(.205,.063,.029),AQUA)
+    for i in range(8):
+        for j in range(8):
+            x=(i-3.5)*.336
+            y=(j-3.5)*.346
+            selected=(i//4+2*(j//4))==step
+            if tiled:
+                p("case",(-2.23+x,y,.257),(.29,.29,.118),TEAL if selected else GUN)
+            if tiled and not selected:
+                continue
+            f=ease((q-.09)/.69)
+            lift=.886*sin(f*pi)
+            cx=direction*mix(-2.23,2.23,f)
+            px=x if not tiled else x-f*(step%2-.5)*1.344
+            py=y if not tiled else y-f*(step//2-.5)*1.384
+            color=GOLD if (i+j)%3 else HOT
+            p("case",(cx+px,py,.437+lift),(.298,.298,.205),color if f<.98 else AQUA)
+    if tiled:
+        for i in range(8):
+            active=i<8*u
+            p("case",(2.23+(i-3.5)*.32,-1.31,.29),(.28,.276,.163),LIME if active else GUN)
+            p("box",(2.23+(i-3.5)*.32,1.31,.26),(.24,.06,.058),AQUA if (i+step)%3==0 else TEAL)
+    return (14*cos(u*pi),51+10*sin(u*pi),10.85,(0,0,.32))
+
+
+def draw_math(image,kind,u,fit):
+    from PIL import ImageDraw
+    d=ImageDraw.Draw(image)
+    def line(x,y,value,limit=850,color="#F0F6FF",size=38):
+        d.text((x,y),value,font=fit(value,limit,size),anchor="mm",fill=color)
+    if kind=="pairs":
+        line(520,48,"Example  /  Full attention",color="#69F5ED",size=32)
+        if u<.4:
+            line(520,746,"4 tokens × 4 tokens = 16 scores")
+        elif u<.68:
+            line(520,746,"Double the input length")
+        else:
+            line(520,746,"8 tokens × 8 tokens = 64 scores",color="#C5FC74")
+    elif kind=="accumulate":
+        line(520,67,"Example  /  Running result",color="#69F5ED",size=32)
+        line(520,746,"Adjust the weights" if u<.68 else "Keep the updated result",color="#C5FC74")
+    else:
+        line(275,103,"GPU memory",386,"#69F5ED")
+        line(788,103,"On chip",320,"#69F5ED")
+        if kind=="roundtrip":
+            line(520,733,"Write all scores" if u<.5 else "Read them back")
+        else:
+            line(520,733,"One tile at a time" if kind=="tiles" else "Update the result",color="#C5FC74")
+
+
+def accumulate(p,t,u):
+    """Incoming rows contribute to a running weighted average."""
+    from math import exp
+    p("case",(0,0,-.12),(6.16,4.76,.22),BODY)
+    p("case",(0,0,.03),(5.91,4.48,.094),INK)
+    for i in range(8):
+        x=(i-3.5)*.636
+        mass=total=0
+        for j in range(4):
+            q=ease((u-.186*j)/.145)
+            weight=exp(1.43*sin(i*1.27+j*2.88))*q
+            total+=weight*(.88+.67*cos(i*.89+j*1.6))
+            mass+=weight
+            y=.163+j*.48
+            p("case",(x,y,.15),(.546,.385,.137),TEAL if q==1 else GUN)
+            if 0<q<1:
+                p("case",(x,mix(y,-1.16,q),.476+sin(pi*q)*1.17),(.351,.285,.178),GOLD)
+        h=.073+total/max(.335,mass)
+        p("case",(x,-1.22,.119+h/2),(.508,.72,h),DIE)
+        p("box",(x,-1.22,.132+h),(.496,.694,.029),LIME)
+    return (27-54*u,49-24*u,9.52,(0,0,.46))
+
+
+SCENES.update(pairs=pairs,accumulate=accumulate,
+              roundtrip=lambda p,t,u:flow(p,t,u,"roundtrip"),
+              tiles=lambda p,t,u:flow(p,t,u,"tiles"))

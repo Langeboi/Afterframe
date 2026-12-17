@@ -24,6 +24,10 @@ FEEDS = {
     "NVIDIA": "https://blogs.nvidia.com/feed/",
     "Microsoft": "https://blogs.microsoft.com/feed/",
     "Engadget": "https://www.engadget.com/rss.xml",
+    "MIT News": "https://news.mit.edu/rss/topic/artificial-intelligence2",
+    "NVIDIA Developer": "https://developer.nvidia.com/blog/feed/",
+    "Google Research": "https://research.google/blog/rss/",
+    "Cloudflare": "https://blog.cloudflare.com/rss/",
 }
 STOP = set("the a an with from into will over its for are has after not what when about your they that this more how new why their and but out now than says first here tech you can could just want get still been have like best make need say says some these take big consider wants must".split())
 TOPIC = re.compile(r"\b(ai|amd|intel|arm|chips?|processors?|models?|robot\w*|batter\w+|google|apple|nvidia|tesla|gpu\w*|rtx|openai|microsoft|android|iphone|space\w*|quantum|software|comput\w*|linux|launch\w*|gaming|phones?|laptops?)\b",re.I)
@@ -127,29 +131,64 @@ def related(a,b):
     return common>=2 and common/max(1,min(len(x),len(y)))>=.38
 
 
-PRIMARY={"Google","Microsoft","NVIDIA"}
+PRIMARY={"Google","Microsoft","NVIDIA","MIT News","NVIDIA Developer","Google Research","Cloudflare"}
+PARENTS={"NVIDIA Developer":"NVIDIA","Google Research":"Google"}
+GENERIC={"ai","google","nvidia","amd","openai","microsoft","apple","tech","model","models",
+         "software","intel","first","launches","launch","announces","company","says","data"}
+MECHANISM=re.compile(r"\b(architectures?|algorithms?|inference|semiconductor|processors?|cache|"
+    r"training|transformers?|quantization|interconnects?|bandwidth|manufacturing|attention|"
+    r"photonic\w*|quantum|transistors?|lithography|memory|storage|compression|networking|"
+    r"accelerators?|latency|throughput|neural|databases?|robotics|power consumption)\b",re.I)
+EVIDENCE=re.compile(r"\b(?:benchmarks?|measured|experiments?|dataset|researchers?|"
+    r"evaluat\w+|results?|compared with|testing|baseline)\b|\d+(?:\.\d+)?(?:%| ?(?:ms|GB|nm|watts?|GHz)\b)",re.I)
+LIMIT=re.compile(r"\b(?:limited|limits?|drawback|trade[ -]?offs?|bottlenecks?|"
+    r"constraints?|overhead|requires?|depends on|only when|under these conditions)\b",re.I)
+
+
+def publisher(name):
+    return PARENTS.get(name,name)
+
+
+def depth(text):
+    # Rank distinct signals. Repetition of the same headline keyword earns nothing.
+    topics=len({term.casefold() for term in MECHANISM.findall(text)})
+    return min(3,topics)*5+7*bool(EVIDENCE.search(text))+6*bool(LIMIT.search(text))
+
+
+def passage(text,limit):
+    """Choose one contiguous passage so a quote can never bridge omitted text."""
+    if len(text)<=limit:
+        return text
+    starts=[0]+[m.end() for m in re.finditer(r"[.!?]\s+",text) if len(text)-m.end()>=limit*.75]
+    i=max(starts,key=lambda x:depth(text[x:x+limit]))
+    return text[i:i+limit]
 
 
 def candidates(entries,history,now,quality=False):
     ranked=[]
     for item in entries:
-        if not TOPIC.search(item["title"]+" "+item["text"][:300]) or any(related(item,old) for old in history):
+        summary=item["title"]+" "+item["text"][:500]
+        if not (TOPIC.search(summary) or MECHANISM.search(summary)) or any(related(item,old) for old in history):
             continue
-        partners=[p for p in entries if p["name"]!=item["name"] and related(item,p)]
+        partners=[p for p in entries if publisher(p["name"])!=publisher(item["name"]) and related(item,p)]
+        if quality:
+            specific=terms(item["title"])-GENERIC
+            partners=[p for p in partners if specific & terms(p["title"])]
         if not partners:
             continue
         partners.sort(key=lambda p:(quality and p["name"] in PRIMARY,
                       len(terms(p["title"])&terms(item["title"]))),reverse=True)
         sources=[item]
         for other in partners:
-            if other["name"] not in {x["name"] for x in sources}:
+            if publisher(other["name"]) not in {publisher(x["name"]) for x in sources}:
                 sources.append(other)
             if len(sources)>=(7 if quality else 2):
                 break
         score=(36-(now-item["ts"])/7200+min(20,5*len(partners))
-               +min(30,10*len(TOPIC.findall(item["title"])))+min(14,len(item["text"])/100))
+               +min(10 if quality else 30,10*len(TOPIC.findall(item["title"])))+min(14,len(item["text"])/100))
         if quality:
             score+=5*len(sources)+8*any(x["name"] in PRIMARY for x in sources)
+            score+=sum(depth(x["title"]+" "+x["text"]) for x in sources)/len(sources)
             sources.sort(key=lambda x:x["name"] not in PRIMARY)
         ranked.append((score,sources))
     chosen=[]
@@ -175,16 +214,17 @@ def collect(names,history,now,quality=False):
     return ranked
 
 
-def enrich(pair):
+def enrich(pair,quality=False):
+    limit=8000 if quality else 2600
     for item in pair:
-        if len(item["text"])<1000:
+        if len(item["text"])<(3500 if quality else 1000):
             try:
                 article=plain(fetch(item["name"],item["url"]).decode("utf-8","replace"),True)
                 if len(article)>len(item["text"]):
-                    item["text"]=article[:2600]
+                    item["text"]=article[:limit]
             except Exception as exc:
                 log.event("Using Pulse feed excerpt",publisher=item["name"],error=type(exc).__name__)
-        item["text"]=item["text"][:2600]
+        item["text"]=item["text"][:limit]
     pair[:]=[x for x in pair if len(x["text"])>=140]
     if len(pair)<2:
         raise Skip("Fewer than two articles had enough readable detail.")
@@ -243,7 +283,7 @@ def validate(plan,pair):
     for b in plan["beats"]:
         if b.get("art") not in ART or type(b.get("source"))!=int or not 1<=b["source"]<=len(pair):
             raise Skip("Invalid scene or publisher reference.")
-        used.add(b["source"])
+        used.add(publisher(pair[b["source"]-1]["name"]))
         source=pair[b["source"]-1]
         evidence=source["title"]+" "+source["text"]
         b["quote"]=clean(b["quote"],220)
@@ -288,7 +328,13 @@ Where it fits the story, return to the opening component at the end.
 Use at least two of the supplied publishers across the story. Cite each beat with its source number and an EXACT 5–12 word contiguous quote from that article.
 Keep the quote separate from narration. Attribute forecasts and company claims. No invented numbers, quotations, links or advice."""
     if angle:
-        prompt+=" Write for the ear. Vary sentence lengths and use everyday words. "+angle
+        prompt+="""
+Report the actual new result. Avoid generic tutorials, product lists and buying advice.
+Use the six scenes to cover the change, prior bottleneck, mechanism, evidence, scope or limitation,
+and practical consequence. Explain one causal chain in everyday language. Name a specific design
+choice and how it changes the outcome. Give the relevant test conditions if reporting a measurement.
+If numbers are absent, explain the documented behavior. Never invent a comparison or caveat.
+Define an unfamiliar term before relying on it. Write for the ear. """+angle
     for attempt in range(1 if angle else 2):
         try:
             plan=validate(ask(model,prompt,material,output),pair)
@@ -297,21 +343,29 @@ Keep the quote separate from narration. Attribute forecasts and company claims. 
             if attempt or angle:
                 raise Skip("Writer could not produce a grounded, timed storyboard.") from exc
             prompt+=" Revise carefully. "+(str(exc) if isinstance(exc,Skip) else "Ensure valid JSON.")
+    checks=REVIEW
+    criteria=""
+    if angle:
+        checks=schema(**REVIEW["properties"],specific_change={"type":"boolean"},
+                      explains_mechanism={"type":"boolean"},evidence_in_context={"type":"boolean"})
+        criteria=""" Require a specific development, a causal explanation of how it works, and
+evidence in context including relevant constraints. Reject generic explainers and sales pitches.
+Metaphors are acceptable only if clearly illustrative and consistent with the facts."""
     verdict=ask(model,"""Audit independently. Reject different events even if companies overlap.
 Check narration, headings, title, description and the meaning of any explanatory diagrams and steps against the articles. Reject unsupported claims,
-contradictions, speculative details stated as facts, or misleading use of numbers.""",
-        dict(articles=material,script=plan),REVIEW)
-    if not all(verdict.get(k) is True for k in REVIEW["required"]):
+contradictions, speculative details stated as facts, or misleading use of numbers."""+criteria,
+        dict(articles=material,script=plan),checks)
+    if not all(verdict.get(k) is True for k in checks["required"]):
         raise Skip("The editorial check flagged a claim or mismatched sources.")
     return plan
 
 
 def editorial(model,sources):
     # Bound total evidence so the writer and critic see the same material.
-    articles=[dict(x,text=x["text"][:5600//len(sources)]) for x in sources]
+    articles=[dict(x,text=passage(x["text"],5600//len(sources))) for x in sources]
     drafts=[]
-    for angle in ("Lead with a practical example.", "Explain the underlying mechanism.",
-                  "Start with what changed for the user."):
+    for angle in ("Lead with the engineering bottleneck.", "Explain how the design differs from the earlier approach.",
+                  "Open with a concrete result and trace its cause."):
         log.stage("Writing and checking Pulse",model=model,sources=len(articles),angle=angle)
         try:
             draft=write_story(model,articles,angle)
@@ -346,7 +400,7 @@ def research(settings,history):
     try:
         for pair in pairs[:3]:
             try:
-                enrich(pair)
+                enrich(pair,quality)
                 log.stage("Writing and checking Pulse",model=model)
                 return (editorial(model,pair) if quality else write_story(model,pair)),pair
             except Skip as exc:

@@ -35,7 +35,8 @@ def validate(data):
             or any(c in data["brand"] for c in "<>\n\r")
             or not isinstance(data["feeds"],list) or not 2<=len(data["feeds"])<=len(news.FEEDS)
             or not all(isinstance(k,str) and k in news.FEEDS for k in data["feeds"])
-            or len(set(data["feeds"]))!=len(data["feeds"])):
+            or len(set(data["feeds"]))!=len(data["feeds"])
+            or len({news.publisher(name) for name in data["feeds"]})<2):
         raise preferences.Invalid("Choose at least two publishers and valid Pulse settings.")
     try:
         if not isinstance(data["zone"],str) or not 1<=len(data["zone"])<=64:
@@ -209,7 +210,12 @@ def tick(state,out,now=None):
         with production_window(14400 if settings["quality"] else 0):
             story,pair=news.research(settings,history(out))
             sources,timings=publish_local(out,state,key,date,settings,story,pair,started)
-        check=[i for i,b in enumerate(story["beats"],1) if b.get("reading",{}).get("match",1)<.8]
+        check=[]
+        for i,b in enumerate(story["beats"],1):
+            reading=b.get("reading",{})
+            if (reading.get("final_missing",reading.get("missing")) or
+                    reading.get("final_match",reading.get("match",1))<.8):
+                check.append(i)
         record("Ready",story["title"],sources=sources,timings=timings,check=check)
         log.event("Pulse edition ready for manual review",key,elapsed_s=round(time.monotonic()-started,2))
     except BudgetExpired:

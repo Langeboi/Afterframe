@@ -13,7 +13,7 @@ function drawPulse(){
           field('zone','Time zone',c.zone,'text','required maxlength="64" list="pulseZones"'))+
      '<datalist id="pulseZones">'+[...new Set(['UTC',c.zone,Intl.DateTimeFormat().resolvedOptions().timeZone,'Europe/Copenhagen',...(Intl.supportedValuesOf?.('timeZone')||[])])].map(z=>'<option value="'+esc(z)+'"></option>').join('')+'</datalist>'+
      field('quality','Quality mode · up to 4 hours',c.quality,'check')+
-     '<small>Review up to three scripts and check five takes per scene with Whisper. Finish as soon as the draft passes.</small>'+
+     '<small>Prioritize technical developments, check the evidence and review five takes per scene. Recheck acronyms at playback speed.</small>'+
      pair(field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'}),
           field('pace','Speech speed (%)',c.pace,'number','min="90" max="120" required'))+
      pair(field('voice','Kokoro · US English',c.voice,p.voices),field('brand','On-screen name',c.brand,'text','required maxlength="24"'))+
@@ -21,7 +21,7 @@ function drawPulse(){
      field('detail','High-detail animation · smoother edges and shadows',c.detail,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
      '</div>'+head('News sources')+'<div class="fields">'+
-     '<small>Choose at least two publishers. Pulse checks recent stories for a match and skips weak or duplicated coverage.</small>'+
+     '<small>Choose at least two publishers. Google and Google Research count as one publisher, as do the two NVIDIA feeds.</small>'+
      '<div class="pulseFeeds">'+p.publishers.map((name,i)=>field('feed'+i,esc(name),c.feeds.includes(name),'check')).join('')+
      '</div></div><div class="save"><output role="status"></output><button class="primary">Save settings</button></div></form></div>';
    const form=$('pulseForm'),message=form.querySelector('output');

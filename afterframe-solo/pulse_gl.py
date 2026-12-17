@@ -98,6 +98,11 @@ class Stage:
     def put(self,mesh,pos,size,color,spin=0,tilt=0):
         self.batches.setdefault(mesh,[]).append((*pos,*size,spin,tilt,*color))
 
+    def project(self,point):
+        """Project a model anchor into the rendered layer for tracking labels."""
+        x,y,_,w=self.vp@(*point,1)
+        return round((1+x/w)*self.size[0]/2),round((1-y/w)*self.size[1]/2)
+
     def capture(self,azimuth,elevation,width,target=(0,0,0)):
         import numpy as np
         from PIL import Image
@@ -108,6 +113,7 @@ class Stage:
         projection=np.array([[3.04,0,0,0],[0,3.04*1080/824,0,0],
                              [0,0,-1.005,-.2005],[0,0,-1,0]])
         vp=projection@view(eye,target)
+        self.vp=vp
         self.program["eye"].value=tuple(eye)
         for name,rows in self.batches.items():
             self.vaos[name][0].write(np.asarray(rows,dtype="f4").tobytes())

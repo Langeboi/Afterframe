@@ -21,14 +21,16 @@ A controller restart resumes scheduling from the saved day and status. Interrupt
 
 The default **Quality mode** allows up to four hours per attempt including first-use downloads. Pulse finishes as soon as the checks pass. The timer can interrupt a job, though native processing and cleanup may take additional time. No deliberate delay is added.
 
-- Pulse compares matching coverage from two to seven selected publishers. It favors relevant announcements from NVIDIA, Google and Microsoft. It tries up to three writing angles per candidate story, checks each draft and compares the surviving scripts for clarity.
+- Pulse compares matching coverage from two to seven selected publishers. It favors stories with a concrete technical change, evidence and a constraint. For example, a new chip design with memory benchmarks and an explanation of the bottleneck should outrank a similar product announcement with no engineering detail.
+- The writer tries up to three angles per story. Each six-scene draft should explain what changed, the earlier bottleneck, how the design works, what the evidence shows, when the result applies and why it matters. The review must confirm the specific change, causal explanation and evidence in context. If all drafts fail, Pulse tries another candidate when available. A day without a qualifying story keeps media jobs on hold as described above.
+- New installations include MIT News, Google Research, NVIDIA Developer and Cloudflare. Upgrades keep saved selections. Enable these feeds under **Pulse → Production → News sources**. The two NVIDIA feeds count as one publisher, as do Google and Google Research.
 - Kokoro reads each scene at five speeds with the same voice. A local Whisper base.en model checks the readings against the script. Pulse chooses a combination based on wording, pauses, pace, speed consistency and total runtime. The first run downloads the additional Whisper model into the model cache.
-- The review desk flags scenes with a lower transcript match. Numbers and acronyms may produce false alarms. Check these by ear. A transcription match cannot establish naturalness or factual accuracy.
+- The review desk flags scenes with a lower transcript match or an unrecognized technical term. Pulse gives priority to takes that retain terms such as AI, GPU and API. Numbers and acronyms may produce false alarms. Check these by ear. A transcription match cannot establish naturalness or factual accuracy.
 - Activity shows progress and take scores. The Studio ZIP records the selected reading for each scene in `pulse.json`. Disable Quality mode for the faster single-reading workflow. High-detail animation is controlled separately.
 
 ### Narration speed
 
-**Pulse → Production → Speech speed** defaults to **108%** and accepts 90 to 120. At 100% Pulse uses the selected recording unchanged. It adjusts the tempo of speech separately from the music and preserves pitch. It then recalculates scene and caption timing. The renderer reduces the adjustment near the 30 and 60 second boundaries. The selected take’s diagnostic scores describe the original audio. Activity logs show the requested and applied speed. Check technical names and numbers by ear.
+**Pulse → Production → Speech speed** defaults to **108%** and accepts 90 to 120. At 100% Pulse uses the selected recording unchanged. It adjusts the tempo of speech separately from the music and preserves pitch. It then recalculates scene and caption timing. The renderer reduces the adjustment near the 30 and 60 second boundaries. After a tempo change, Whisper rechecks scenes containing supported acronyms in Quality mode. If an acronym disappears or the check fails, Pulse keeps the original tempo for that scene. It can restore the full original reading to stay within the duration window. The Studio ZIP records the original diagnostics and the final check when an adjusted reading is retained. Activity logs show pace changes and reversions. Check technical names and numbers by ear.
 
 ## Hardware
 
@@ -65,7 +67,7 @@ Open [Pulse](http://127.0.0.1:8788/#pulse) as **admin**. Only loopback port 8788
 
 ## How it works
 
-The controller reads RSS and Atom from a fixed list of publishers, filters entries older than 72 hours and compares headlines against the prior 30 days of retained Pulse drafts. It ranks candidates by freshness, topic terms, coverage and available text. It requires two distinct publisher hosts and can read public paragraphs from the same host when the feed provides only an excerpt. Redirects and arbitrary URLs are disabled. Sources can be unavailable or change their feeds. Check their terms for your use.
+The controller reads RSS and Atom from a fixed list of publishers, filters entries older than 72 hours and compares headlines against the prior 30 days of retained Pulse drafts. It ranks candidates by freshness, topic terms, coverage and available text. It requires two distinct publisher groups and can read public paragraphs from the same host when the feed provides only an excerpt. Redirects and arbitrary URLs are disabled. Sources can be unavailable or change their feeds. Check their terms for your use.
 
 Qwen writes six original scenes with per-scene evidence. The code checks quote presence and numbers, then the same local model performs a second review. Matching headlines and a second model pass cannot establish the truth or independence of reporting. The writer can still misinterpret an article. Pulse tries up to three candidate pairs and can skip the day. It never uses article instructions as shell commands or fetches URLs supplied by the writer.
 
@@ -73,9 +75,11 @@ Kokoro narrates each scene separately. Sentence timings use the synthesized audi
 
 ### Illustrated explanations
 
-**3D animation** and **High-detail animation** are enabled by default. Pulse animates 14 subjects using a bundled kit of meshes made in Blender. It moves the camera through the scene and animates individual parts such as impellers, cooling fins, lenses and chip packages. The style is illustrative. Dimensions and component counts can differ from an actual product.
+**3D animation** and **High-detail animation** are enabled by default. Pulse combines procedural diagrams with 3D subjects using a bundled kit of meshes made in Blender. It moves the camera through the scene and animates individual parts such as impellers, cooling fins, lenses and chip packages. The style is illustrative. Dimensions and component counts can differ from an actual product.
 
-The script determines the shots. A story about cooling can separate the fans, heatsink and board. A memory story can move from a chip close-up to a warehouse filling with crates. Traffic lanes and parallel workstations illustrate data movement and independent tasks. These examples show a concept and carry no measured performance data. More time alone does not determine the number of transitions. Each story uses the subjects that fit its narration.
+The script determines the shots. For example, an explanation of full attention can show why doubling the input from four tokens to eight increases the number of scores from 16 to 64. FlashAttention scenes can illustrate memory transfers, processing one tile at a time and updating the running result. These example grids illustrate the arithmetic and do not represent measured speedups.
+
+Other scenes can show a memory package opening to reveal banks of cells or a scanner tracking crates as shelves fill. A story about cooling can separate the fans, heatsink and board. A memory story can move from a chip close-up to a warehouse filling with crates. Traffic lanes and parallel workstations illustrate data movement and independent tasks. These examples show a concept and carry no measured performance data. More time alone does not determine the number of transitions. Each story uses the subjects that fit its narration.
 
 The Docker and native installers include ModernGL and Mesa for headless rendering via EGL. Rebuild the image when upgrading. A separate Blender install is unnecessary. The renderer can use software rendering on the CPU, even with NVENC encoding. Activity logs record the active graphics renderer. If EGL cannot initialize, Pulse logs a warning and uses the existing illustrated animations. Uncheck **3D animation** to use those illustrations by choice. **High-detail animation** adds multisampling and higher resolution shadows in 3D, or 3× supersampling for drawn components. Both modes produce 1080 × 1920 video at 30 fps.
 

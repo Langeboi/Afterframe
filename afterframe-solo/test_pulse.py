@@ -435,3 +435,78 @@ class Cinematic(unittest.TestCase):
                     self.assertTrue(start.getbbox(),kind)
                     self.assertTrue(mid.getbbox(),kind)
                     self.assertTrue(ImageChops.difference(start.convert("RGB"),mid.convert("RGB")).getbbox(),kind)
+
+
+class TechnicalReporting(unittest.TestCase):
+    def test_select_technical_evidence(self):
+        story="A lab measured latency and memory bandwidth. The design requires new processors."
+        article="A product arrived today. "*27+story
+        excerpt=news.passage(article,125)
+        self.assertIn("measured latency",excerpt)
+        self.assertIn(excerpt,article)
+        basic=[dict(x,title="Lumen launches AI assistant for students") for x in PAIR]
+        detailed=[dict(x,title="Kite AI chip improves memory bandwidth",text=article,url=x["url"]+"2") for x in PAIR]
+        ranked=news.candidates(basic+detailed,[],NOW.timestamp(),quality=True)
+        self.assertEqual(ranked[0][0]["title"],detailed[0]["title"])
+
+    def test_independent_publisher_groups(self):
+        google=[dict(x,name=name) for x,name in zip(PAIR,["Google","Google Research"])]
+        self.assertFalse(news.candidates(google,[],NOW.timestamp(),quality=True))
+        with self.assertRaises(preferences.Invalid):
+            pulse.validate(dict(pulse.defaults(),feeds=["NVIDIA","NVIDIA Developer"]))
+        unrelated=[dict(x,title=title) for x,title in zip(PAIR,["Google AI model ships","Google AI model lawsuit"])]
+        self.assertFalse(news.candidates(unrelated,[],NOW.timestamp(),quality=True))
+
+    def test_editor_rejects_generic_pitches(self):
+        shallow=dict.fromkeys(news.REVIEW["required"],True)
+        with patch.object(news,"ask",side_effect=[storyboard(),shallow]) as writer,self.assertRaises(news.Skip):
+            news.write_story("local",PAIR,"Lead with the result.")
+        self.assertIn("explains_mechanism",writer.call_args.args[-1]["required"])
+
+    def test_math_examples(self):
+        import pulse_motion as motion
+        self.assertEqual(motion.shot(dict(art="gpu",line="Double the token count in full attention.")),"pairs")
+        self.assertEqual(motion.shot(dict(art="gpu",line="FlashAttention uses tiles.")),"tiles")
+        self.assertEqual(motion.shot(dict(art="gpu",line="The wall is made of tiles.")),"gpu")
+
+
+    def test_attention_needs_story_context(self):
+        import pulse_motion as motion
+        step=dict(art="chip",line="The chip updates a running result for each tile.")
+        self.assertEqual(motion.shot(step),"chip")
+        beats=[dict(art="gpu",line="FlashAttention moves less data."),step]
+        motion.plan(beats)
+        self.assertEqual(step["shot"],"accumulate")
+        self.assertEqual(motion.shot(dict(art="chip",line="The processor uses on-chip tiles.")),"chip")
+
+
+class Pronunciation(unittest.TestCase):
+    def test_ai_keeps_its_vowels(self):
+        from kokoro_onnx.tokenizer import Tokenizer
+        tokenizer=Tokenizer()
+        for text in ["an AI model","an A.I. model","OpenAI announced","an AI-powered tool"]:
+            sound=video.pronunciation(tokenizer,video.spoken(text))
+            self.assertIn("ˈeɪ ˈaɪ",sound)
+            self.assertNotIn("ɐ aɪ",sound)
+        self.assertIn("ˈeɪ",video.pronunciation(tokenizer,video.spoken("an API")))
+        self.assertEqual(video.spoken("RTX 3080 with 10GB"),"RTX 30 80 with 10 gigabytes")
+
+    def test_individual_technical_terms(self):
+        import pulse_voice as voice
+        self.assertEqual(voice.terms("AI on a GPU"),voice.terms("A.I. on a G.P.U."))
+        self.assertNotEqual(voice.terms("an AI model"),voice.terms("an eye model"))
+        self.assertEqual(voice.terms("Two APIs and AI"),{"api":1,"ai":1})
+        self.assertEqual(voice.terms(video.spoken("VRAM")),voice.terms("VRAM"))
+
+    def test_critical_word_wins_and_speed_can_revert(self):
+        import pulse_voice as voice
+        beats=[dict(line="An AI model")]+[dict(line="Other scenes") for _ in range(5)]
+        good=dict(score=4,missing=[],match=1.,duration=6)
+        miss=dict(good,score=5,missing=["ai"])
+        with patch.object(voice,"reviewer"),patch.object(voice,"assess",
+                side_effect=[miss.copy() for _ in range(4)]+[good.copy() for _ in range(26)]+[miss.copy()]):
+            final=voice.direct(beats,lambda text,speed:[speed]*600,str,100,2,
+                               adjust=lambda chunks:[c[:550] for c in chunks])
+        self.assertEqual(beats[0]["reading"]["take"],5)
+        self.assertEqual(len(final[0]),600)
+        self.assertEqual(len(final[1]),550)

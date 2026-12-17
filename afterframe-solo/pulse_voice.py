@@ -1,4 +1,5 @@
 """Select a consistent Kokoro reading using an independent local transcription."""
+from collections import Counter
 from difflib import SequenceMatcher
 from itertools import product
 import os
@@ -25,6 +26,21 @@ def similarity(line,heard):
     return SequenceMatcher(None,tokens(line),tokens(heard),autojunk=False).ratio()
 
 
+INITIALISMS={"ai","openai","chatgpt","amd","api","cpu","gpu","ssd","llm","gpt","rtx","usb","vram"}
+
+
+def terms(text):
+    # Match the longest names first so OpenAI does not also count as AI.
+    result=Counter()
+    text=text.lower()
+    for name in sorted(INITIALISMS,key=len,reverse=True):
+        pattern=r"(?<!\w)"+r"[. ]*".join(name)+r"(?:['’]?s)?(?!\w)"
+        text,count=re.subn(pattern," ",text)
+        if count:
+            result[name]=count
+    return result
+
+
 def assess(sound,rate,line,reader):
     import numpy as np
     # Whisper consumes mono float samples at 16 kHz. Keep the original audio for mixing.
@@ -33,6 +49,7 @@ def assess(sound,rate,line,reader):
                                  condition_on_previous_text=False)
     heard=" ".join(s.text for s in segments)
     match=similarity(line,heard)
+    missing=sorted(terms(line)-terms(heard))
     # Inspect pauses at 20 ms resolution, excluding silence at the edges.
     frames=samples[:len(samples)//320*320].reshape(-1,320)
     rms=np.sqrt(np.mean(frames**2,axis=1))
@@ -43,7 +60,7 @@ def assess(sound,rate,line,reader):
     duration=len(sound)/rate
     wpm=len(line.split())*60/duration
     score=match*5-abs(wpm-158)/100-max(0,gap-.48)*2
-    return dict(score=round(score,4),match=round(match,3),wpm=round(wpm),
+    return dict(score=round(score,4),match=round(match,3),missing=missing,wpm=round(wpm),
                 pause=round(gap,2),duration=duration)
 
 
@@ -61,7 +78,7 @@ def select(rows):
     return best
 
 
-def direct(beats,create,spoken,rate,threads):
+def direct(beats,create,spoken,rate,threads,adjust=None):
     log.stage("Loading Pulse speech reviewer",model="Whisper")
     reader=reviewer(threads)
     rows=[]
@@ -78,10 +95,36 @@ def direct(beats,create,spoken,rate,threads):
                 log.event("Pulse take rejected",level="warn",scene=i,take=n)
         if not choices:
             raise ValueError("No intelligible Pulse take for a scene")
-        rows.append(choices)
+        # A near-perfect transcript can still miss the central technical term.
+        complete=[c for c in choices if not c.get("missing")]
+        rows.append(complete or choices)
     chunks=[]
     for i,(beat,pick) in enumerate(zip(beats,select(rows)),1):
         chunks.append(pick.pop("audio"))
         beat["reading"]=pick
         log.event("Pulse take selected",scene=i,**pick)
-    return chunks
+    if adjust is None:
+        return chunks
+    final=adjust(chunks)
+    for i,(beat,clip) in enumerate(zip(beats,final)):
+        line=spoken(beat["line"])
+        if not terms(line):
+            continue
+        reading=beat["reading"]
+        if final is not chunks:
+            after=assess(clip,rate,line,reader)
+            if after is None or set(after["missing"])-set(reading["missing"]):
+                log.event("Preserving original pace for technical terms",level="warn",scene=i+1)
+                final[i]=chunks[i]
+                beat["spoken_s"]=round(len(chunks[i])/rate,3)
+            else:
+                reading.update(final_match=after["match"],final_missing=after["missing"])
+        if reading.get("final_missing",reading["missing"]):
+            log.event("Check technical pronunciation",level="warn",scene=i+1,terms=reading.get("final_missing",reading["missing"]))
+    if not 30<=sum(map(len,final))/rate+.74+.26*(len(final)-1)<=59.9:
+        for beat,clip in zip(beats,chunks):
+            beat["spoken_s"]=round(len(clip)/rate,3)
+            beat["reading"].pop("final_match",None)
+            beat["reading"].pop("final_missing",None)
+        return chunks
+    return final
