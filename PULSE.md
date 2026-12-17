@@ -1,19 +1,36 @@
 # Afterframe Pulse · English tech Shorts
 
-Pulse builds a narrated 30–60 second vertical draft on demand or once per UTC day. It starts disabled. A run can be skipped if the source or script checks fail. Uploading requires a separate manual confirmation. There is no scheduled publishing in the test build.
+Afterframe Solo creates a 30–60 second information video first, then processes TV and movie Shorts on the same host. YouTube publishing still requires manual confirmation.
 
-## Recommended two-PC layout
+## Daily order on one server
 
-| Host | Work |
+New installations use **01:00 Europe/Copenhagen** every day. The time follows Danish summer and winter time. Use the existing [RTX 2060 Solo installation](rtx2060/README.md) or [Solo installer](README.md). Only one Solo stack is needed. The standalone Pulse project described below is for a dedicated news station and has no access to the Solo queue.
+
+| When | Solo controller |
 | --- | --- |
-| Ryzen 5900X, 32 GB, RTX 2060 6 GB | Keep the existing Solo project for TV and film work. It also gets a Pulse tab on rebuild. |
-| Ryzen 3700X, 16 GB, RTX 3080 10 GB | Run the independent Pulse Compose project below for news. It needs no SMB mounts. |
+| Local midnight | Holds new TV and movie work for the new day. An active processing stage may finish. Verified clips are saved for reuse. |
+| 01:00 | Starts Pulse on the first available controller scan. The idle scan interval is ten seconds. An offline or paused server catches up when available. |
+| Draft verified and saved | Releases media processing immediately. This does not wait for YouTube review. |
+| Failed, timed out or skipped | Holds the media queue. Check Activity and use **Create today’s draft** to retry. Turning off daily production also releases the queue. The next local day gets a fresh automatic attempt. |
 
-Each installation has its own jobs, credentials, settings, logs and YouTube connection. Use a distinct verified channel on the news machine if you want separate channels. A single Solo installation shares one channel and puts a due Pulse job between media jobs. Don't enable the same schedule on both machines. Avoid running two stacks on one GPU simultaneously.
+Open **Pulse → Production** to adjust the start hour and IANA time zone. Upgrades keep a previously saved hour and enabled switch. For an existing installation, select **Make Pulse before other Shorts each day**, set the hour to **1**, choose **Europe/Copenhagen** and save. Disabling the daily switch allows on-demand Pulse runs and continuous media processing. A successful manual run counts for that local day. The global processing pause applies to both queues.
+
+A controller restart resumes scheduling from the saved day and status. Interrupted Pulse work can start over. TV and movie jobs reuse completed clips from an unchanged edit plan with the same editing settings. There is no second simultaneous render on the same controller.
+
+## Quality mode
+
+The default **Quality mode** allows up to two hours per attempt including first-use downloads. Pulse finishes as soon as the checks pass. The timer can interrupt a job, though native processing and cleanup may take additional time. No deliberate delay is added.
+
+- Pulse compares matching coverage from two to seven selected publishers. It favors relevant announcements from NVIDIA, Google and Microsoft. It tries up to three writing angles per candidate story, checks each draft and compares the surviving scripts for clarity.
+- Kokoro reads each scene at five speeds with the same voice. A local Whisper base.en model checks the readings against the script. Pulse chooses a combination based on wording, pauses, pace, speed consistency and total runtime. The first run downloads the additional Whisper model into the model cache.
+- The review desk flags scenes with a lower transcript match. Numbers and acronyms may produce false alarms. Check these by ear. A transcription match cannot establish naturalness or factual accuracy.
+- Activity shows progress and take scores. The Studio ZIP records the selected reading for each scene in `pulse.json`. Disable Quality mode for the faster single-reading workflow. High-detail animation is controlled separately.
+
+## Hardware
 
 The 3080 can run a larger writer on the GPU and should speed up diffusion if you add an image server. With at least 8,000 MiB free, the automatic Pulse setting selects Qwen 2.5 7B. Otherwise it selects 3B. The smaller model is a good starting point on the 2060. Kokoro and diagram drawing run on the CPU. The 5900X may finish those parts first. Both use the same voice files and target 1080 × 1920 H.264/AAC at 30 fps. A faster GPU alone does not improve the voice. The 16 GB host should have a little swap space and avoid other large models. If memory is tight, select 3B.
 
-## Install on the 3080
+## Optional standalone news station on the 3080
 
 Use Linux x86-64, a recent NVIDIA driver compatible with CUDA 12, NVIDIA Container Toolkit, Docker Engine with BuildKit and Compose v2.24+. Make the GPU visible to your VM and Docker first. Allow plenty of SSD space for CUDA layers, model downloads, working files and finished videos. From the repository root or the extracted project run
 
@@ -40,7 +57,7 @@ Open [Pulse](http://127.0.0.1:8788/#pulse) as **admin**. Only loopback port 8788
 1. Open **Pulse**. Choose the writer, US English voice, brand, optional synth backing and at least two publishers. Save settings. Use **Create today’s draft** with daily scheduling off for the first trial.
 2. Watch **Activity logs**. The first run downloads Qwen via Ollama and two checksum-verified [Kokoro ONNX](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0) files into the persistent model cache. The voice assets total approximately 120 MB. Review the [original Kokoro model card](https://huggingface.co/hexgrad/Kokoro-82M), voice terms and any illustration checkpoint license before commercial use.
 3. Preview the MP4, review the supporting articles and check names, numbers, pronunciations and visual implications. Studio ZIP includes title, description, SRT, thumbnail, YouTube settings and pulse.json with source links, supporting excerpts, storyboard and timings. Keep those notes for internal review. The default automatic YouTube category is Science & Technology. The first upload should be private. If you connect YouTube here, register `http://127.0.0.1:8788/youtube/callback` for the Pulse OAuth client and follow the [Solo channel setup](afterframe-solo/README.md).
-4. Enable **Produce one draft daily** and save a UTC hour. If the time has passed and no attempt ran today, the next idle slot starts immediately. The controller reads the feeds at production time. A skipped or failed run can be retried manually. One successful draft per UTC date is allowed per project. The processing pause also holds queued Pulse requests.
+4. Check the daily schedule and save. The standalone news station uses the same local-day scheduler but does not manage TV or movie Shorts.
 
 ## How it works
 

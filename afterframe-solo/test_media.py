@@ -44,6 +44,8 @@ class Media(unittest.TestCase):
             paths[name].mkdir()
         for module in (c,d):
             self.enterContext(patch.multiple(module,**paths))
+        if hasattr(c,"pulse"):
+            write(c.STATE/"pulse-settings.json",dict(c.pulse.defaults(),enabled=False))
         self.enterContext(patch.object(d,"PAUSES",{}))
         if hasattr(worker,"SETTINGS"):
             self.enterContext(patch.dict(worker.SETTINGS,clear=True))

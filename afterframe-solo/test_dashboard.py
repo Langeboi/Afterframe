@@ -149,7 +149,8 @@ class Dashboard(TestCase):
 
     def test_pulse_controls(self):
         info = self.state()["settings"]["pulse"]
-        self.assertFalse(info["config"]["enabled"])
+        self.assertTrue(info["config"]["enabled"])
+        self.assertEqual(info["config"]["hour"],1)
         endpoint = "/api/settings/pulse"
         data = dict(info["config"], enabled=True, hour=18)
         self.assertEqual(self.client.post(endpoint,json=dict(data,hour=24)).status_code,400)

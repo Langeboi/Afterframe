@@ -8,9 +8,13 @@ function drawPulse(){
      '<section class="panel">'+head('Review desk',link('shorts','Shorts library'))+
      '<div class="fields" id="pulseDesk"></div></section></div>'+
      '<form class="panel" id="pulseForm">'+head('Production')+'<div class="fields">'+
-     field('enabled','Produce one draft daily',c.enabled,'check')+
-     pair(field('hour','Start hour · UTC',c.hour,'number','min="0" max="23" required'),
-          field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'}))+
+     field('enabled',p.pulseOnly?'Produce one draft daily':'Make Pulse before other Shorts each day',c.enabled,'check')+
+     pair(field('hour','Start hour',c.hour,'number','min="0" max="23" required'),
+          field('zone','Time zone',c.zone,'text','required maxlength="64" list="pulseZones"'))+
+     '<datalist id="pulseZones">'+[...new Set(['UTC',c.zone,Intl.DateTimeFormat().resolvedOptions().timeZone,'Europe/Copenhagen',...(Intl.supportedValuesOf?.('timeZone')||[])])].map(z=>'<option value="'+esc(z)+'"></option>').join('')+'</datalist>'+
+     field('quality','Quality mode · up to 2 hours',c.quality,'check')+
+     '<small>Review up to three scripts and check five takes per scene with Whisper. Finish as soon as the draft passes.</small>'+
+     field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'})+
      pair(field('voice','Kokoro · US English',c.voice,p.voices),field('brand','On-screen name',c.brand,'text','required maxlength="24"'))+
      field('detail','High-detail animation · 3× supersampling (slower)',c.detail,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
@@ -37,9 +41,11 @@ function drawPulse(){
  const busy=running||p.queued;
  const label=running?(job.online?job.stage:'Waiting for controller'):p.queued?'Queued':s.stage||'Ready to start';
  const canRun=!busy&&!p.done&&!state.paused.processing&&!$('pulseForm').dataset.dirty;
- const schedule=c.enabled?'Daily at '+String(c.hour).padStart(2,'0')+':00 UTC':'On demand';
+ const schedule=c.enabled?'Daily at '+String(c.hour).padStart(2,'0')+':00 '+esc(c.zone):'On demand';
  $('edition').innerHTML='<div class="pulseBanner"><div>'+icon('pulse',29)+' '+esc(c.brand)+'</div><strong>'+esc(label)+'</strong><span>'+schedule+' · Manual publishing</span></div>'+
    '<div class="fields"><p>'+esc(s.note||'Create a narrated tech Short with six illustrated scenes. Each draft includes links to its sources.')+'</p>'+
+   (!p.pulseOnly&&c.enabled?'<p>'+ (p.hold?esc(p.hold)+'. TV and movie Shorts are on hold until the draft succeeds.':'Pulse is complete. TV and movie Shorts can run.')+'</p>':'')+
+   (running&&job.take?'<small>Scene '+Number(job.scene)+' of 6 · Take '+Number(job.take)+' of '+Number(job.takes)+'</small>':'')+
    '<div class="between">'+pill(s.model||'Local AI',s.stage==='Failed'?'bad':'good')+
    '<button class="primary" id="runPulse" '+(canRun?'':'disabled')+'>'+(p.done?'Created today':busy?'In queue':'Create today’s draft')+'</button></div>'+
    '<output id="runMessage" role="status"></output></div>';
@@ -50,6 +56,7 @@ function drawPulse(){
  };
  const recent=allClips().filter(({j})=>j.kind==='news');
  const html='<p>Check each claim and its source before approving an upload. Speaker timing is estimated within each sentence.</p>'+
+   (s.check?.length?'<p>Double-check speech in scene '+esc(s.check.join(', '))+'. Whisper heard differences in the selected take.</p>':'')+
    (s.timings?'<small>'+Object.entries(s.timings).map(([k,v])=>esc(k)+' '+secondsLabel(v)).join(' · ')+'</small>':'')+
    (s.sources||[]).map(row=>'<a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(row.url)+'">'+esc(row.name+' · '+row.title)+icon('arrow',16)+'</a>').join('')+
    (recent.length?'<div class="pulseCards">'+recent.slice(0,2).map(card).join('')+'</div>':link('logs','View activity'));

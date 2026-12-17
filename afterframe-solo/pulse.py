@@ -1,5 +1,8 @@
 """A single daily production slot shared with the Solo controller. No publishing calls."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import signal
 import hashlib
 import os
 from pathlib import Path
@@ -17,14 +20,14 @@ import telemetry as log
 
 
 def defaults():
-    return dict(enabled=False,hour=14,voice="af_heart",brand="Afterframe Pulse",music=True,detail=True,
+    return dict(enabled=True,hour=1,zone="Europe/Copenhagen",quality=True,voice="af_heart",brand="Afterframe Pulse",music=True,detail=True,
                 model="auto",feeds=list(news.FEEDS))
 
 
 def validate(data):
     if (not isinstance(data,dict) or data.keys()!=defaults().keys()
             or type(data["hour"])!=int or not 0<=data["hour"]<=23
-            or any(type(data[k])!=bool for k in ("enabled","music","detail"))
+            or any(type(data[k])!=bool for k in ("enabled","music","detail","quality"))
             or not isinstance(data["voice"],str) or data["voice"] not in video.VOICES
             or data["model"] not in ("auto","qwen2.5:3b","qwen2.5:7b")
             or not isinstance(data["brand"],str) or not 1<=len(data["brand"].strip())<=24
@@ -33,13 +36,20 @@ def validate(data):
             or not all(isinstance(k,str) and k in news.FEEDS for k in data["feeds"])
             or len(set(data["feeds"]))!=len(data["feeds"])):
         raise preferences.Invalid("Choose at least two publishers and valid Pulse settings.")
+    try:
+        if not isinstance(data["zone"],str) or not 1<=len(data["zone"])<=64:
+            raise ValueError
+        ZoneInfo(data["zone"])
+    except (ValueError,ZoneInfoNotFoundError):
+        raise preferences.Invalid("Choose a valid IANA time zone such as Europe/Copenhagen.")
     return data
 
 
 def config(state):
     saved=preferences.stored(state/"pulse-settings.json",defaults())
     if isinstance(saved,dict):
-        saved.setdefault("detail",True)
+        for key in ("detail","zone","quality"):
+            saved.setdefault(key,defaults()[key])
     return validate(saved)
 
 
@@ -51,19 +61,74 @@ def key_for(date):
     return hashlib.sha256(("pulse/"+date).encode()).hexdigest()[:20]
 
 
+def local_time(settings,now=None):
+    return (now or today()).astimezone(ZoneInfo(settings["zone"]))
+
+
+def completed(state,out,date):
+    # The final directory appears atomically. Keep a successful day open even if
+    # the operator later archives its rendered files.
+    if (out/key_for(date)/"episode.json").is_file():
+        return True
+    last=preferences.stored(state/"pulse-status.json",{})
+    return last.get("date")==date and last.get("stage")=="Ready"
+
+
+def hold_reason(state,out,now=None):
+    settings=config(state)
+    when=local_time(settings,now)
+    date=when.date().isoformat()
+    if not settings["enabled"] or completed(state,out,date):
+        return ""
+    if (state/"pulse-request.json").is_file():
+        return "Waiting for the requested Pulse draft"
+    last=preferences.stored(state/"pulse-status.json",{})
+    if last.get("date")==date and last.get("stage") in ("Skipped","Failed"):
+        return "Pulse needs a retry"
+    if when.hour<settings["hour"]:
+        return f'Waiting for Pulse at {settings["hour"]:02d}:00 {settings["zone"]}'
+    return "Waiting for today’s Pulse draft"
+
+
 def status(state,out):
+    settings=config(state)
+    when=local_time(settings)
+    date=when.date().isoformat()
     last=preferences.stored(state/"pulse-status.json",{})
     queued=(state/"pulse-request.json").is_file()
-    return dict(config=config(state),publishers=list(news.FEEDS),voices=video.VOICES,
-                queued=queued,last=last,done=(out/key_for(today().date().isoformat())/"episode.json").is_file())
+    return dict(config=settings,publishers=list(news.FEEDS),voices=video.VOICES,
+                queued=queued,last=last,done=completed(state,out,date),hold=hold_reason(state,out,when),
+                pulseOnly=os.getenv("PULSE_ONLY")=="1")
 
 
 def request(state,out):
     info=status(state,out)
-    if info["done"] or info["queued"]:
+    if info["done"] or info["queued"] or info["last"].get("stage")=="Running":
         raise preferences.Invalid("Today’s edition is already queued or complete.")
     write(state/"pulse-request.json",{"requested":time.time()})
     log.event("Pulse edition requested")
+
+
+# Linux controller runs the daily job on the main thread. A budget expiry must
+# escape broad feed/image retry handlers and still unwind temporary files.
+class BudgetExpired(BaseException):
+    pass
+
+
+@contextmanager
+def production_window(seconds):
+    def expire(*_):
+        raise BudgetExpired
+    if not seconds:
+        yield
+        return
+    previous=signal.signal(signal.SIGALRM,expire)
+    try:
+        signal.setitimer(signal.ITIMER_REAL,seconds)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL,0)
+        signal.signal(signal.SIGALRM,previous)
 
 
 def history(out):
@@ -97,7 +162,7 @@ def publish_local(out,state,key,date,settings,story,sources,started):
         info=dict(kind="news",origin="pulse",label=story["title"],date=date,basis="Edition",
                   transcript="Kokoro",duration=duration,file=story["title"])
         write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],
-              voice=settings["voice"],detail=settings["detail"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
+              voice=settings["voice"],quality=settings["quality"],detail=settings["detail"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
         write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip]))
         job=EXCHANGE/key
         job.mkdir(exist_ok=True)
@@ -113,18 +178,21 @@ def publish_local(out,state,key,date,settings,story,sources,started):
 def tick(state,out,now=None):
     if (EXCHANGE/"processing.pause").exists():
         return False
-    now=now or today()
+    settings=config(state)
+    now=local_time(settings,now)
     date=now.date().isoformat()
     key=key_for(date)
-    settings=config(state)
     pending=state/"pulse-request.json"
     last=preferences.stored(state/"pulse-status.json",{})
     manual=pending.is_file()
-    if not manual and (not settings["enabled"] or now.hour<settings["hour"] or
-                       (last.get("date")==date and last.get("stage")!="Running")):
-        return False
-    if (out/key/"episode.json").exists():
+    if completed(state,out,date):
+        if last.get("stage")=="Running":
+            write(state/"pulse-status.json",dict(last,date=date,stage="Ready",note="Draft recovered.",key=key))
         pending.unlink(missing_ok=True)
+        return False
+    recovering=last.get("stage")=="Running" and last.get("date")==date
+    if not manual and not recovering and (not settings["enabled"] or now.hour<settings["hour"] or
+                                         last.get("date")==date):
         return False
     if settings["model"]=="auto":
         settings["model"]="qwen2.5:7b" if resources.live().get("gpu_free",0)>=8000 else "qwen2.5:3b"
@@ -132,12 +200,19 @@ def tick(state,out,now=None):
         write(state/"pulse-status.json",dict(date=date,stage=stage,note=note,key=key,ts=time.time(),
                                               model=settings["model"],**extra))
     started=time.monotonic()
-    record("Running","Preparing today’s story.")
+    record("Running","Preparing today’s story.",quality=settings["quality"])
+    log.event("Pulse production started",key,date=date,zone=settings["zone"],manual=manual,
+              quality=settings["quality"],budget_s=7200 if settings["quality"] else None)
     try:
-        story,pair=news.research(settings,history(out))
-        sources,timings=publish_local(out,state,key,date,settings,story,pair,started)
-        record("Ready",story["title"],sources=sources,timings=timings)
+        with production_window(7200 if settings["quality"] else 0):
+            story,pair=news.research(settings,history(out))
+            sources,timings=publish_local(out,state,key,date,settings,story,pair,started)
+        check=[i for i,b in enumerate(story["beats"],1) if b.get("reading",{}).get("match",1)<.8]
+        record("Ready",story["title"],sources=sources,timings=timings,check=check)
         log.event("Pulse edition ready for manual review",key,elapsed_s=round(time.monotonic()-started,2))
+    except BudgetExpired:
+        log.event("Pulse production budget exhausted",key,level="warn")
+        record("Failed","The two-hour budget expired. Review Activity and retry.")
     except news.Skip as exc:
         record("Skipped",str(exc))
         log.event("Pulse edition skipped",level="warn",reason=str(exc))

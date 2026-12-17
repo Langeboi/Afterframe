@@ -1,0 +1,87 @@
+"""Select a consistent Kokoro reading using an independent local transcription."""
+from difflib import SequenceMatcher
+from itertools import product
+import os
+import re
+
+import telemetry as log
+
+SPEEDS = (1.0, .94, 1.04, .97, 1.08)
+
+
+def reviewer(threads):
+    from faster_whisper import WhisperModel
+    return WhisperModel(os.getenv("PULSE_WHISPER_MODEL","base.en"), device="cpu",
+                        compute_type="int8", cpu_threads=threads,
+                        local_files_only=os.getenv("AUTO_PULL","1")!="1")
+
+
+def tokens(text):
+    text=re.sub(r"\b(?:[a-z][ .]){1,}[a-z]\b",lambda m:re.sub("[ .]","",m[0]),text.lower())
+    return re.findall(r"[a-z0-9]+",text.replace("’","").replace("'",""))
+
+
+def similarity(line,heard):
+    return SequenceMatcher(None,tokens(line),tokens(heard),autojunk=False).ratio()
+
+
+def assess(sound,rate,line,reader):
+    import numpy as np
+    # Whisper consumes mono float samples at 16 kHz. Keep the original audio for mixing.
+    samples=np.interp(np.arange(0,len(sound),rate/16000),np.arange(len(sound)),sound).astype("float32")
+    segments,_=reader.transcribe(samples,language="en",beam_size=3,temperature=0,
+                                 condition_on_previous_text=False)
+    heard=" ".join(s.text for s in segments)
+    match=similarity(line,heard)
+    # Inspect pauses at 20 ms resolution, excluding silence at the edges.
+    frames=samples[:len(samples)//320*320].reshape(-1,320)
+    rms=np.sqrt(np.mean(frames**2,axis=1))
+    voiced=np.flatnonzero(rms>max(.004,float(rms.max())*.04))
+    if len(voiced)<20 or match<.5:
+        return None
+    gap=float(np.diff(voiced).max()-1)*.02
+    duration=len(sound)/rate
+    wpm=len(line.split())*60/duration
+    score=match*5-abs(wpm-158)/100-max(0,gap-.48)*2
+    return dict(score=round(score,4),match=round(match,3),wpm=round(wpm),
+                pause=round(gap,2),duration=duration)
+
+
+def select(rows):
+    # Six scenes, five choices each. Joint selection avoids an out-of-range final cut.
+    def score(picks):
+        return sum(p["score"] for p in picks)-sum(
+            abs(a["speed"]-b["speed"])*.5 for a,b in zip(picks,picks[1:]))
+    def valid(picks):
+        seconds=.14+.26*(len(picks)-1)+.6+sum(p["duration"] for p in picks)
+        return 30<=seconds<=59.9
+    best=max((p for p in product(*rows) if valid(p)),key=score,default=None)
+    if not best:
+        raise ValueError("No complete Pulse reading passed speech and duration checks")
+    return best
+
+
+def direct(beats,create,spoken,rate,threads):
+    log.stage("Loading Pulse speech reviewer",model="Whisper")
+    reader=reviewer(threads)
+    rows=[]
+    for i,beat in enumerate(beats,1):
+        line=spoken(beat["line"])
+        choices=[]
+        for n,speed in enumerate(SPEEDS,1):
+            log.stage("Reviewing Pulse narration",scene=i,take=n,takes=len(SPEEDS))
+            sound=create(line,speed)
+            report=assess(sound,rate,line,reader)
+            if report:
+                choices.append(dict(report,speed=speed,take=n,audio=sound))
+            else:
+                log.event("Pulse take rejected",level="warn",scene=i,take=n)
+        if not choices:
+            raise ValueError("No intelligible Pulse take for a scene")
+        rows.append(choices)
+    chunks=[]
+    for i,(beat,pick) in enumerate(zip(beats,select(rows)),1):
+        chunks.append(pick.pop("audio"))
+        beat["reading"]=pick
+        log.event("Pulse take selected",scene=i,**pick)
+    return chunks

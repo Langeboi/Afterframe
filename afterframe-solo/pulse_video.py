@@ -13,6 +13,7 @@ import time
 
 import pulse_explain
 import pulse_parts
+import pulse_voice
 import resources
 import telemetry as log
 from render import FF, probe
@@ -66,7 +67,7 @@ def spoken(text):
     return text
 
 
-def narrate(beats, voice, cache):
+def narrate(beats, voice, cache, quality=False):
     import numpy as np
     import onnxruntime as rt
     from kokoro_onnx import Kokoro
@@ -75,14 +76,15 @@ def narrate(beats, voice, cache):
     options.intra_op_num_threads = min(6,resources.PROFILE.get("threads",2))
     engine = Kokoro.from_session(rt.InferenceSession(model, options, providers=["CPUExecutionProvider"]),styles)
     log.stage("Narrating Pulse", model=voice)
-    chunks = []
-    for beat in beats:
-        sound, rate = engine.create(spoken(beat["line"]),voice=voice,lang="en-us",speed=1.0)
+    def create(line,speed):
+        sound, rate = engine.create(line,voice=voice,lang="en-us",speed=speed)
         sound = np.asarray(sound,dtype=np.float32).reshape(-1)
         if rate!=RATE or not RATE < len(sound) < RATE*20 or not np.isfinite(sound).all() or np.max(abs(sound)) < .03:
             raise ValueError("Check Pulse narration")
-        chunks.append(sound)
-    return chunks
+        return sound
+    if quality:
+        return pulse_voice.direct(beats,create,spoken,RATE,options.intra_op_num_threads)
+    return [create(spoken(beat["line"]),1.) for beat in beats]
 
 
 def score(chunks, beats, music):
@@ -226,7 +228,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
     if timings is None:
         timings={}
     started=time.monotonic()
-    chunks=narrate(beats,settings["voice"],cache)
+    chunks=narrate(beats,settings["voice"],cache,settings.get("quality",False))
     pcm,words=score(chunks,beats,settings["music"])
     duration=len(pcm)/(2*RATE)
     if not 30<=duration<=59.9:

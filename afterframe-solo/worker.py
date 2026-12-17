@@ -230,7 +230,7 @@ def run_speech(job):
                     PROFILE["speech"],PROFILE["device"],str(PROFILE["threads"])], check=True)
 
 
-def analyze(job):
+def analyze(job,admitted=None):
     transcript=job/"words.json"
     if not transcript.exists():
         t.stage("Transcribing",job.name,device=PROFILE["device"],model=PROFILE["speech"])
@@ -247,6 +247,8 @@ def analyze(job):
     if not words:
         transcript.unlink()
         raise ValueError("No speech found on the first audio stream")
+    if admitted and not admitted():
+        return False
     t.stage("Ranking scenes",job.name,words=len(words))
     plan=rank(words,read(job/"request.json")["duration"])
     write(job/"plan.json",plan)

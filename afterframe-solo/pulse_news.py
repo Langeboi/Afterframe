@@ -126,7 +126,10 @@ def related(a,b):
     return common>=2 and common/max(1,min(len(x),len(y)))>=.38
 
 
-def candidates(entries,history,now):
+PRIMARY={"Google","Microsoft","NVIDIA"}
+
+
+def candidates(entries,history,now,quality=False):
     ranked=[]
     for item in entries:
         if not TOPIC.search(item["title"]+" "+item["text"][:300]) or any(related(item,old) for old in history):
@@ -134,10 +137,20 @@ def candidates(entries,history,now):
         partners=[p for p in entries if p["name"]!=item["name"] and related(item,p)]
         if not partners:
             continue
-        other=max(partners,key=lambda p:len(terms(p["title"])&terms(item["title"])))
+        partners.sort(key=lambda p:(quality and p["name"] in PRIMARY,
+                      len(terms(p["title"])&terms(item["title"]))),reverse=True)
+        sources=[item]
+        for other in partners:
+            if other["name"] not in {x["name"] for x in sources}:
+                sources.append(other)
+            if len(sources)>=(7 if quality else 2):
+                break
         score=(36-(now-item["ts"])/7200+min(20,5*len(partners))
                +min(30,10*len(TOPIC.findall(item["title"])))+min(14,len(item["text"])/100))
-        ranked.append((score,[item,other]))
+        if quality:
+            score+=5*len(sources)+8*any(x["name"] in PRIMARY for x in sources)
+            sources.sort(key=lambda x:x["name"] not in PRIMARY)
+        ranked.append((score,sources))
     chosen=[]
     for _,pair in sorted(ranked,key=lambda p:-p[0]):
         if not any(related(pair[0],prior[0]) for prior in chosen):
@@ -145,7 +158,7 @@ def candidates(entries,history,now):
     return chosen
 
 
-def collect(names,history,now):
+def collect(names,history,now,quality=False):
     entries=[]
     for name in names:
         try:
@@ -154,7 +167,7 @@ def collect(names,history,now):
             log.event("Pulse feed scanned",publisher=name,articles=len(batch))
         except Exception as exc:
             log.event("Pulse feed unavailable",level="warn",publisher=name,error=type(exc).__name__)
-    ranked=candidates(entries,history,now)
+    ranked=candidates(entries,history,now,quality)
     log.event("Pulse stories ranked",articles=len(entries),candidates=len(ranked))
     if not ranked:
         raise Skip("No fresh, matching headlines from two publishers. Check feeds in Activity.")
@@ -171,8 +184,9 @@ def enrich(pair):
             except Exception as exc:
                 log.event("Using Pulse feed excerpt",publisher=item["name"],error=type(exc).__name__)
         item["text"]=item["text"][:2600]
-    if min(len(x["text"]) for x in pair)<140:
-        raise Skip("The two articles did not have enough readable detail.")
+    pair[:]=[x for x in pair if len(x["text"])>=140]
+    if len(pair)<2:
+        raise Skip("Fewer than two articles had enough readable detail.")
 
 
 def ollama(path,data=None,timeout=360):
@@ -226,7 +240,7 @@ def validate(plan,pair):
     plan["description"]=check(plan["description"],380,combined)
     used=set()
     for b in plan["beats"]:
-        if b.get("art") not in ART or type(b.get("source"))!=int or b["source"] not in (1,2):
+        if b.get("art") not in ART or type(b.get("source"))!=int or not 1<=b["source"]<=len(pair):
             raise Skip("Invalid scene or publisher reference.")
         used.add(b["source"])
         source=pair[b["source"]-1]
@@ -243,14 +257,16 @@ def validate(plan,pair):
         if len(b["line"].split())<6 or any(len(w)>32 for w in b["line"].split()):
             raise Skip("A narration line needs rewriting.")
     total=sum(len(b["line"].split()) for b in plan["beats"])
-    if len(used)!=2 or not 95<=total<=145:
-        raise Skip("The script must draw on both sources and fit the runtime.")
+    if len(used)<2 or not 95<=total<=145:
+        raise Skip("The script must draw on at least two sources and fit the runtime.")
     pulse_parts.direct(plan["beats"])
     return plan
 
 
-def write_story(model,pair):
+def write_story(model,pair,angle=""):
     material=[dict(id=i,headline=x["title"],article=x["text"]) for i,x in enumerate(pair,1)]
+    beat=schema(**{**BEAT["properties"],"source":dict(type="integer",enum=list(range(1,len(pair)+1)))})
+    output=schema(**{**PLAN["properties"],"beats":dict(PLAN["properties"]["beats"],items=beat)})
     prompt="""Cover a single shared news event. Create a short title, one-sentence description and six scenes.
 Write original conversational narration. Each line must be 18–21 spoken words, about 115 total.
 Open on a specific consequence. Explain the change, mechanism and caveats. End with a useful takeaway.
@@ -263,14 +279,16 @@ from the narration in chronological order, each up to 20 characters. Otherwise u
 Do not turn lists, predictions or choices into steps.
 For relevant network stories, explain packets using the analogy of mailing pieces of a postcard.
 For GPU memory stories, explain whether a model can fit on the graphics card when the sources support it.
-Use both sources across the story. Cite each beat with its source number and an EXACT 5–12 word contiguous quote from that article.
+Use at least two of the supplied publishers across the story. Cite each beat with its source number and an EXACT 5–12 word contiguous quote from that article.
 Keep the quote separate from narration. Attribute forecasts and company claims. No invented numbers, quotations, links or advice."""
-    for attempt in range(2):
+    if angle:
+        prompt+=" Write for the ear. Vary sentence lengths and use everyday words. "+angle
+    for attempt in range(1 if angle else 2):
         try:
-            plan=validate(ask(model,prompt,material,PLAN),pair)
+            plan=validate(ask(model,prompt,material,output),pair)
             break
         except (Skip,KeyError,ValueError,TypeError,AttributeError) as exc:
-            if attempt:
+            if attempt or angle:
                 raise Skip("Writer could not produce a grounded, timed storyboard.") from exc
             prompt+=" Revise carefully. "+(str(exc) if isinstance(exc,Skip) else "Ensure valid JSON.")
     verdict=ask(model,"""Audit independently. Reject different events even if companies overlap.
@@ -282,10 +300,41 @@ contradictions, speculative details stated as facts, or misleading use of number
     return plan
 
 
+def editorial(model,sources):
+    # Bound total evidence so the writer and critic see the same material.
+    articles=[dict(x,text=x["text"][:5600//len(sources)]) for x in sources]
+    drafts=[]
+    for angle in ("Lead with a practical example.", "Explain the underlying mechanism.",
+                  "Start with what changed for the user."):
+        log.stage("Writing and checking Pulse",model=model,sources=len(articles),angle=angle)
+        try:
+            draft=write_story(model,articles,angle)
+        except (Skip,ValueError,TypeError,AttributeError,KeyError):
+            log.event("Pulse draft declined",level="warn",angle=angle)
+            continue
+        if not any(draft["beats"]==d["beats"] for d in drafts):
+            drafts.append(draft)
+    if not drafts:
+        raise Skip("No candidate script passed the editorial checks.")
+    choice=1
+    if len(drafts)>1:
+        log.stage("Comparing Pulse scripts",drafts=len(drafts))
+        copies=[dict(id=i,lines=[b["line"] for b in draft["beats"]]) for i,draft in enumerate(drafts,1)]
+        verdict=ask(model,"Pick the clearest script when read aloud. Favor a specific opening, accurate "
+            "explanations, conversational rhythm, and a useful takeaway over hype.",copies,
+            schema(choice=dict(type="integer",enum=list(range(1,len(drafts)+1)))))
+        choice=verdict.get("choice")
+        if type(choice)!=int or not 1<=choice<=len(drafts):
+            raise Skip("The editor could not choose a reviewed script.")
+    log.event("Pulse script selected",drafts=len(drafts),choice=choice,publishers=len(articles))
+    return drafts[choice-1]
+
+
 def research(settings,history):
     now=time.time()
     log.stage("Reading Pulse feeds")
-    pairs=collect(settings["feeds"],history,now)
+    quality=settings.get("quality",False)
+    pairs=collect(settings["feeds"],history,now,quality)
     model=settings["model"]
     load_model(model)
     try:
@@ -293,7 +342,7 @@ def research(settings,history):
             try:
                 enrich(pair)
                 log.stage("Writing and checking Pulse",model=model)
-                return write_story(model,pair),pair
+                return (editorial(model,pair) if quality else write_story(model,pair)),pair
             except Skip as exc:
                 log.event("Pulse candidate declined",level="warn",reason=str(exc))
         raise Skip("No story passed the editorial checks. See Activity for details.")

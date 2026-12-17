@@ -71,6 +71,7 @@ class Pulse(unittest.TestCase):
 
     def test_manual_schedule_and_storage(self):
         s,o=self.state,self.out
+        write(s/"pulse-settings.json",dict(pulse.defaults(),enabled=False))
         self.assertFalse(pulse.tick(s,o))
         with self.assertRaises(preferences.Invalid):
             pulse.validate(dict(pulse.defaults(),feeds=["https://localhost"]))
@@ -100,7 +101,7 @@ class Pulse(unittest.TestCase):
     def test_skip_and_retry(self):
         s,o=self.state,self.out
         write(s/"pulse-settings.json",dict(pulse.defaults(),enabled=True))
-        self.assertFalse(pulse.tick(s,o,NOW.replace(hour=13)))
+        self.assertFalse(pulse.tick(s,o,NOW.replace(day=1,hour=23)))
         with patch.object(news,"research",side_effect=news.Skip("No matches")):
             self.assertTrue(pulse.tick(s,o))
             self.assertFalse(pulse.tick(s,o))
@@ -156,12 +157,12 @@ class PulseGraphics(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
             settings=dict(pulse.defaults(),brand="Saved name")
-            del settings["detail"]
+            del settings["detail"],settings["quality"],settings["zone"]
             write(state/"pulse-settings.json",settings)
-            self.assertEqual(pulse.config(state),dict(settings,detail=True))
-            self.assertFalse(pulse.validate(dict(settings,detail=False))["detail"])
+            self.assertEqual(pulse.config(state),dict(settings,detail=True,zone="Europe/Copenhagen",quality=True))
+            self.assertFalse(pulse.validate(dict(pulse.config(state),detail=False))["detail"])
             with self.assertRaises(preferences.Invalid):
-                pulse.validate(dict(settings,detail="false"))
+                pulse.validate(dict(pulse.config(state),detail="false"))
 
     def test_assemblies(self):
         import pulse_parts as parts
@@ -225,3 +226,157 @@ class PulseGraphics(unittest.TestCase):
             for t in (2.76,3.8,5.2,6.9):
                 frame=video.frame([beat],[],t,"Lab",{0:Image.new("RGB",(824,618))},False)
                 self.assertEqual(frame.size,(1080,1920))
+
+
+class DailyQueue(unittest.TestCase):
+    def setUp(self):
+        import controller
+        import os
+        self.c=controller
+        temp=tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+        self.s,self.o,self.jobs=[self.root/x for x in ("state","out","jobs")]
+        for d in (self.s,self.o,self.jobs):
+            d.mkdir()
+        self.now=NOW.replace(day=2,hour=23,minute=59)
+        self.enterContext(patch.dict(os.environ,PULSE_ONLY="0"))
+        self.enterContext(patch.multiple(controller,STATE=self.s,OUT=self.o,EXCHANGE=self.jobs))
+        self.enterContext(patch.multiple(pulse,EXCHANGE=self.jobs,today=lambda:self.now))
+        self.enterContext(patch.object(pulse.resources,"live",return_value={}))
+        self.queue=self.enterContext(patch.object(controller.media,"queue",return_value=[]))
+        self.research=self.enterContext(patch.object(news,"research",return_value=(storyboard(),PAIR)))
+        def mock(folder,*args):
+            self.queue.assert_not_called()
+            (folder/"cover.jpg").write_bytes(b"jpg")
+            (folder/"pulse.mp4").write_bytes(b"video")
+            return 42,[[0,1,"Hello"]]
+        self.enterContext(patch.object(video,"render",side_effect=mock))
+
+    def test_daily_gate_and_restart(self):
+        self.c.dispatch({})
+        self.queue.assert_not_called()
+        self.research.assert_not_called()
+        self.now=NOW.replace(day=3,hour=0)
+        self.c.dispatch({})
+        self.assertTrue(pulse.status(self.s,self.o)["done"])
+        self.assertEqual(self.queue.call_count,1)
+        draft=self.o/pulse.key_for("2026-01-03")
+        draft.rename(self.root/"archived")
+        self.c.dispatch({})
+        self.assertEqual(self.queue.call_count,2)
+        self.research.assert_called_once()
+        self.now=NOW.replace(day=3,hour=23)
+        self.c.dispatch({})
+        self.assertEqual(self.queue.call_count,2)
+        self.assertTrue(pulse.hold_reason(self.s,self.o))
+        self.queue.reset_mock()
+        self.now=NOW.replace(day=4,hour=17)
+        self.c.dispatch({})
+        self.assertEqual(self.research.call_count,2)
+        self.queue.assert_called_once()
+
+    def test_pause_skip_failure_and_manual_recovery(self):
+        self.now=NOW
+        pause=self.jobs/"processing.pause"
+        pause.touch()
+        self.c.dispatch({})
+        self.research.assert_not_called()
+        pause.unlink()
+        for error,stage in [(news.Skip("No matches"),"Skipped"),(RuntimeError(),"Failed"),
+                            (pulse.BudgetExpired(),"Failed")]:
+            self.research.side_effect=error
+            self.c.dispatch({})
+            self.c.dispatch({})
+            self.queue.assert_not_called()
+            self.assertEqual(pulse.status(self.s,self.o)["last"]["stage"],stage)
+            pulse.request(self.s,self.o)
+        self.research.side_effect=None
+        self.c.dispatch({})
+        self.assertEqual(self.research.call_count,4)
+        self.queue.assert_called_once()
+
+    def test_time_zones(self):
+        with self.assertRaises(preferences.Invalid):
+            pulse.validate(dict(pulse.defaults(),zone="../UTC"))
+        cfg=dict(pulse.defaults(),zone="America/New_York")
+        write(self.s/"pulse-settings.json",cfg)
+        # 01:00 occurs twice on November 1, 2026.
+        for hour in (5,6):
+            self.now=NOW.replace(month=11,day=1,hour=hour)
+            self.c.dispatch({})
+        self.research.assert_called_once()
+        self.assertEqual(self.queue.call_count,2)
+        self.assertEqual(pulse.status(self.s,self.o)["last"]["date"],"2026-11-01")
+
+    def test_copenhagen_summer_and_winter(self):
+        self.assertEqual(pulse.defaults()["zone"],"Europe/Copenhagen")
+        for month,utc_hour in [(1,0),(7,23)]:
+            self.now=NOW.replace(month=month,day=10,hour=utc_hour)
+            self.assertEqual(pulse.local_time(pulse.defaults()).hour,1)
+            self.queue.reset_mock()
+            self.c.dispatch({})
+            self.c.dispatch({})
+            self.assertEqual(self.queue.call_count,2)
+        self.assertEqual(self.research.call_count,2)
+        self.assertEqual(pulse.status(self.s,self.o)["last"]["date"],"2026-07-11")
+
+    def test_budget_interrupts_a_slow_operation(self):
+        import time
+        with self.assertRaises(pulse.BudgetExpired),pulse.production_window(.01):
+            time.sleep(.5)
+
+    def test_resume_at_clip_boundary(self):
+        c=self.c
+        key="a"*20
+        job=self.jobs/key
+        job.mkdir()
+        source=self.root/"Example.mp4"
+        write(self.s/(key+".json"),dict(duration=100,kind="tv"))
+        write(job/"request.json",{})
+        write(job/"plan.json",[dict(start=i,end=i+35,title=str(i),description="A scene",
+              words=[[i,i+1,"Example"]]) for i in [0,45]])
+        calls=[]
+        def draw(source,path,clip,series,index):
+            calls.append(index)
+            path.write_bytes(b"video")
+        with patch.object(c,"render",side_effect=draw),patch.object(c,"identity",return_value=key),patch.object(
+                c,"thumbnail"),patch.dict(c.worker.SETTINGS,clear=True):
+            checks=iter([True,True,False])
+            c.process(source,key,admitted=lambda:next(checks))
+            self.assertFalse((job/"done.json").exists())
+            self.assertEqual(calls,[1])
+            c.process(source,key,admitted=lambda:True)
+        self.assertEqual(calls,[1,2])
+        self.assertEqual(len(read(self.o/key/"episode.json")["clips"]),2)
+
+
+class QualityMode(unittest.TestCase):
+    def test_more_sources_and_review(self):
+        batch=[dict(PAIR[0],name=n,url=u+"acme",title="Acme launches AI student laptop") for n,u in news.FEEDS.items()]
+        ranked=news.candidates(batch,[],NOW.timestamp(),True)
+        self.assertEqual(len(ranked[0]),7)
+        self.assertIn(ranked[0][0]["name"],news.PRIMARY)
+        draft=storyboard()
+        draft["beats"][0]["source"]=7
+        news.validate(draft,ranked[0])
+        alternate=storyboard()
+        with patch.object(news,"write_story",side_effect=[draft,news.Skip(),alternate]),patch.object(
+                news,"ask",return_value={"choice":2}):
+            self.assertIs(news.editorial("local",ranked[0]),alternate)
+
+    def test_take_selection(self):
+        import pulse_voice as voice
+        def take(t,score):
+            return dict(duration=t,score=score,speed=1)
+        rows=[[take(12,5),take(7,4)] for _ in range(6)]
+        self.assertLessEqual(sum(t["duration"] for t in voice.select(rows)),57.86)
+        with self.assertRaises(ValueError):
+            voice.select([[take(11,5)]]*6)
+        self.assertGreater(voice.similarity("Tests run well.","Tests run well"),voice.similarity(
+            "Tests run well.","Tests run run run."))
+        with patch.object(voice,"reviewer"),patch.object(voice,"assess",side_effect=lambda *a:take(7,4)),patch.object(
+                voice,"select",side_effect=voice.select) as picker:
+            chunks=voice.direct(storyboard()["beats"],lambda line,speed:speed,str,24000,2)
+            self.assertEqual(len(chunks),6)
+            self.assertEqual([len(x) for x in picker.call_args.args[0]],[5]*6)

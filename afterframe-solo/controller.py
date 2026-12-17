@@ -4,6 +4,7 @@ import worker
 import media
 import subtitles
 import os
+import hashlib
 from pathlib import Path
 import re
 import subprocess
@@ -76,7 +77,20 @@ def thumbnail(source, key, index, seconds):
         t.event("Preview unavailable", key, "warn", clip=index, **t.describe(exc))
 
 
-def process(source, key, item=None):
+def media_allowed():
+    if (EXCHANGE/"processing.pause").exists():
+        return False
+    reason=pulse.hold_reason(STATE,OUT)
+    if reason:
+        if t.current.get("stage")!=reason:
+            t.stage(reason,pulse_hold=True)
+        return False
+    if t.current.get("pulse_hold"):
+        t.stage("Idle")
+    return True
+
+
+def process(source, key, item=None, admitted=None):
     job = EXCHANGE/key
     if job.is_symlink() or (job/"speech.flac").is_symlink():
         raise ValueError("Unexpected symlink in exchange")
@@ -117,6 +131,8 @@ def process(source, key, item=None):
         write(local,info)
         thumbnail(source, key, 0, duration * .23)
     info = read(local)
+    if admitted and not admitted():
+        return
     if not (job/"request.json").exists():
         t.stage("Checking subtitles",key)
         transcript,method=subtitles.reuse(source,probe_data or probe(source),info["duration"],key)
@@ -137,20 +153,35 @@ def process(source, key, item=None):
         # Request is the ready marker. Never expose a partially written transcript.
         write(job/"request.json",{k:v for k,v in info.items() if k not in ("session","relative")})
     if not (job/"plan.json").exists():
-        worker.analyze(job)
+        if admitted and not admitted():
+            return
+        if worker.analyze(job,admitted) is False:
+            return
     t.stage("Checking edit plan", key)
     plan = validate(read(job/"plan.json"), info["duration"])
     series = info.get("label") or episode(source)
     staging = OUT/f".{key}"
     staging.mkdir(exist_ok=True)
+    # Persist only verified clips. A changed plan or editing settings invalidates the checkpoint.
+    checkpoint=job/"render-progress.json"
+    digest=hashlib.sha256((job/"plan.json").read_bytes()).hexdigest()
+    progress=read(checkpoint) if checkpoint.is_file() else {}
+    previous=progress.get("clips",[]) if progress.get("plan")==digest and progress.get("settings")==settings else []
     metadata = []
     for index, c in enumerate(plan, 1):
+        if admitted and not admitted():
+            t.event("Media held at clip boundary",key,completed=len(metadata))
+            return
         c["kind"]=info.get("kind","tv")
         c.update(style=settings["style"], brand=settings["brand"], captions=settings["captions"])
         rendering=time.monotonic()
         t.stage("Rendering", key, clip=index, total=len(plan), start_s=c["start"], end_s=c["end"])
         slug = re.sub(r"[^\w]+", "-", c["title"]).strip("-")
         name = f"{index:02}-{slug}.mp4"
+        if index<=len(previous) and previous[index-1]["file"]==name and (staging/name).is_file():
+            metadata.append(previous[index-1])
+            t.event("Reusing verified clip",key,clip=index)
+            continue
         try:
             render(source, staging/name, c, series, index)
         except (subprocess.CalledProcessError, ValueError) as exc:
@@ -166,20 +197,28 @@ def process(source, key, item=None):
                              file=name,render_s=render_s, title=f"{c['title']} | {series}"[:96],
                              description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
                              start=c["start"], end=c["end"]))
+        write(checkpoint,dict(plan=digest,settings=settings,clips=metadata))
     if identity(source) != key:
         raise ValueError("File changed during render")
     elapsed=round(time.monotonic()-started,2)
     write(staging/"episode.json", dict(source=source.name, media={k:info[k] for k in ("kind","label","origin","priority","date","basis","transcript") if k in info}, session=info.get("session"), clips=metadata,elapsed_s=elapsed))
     staging.rename(final)
+    checkpoint.unlink(missing_ok=True)
     write(job/"done.json", {"clips": len(plan)})
     (job/"speech.flac").unlink(missing_ok=True)
     t.event("Media complete", key, clips=len(plan),elapsed_s=elapsed)
 
 
 def tick(seen):
+    if not media_allowed():
+        return
     for path,key,item in media.queue(INBOX,STATE,seen,EXCHANGE):
         try:
-            process(path,key,item)
+            if not media_allowed():
+                return
+            process(path,key,item,media_allowed)
+            if not media_allowed():
+                return
             if (OUT/key).exists():
                 break
         except Exception as exc:
@@ -187,6 +226,12 @@ def tick(seen):
         finally:
             if t.current.get("job"):
                 t.stage("Idle")
+
+
+def dispatch(seen):
+    pulse.tick(STATE,OUT)
+    if os.getenv("PULSE_ONLY")!="1":
+        tick(seen)
 
 
 if __name__ == "__main__":
@@ -197,8 +242,7 @@ if __name__ == "__main__":
     seen = {}
     while True:
         try:
-            if not pulse.tick(STATE,OUT) and os.getenv("PULSE_ONLY")!="1":
-                tick(seen)
+            dispatch(seen)
         except Exception as exc:
             t.failure("Controller scan failed", exc)
         time.sleep(10)

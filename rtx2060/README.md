@@ -49,6 +49,10 @@ Keep the tunnel open and visit the same localhost address on that computer. The 
 
 New installs use Close and manual YouTube review. No Google credentials are needed to render. Check **System → Editing** for saved preferences. Local output is under /srv/afterframe-solo/finished. The dashboard shows application events under Activity. Docker logs rotate at 10 MB per file with up to five files per service.
 
+## Daily schedule
+
+One Solo controller handles the entire queue. New installs run [Afterframe Pulse](../PULSE.md) at **01:00 Europe/Copenhagen** with a two-hour quality budget. The TV and movie queue waits from midnight until the draft succeeds. Check **Pulse → Production** after upgrading since previously saved hours and switches are retained. For a failed or skipped draft retry from Pulse, or disable the daily switch to allow media processing. Uploads remain manual.
+
 ## Updates and recovery
 
 Wait for the current job to finish and back up /srv/afterframe-solo, including credentials. Run `docker compose up -d --build` to rebuild from main. Set AF_REF in .env to a full commit SHA to pin the application version. If you cloned the repository, `git pull --ff-only` also refreshes this Compose file. If you used a ZIP, replace the Compose and setup files when they change and retain server.local.
