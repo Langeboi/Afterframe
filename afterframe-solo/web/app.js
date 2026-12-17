@@ -196,7 +196,7 @@ function draw(){
    return;
  }
  const body=page==='overview'?metrics()+shelf()+'<div class="grid">'+table(state.jobs.slice(0,6),true)+nodes(true)+'</div>'+journal(true):
- page==='queue'?table(state.jobs.filter(j=>typeMatch(j)&&matching(j)),false):page==='logs'?journal(false):page==='system'?system():library();
+ page==='queue'?(state.settings.pulse.pulseOnly?'':'<section class="panel runPanel">'+mediaControls()+'</section>')+table(state.jobs.filter(j=>typeMatch(j)&&matching(j)),false):page==='logs'?journal(false):page==='system'?system():library();
  if(body!==$('content')._body){
     $('content').innerHTML=body;
     $('content')._body=body;
@@ -261,10 +261,25 @@ document.addEventListener('click',async ev=>{
    $('modal').close();
    if(b.hash&&b.hash===location.hash)route();
  }
+ if(d.mediaRun!==undefined){
+    b.disabled=true;
+    try{
+       state.settings=await post('settings/media-run',{target:d.mediaRun});
+       $('modal').close();
+       draw();
+    }catch(err){dialog('Media queue','<p>'+esc(err.message)+'</p>')}
+    finally{b.disabled=false}
+    return;
+ }
  if(d.episode){
     const j=state.jobs.find(j=>j.key===d.episode);
+    const p=state.settings.pulse;
+    const canStart=!p.pulseOnly&&!state.paused.processing&&!j.active&&j.kind!=='news'&&
+      ['Waiting','Render queued','Ranking queued','Analysis queued'].includes(j.stage);
+    const start=canStart&&p.release!=='all'?'<button class="primary" data-media-run="'+j.key+'" '+
+      (p.release===j.key?'disabled':'')+'>'+icon('play',15)+(p.release===j.key?'Selected':p.hold?'Make Shorts from this video':'Make Shorts next')+'</button>':'';
     dialog(nameOf(j),status(j)+mediaInfo(j)+timing(j)+'<p>Job <code>'+j.key+'</code></p>'+(j.reason?'<pre>'+esc(j.reason)+'</pre>':'')+
-    '<div class="line">'+jobLink(j.key)+(j.retry?'<button data-retry="'+j.key+'">'+icon('refresh')+'Retry video</button>':'')+'</div>'+clips(j,j.clips));
+    '<div class="line">'+start+jobLink(j.key)+(j.retry?'<button data-retry="'+j.key+'">'+icon('refresh')+'Retry video</button>':'')+'</div>'+clips(j,j.clips));
  }
  if(d.event){
     const e=events[+d.event];

@@ -1,6 +1,6 @@
 # Afterframe Solo 0.8 · Manual test build
 
-[Afterframe Pulse](../PULSE.md) runs first at **01:00 Europe/Copenhagen** on new Solo installations. TV and movie Shorts wait for a successful daily draft. Retry skipped or failed drafts in Pulse, or disable daily production for media-only processing. Uploads remain manual.
+[Afterframe Pulse](../PULSE.md) runs first at **01:00 Europe/Copenhagen** on new Solo installations. TV and movie Shorts normally wait for a successful daily draft. During a hold, select a video in **Media queue** or choose **Start all for today**. Use **Retry Pulse** to try another draft. Uploads remain manual.
 
 One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional manual YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. Solo is a separate installation from Afterframe Cluster. Do not have both watch the same inbox or share queue state.
 

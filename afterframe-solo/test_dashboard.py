@@ -157,6 +157,25 @@ class Dashboard(TestCase):
             self.assertEqual(json.loads(z.read("youtube.json"))["tags"],"TV, series")
         self.assertEqual(self.client.get("/export/invalid/1").status_code,404)
 
+    def test_start_media_controls(self):
+        endpoint="/api/settings/media-run"
+        def send(target):
+            return self.client.post(endpoint,json=dict(target=target))
+        with patch.object(d.pulse,"EXCHANGE",d.EXCHANGE):
+            for bad in ("../outside",self.key,True,None):
+                self.assertEqual(send(bad).status_code,400)
+            (d.INBOX/"Example.S02E01.mp4").touch()
+            key=self.state()["jobs"][0]["key"]
+            self.assertEqual(send(key).json()["pulse"]["release"],key)
+            self.assertEqual(send("all").json()["pulse"]["release"],"all")
+            self.assertFalse(send("").json()["pulse"]["release"])
+            (d.EXCHANGE/"processing.pause").touch()
+            self.assertEqual(send("all").status_code,400)
+            (d.EXCHANGE/"processing.pause").unlink()
+            with patch.dict(d.os.environ,PULSE_ONLY="1"):
+                self.assertEqual(send(key).status_code,400)
+            self.assertEqual(self.state()["mode"],"manual")
+
     def test_pulse_controls(self):
         info = self.state()["settings"]["pulse"]
         self.assertTrue(info["config"]["enabled"])

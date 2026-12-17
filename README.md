@@ -1,6 +1,6 @@
 # Afterframe
 
-[Afterframe Pulse](PULSE.md) runs first at **01:00 Europe/Copenhagen** on new Solo installations. TV and movie Shorts wait for a successful daily draft. Retry skipped or failed drafts in Pulse, or disable daily production for media-only processing. Uploads remain manual.
+[Afterframe Pulse](PULSE.md) runs first at **01:00 Europe/Copenhagen** on new Solo installations. TV and movie Shorts normally wait for a successful daily draft. During a hold, select a video in **Media queue** or choose **Start all for today**. Use **Retry Pulse** to try another draft. Uploads remain manual.
 
 Afterframe turns TV episodes and films into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. The Solo test build requires individual approval for every YouTube upload. Cluster starts with uploading off. No Google account is needed to test.
 

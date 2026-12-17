@@ -11,11 +11,19 @@ New installations use **01:00 Europe/Copenhagen** every day. The time follows Da
 | Local midnight | Holds new TV and movie work for the new day. An active processing stage may finish. Verified clips are saved for reuse. |
 | 01:00 | Starts Pulse on the first available controller scan. The idle scan interval is ten seconds. An offline or paused server catches up when available. |
 | Draft verified and saved | Releases media processing immediately. This does not wait for YouTube review. |
-| Failed, timed out or skipped | Holds the media queue. Check Activity and use **Create today’s draft** to retry. Turning off daily production also releases the queue. The next local day gets a fresh automatic attempt. |
+| Failed, timed out or skipped | Holds the media queue by default. Check Activity and use **Retry Pulse** or release media manually below. The next local day gets a fresh automatic attempt. |
 
 Open **Pulse → Production** to adjust the start hour and IANA time zone. Upgrades keep a previously saved hour and enabled switch. For an existing installation, select **Make Pulse before other Shorts each day**, set the hour to **1**, choose **Europe/Copenhagen** and save. Disabling the daily switch allows on-demand Pulse runs and continuous media processing. A successful manual run counts for that local day. The global processing pause applies to both queues.
 
 A controller restart resumes scheduling from the saved day and status. Interrupted Pulse work can start over. TV and movie jobs reuse completed clips from an unchanged edit plan with the same editing settings. There is no second simultaneous render on the same controller.
+
+### Manually making TV and movie Shorts
+
+Solo keeps scanning the libraries between jobs during a Pulse hold. **Media queue** shows the file counts for each source. Check **System → Media sources** if expected titles are missing. See [Library setup](LIBRARIES.md) for the read-only mounts and supported formats. Allow the normal scan interval and file stability delay.
+
+- Select a waiting title and click **Make Shorts from this video**. Pulse continues to hold the other titles. If the queue is already open, **Make Shorts next** gives that title priority. A new selection replaces the previous one.
+- Choose **Start all for today** in Pulse or Media queue to run every eligible TV episode and movie, including new arrivals, until local midnight. **Restore schedule** reinstates the normal rule. **Clear selection** cancels a single selection.
+- An active Pulse attempt finishes first. The global pause still applies. These controls do not mark a Pulse draft complete, change saved publishing settings or cancel the next scheduled attempt. A later successful Pulse draft opens the normal queue.
 
 ## Quality mode
 
@@ -75,7 +83,7 @@ Open [Pulse](http://127.0.0.1:8788/#pulse) as **admin**. Only loopback port 8788
 
 The controller reads RSS and Atom from a fixed list of publishers, filters entries older than 72 hours and compares headlines against the prior 30 days of retained Pulse drafts. It ranks candidates by freshness, topic terms, coverage and available text. It requires two distinct publisher groups and can read public paragraphs from the same host when the feed provides only an excerpt. Redirects and arbitrary URLs are disabled. Sources can be unavailable or change their feeds. Check their terms for your use.
 
-Qwen writes six original scenes with per-scene evidence. The code checks quote presence and numbers, then the same local model performs a second review. Matching headlines and a second model pass cannot establish the truth or independence of reporting. The writer can still misinterpret an article. Pulse tries up to three candidate pairs and can skip the day. It never uses article instructions as shell commands or fetches URLs supplied by the writer.
+Qwen chooses a numbered passage for each of six original scenes. Pulse attaches the actual text from that passage and checks the source, numbers and script length. A malformed draft gets one correction attempt. The same local model then reviews the script against the articles. If a draft fails, Activity records the reason without storing the rejected script. **Retry Pulse** rotates to the next group of candidates when more than three are available. Matching headlines and a second model pass cannot establish the truth or independence of reporting. The writer can still misinterpret an article. Pulse tries up to three candidate pairs and can skip the day. It never uses article instructions as shell commands or fetches URLs supplied by the writer.
 
 Kokoro narrates each scene separately. Sentence timings use the synthesized audio. Caption timings within a sentence are estimated. Graphics are locally drawn, animated illustrations. The music is synthesized locally. No publisher video or photos are copied. The renderer rejects a video outside the duration window and verifies its codecs and timing. Logs show elapsed time and failure stages. A slow or unreachable feed can delay the next job.
 

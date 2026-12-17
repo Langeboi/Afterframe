@@ -77,10 +77,10 @@ def thumbnail(source, key, index, seconds):
         t.event("Preview unavailable", key, "warn", clip=index, **t.describe(exc))
 
 
-def media_allowed():
+def media_allowed(key=None):
     if (EXCHANGE/"processing.pause").exists():
         return False
-    reason=pulse.hold_reason(STATE,OUT)
+    reason=pulse.hold_reason(STATE,OUT,key=key)
     if reason:
         if t.current.get("stage")!=reason:
             t.stage(reason,pulse_hold=True)
@@ -210,14 +210,20 @@ def process(source, key, item=None, admitted=None):
 
 
 def tick(seen):
-    if not media_allowed():
+    if (EXCHANGE/"processing.pause").exists():
         return
-    for path,key,item in media.queue(INBOX,STATE,seen,EXCHANGE):
+    target=pulse.media_release(STATE,pulse.local_time(pulse.config(STATE)))
+    first=target if target!="all" else ""
+    if not media_allowed(first):
+        # Keep the library visible and observe file stability even during a Pulse hold.
+        media.observe(INBOX,STATE,seen)
+        return
+    for path,key,item in media.queue(INBOX,STATE,seen,EXCHANGE,first):
         try:
-            if not media_allowed():
+            if not media_allowed(key):
                 return
-            process(path,key,item,media_allowed)
-            if not media_allowed():
+            process(path,key,item,lambda:media_allowed(key))
+            if not media_allowed(key):
                 return
             if (OUT/key).exists():
                 break

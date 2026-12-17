@@ -1,5 +1,26 @@
 'use strict';
 
+function mediaControls(){
+ const p=state.settings.pulse;
+ if(p.pulseOnly)return '';
+ const release=p.release,all=release==='all',selected=release&&!all;
+ const paused=state.paused.processing;
+ const current=selected&&state.jobs.find(j=>j.key===release);
+ const busy=p.queued||p.last.stage==='Running';
+ const note=selected?'Selected for the next available slot · '+(current?nameOf(current):'Waiting for source'):
+   all?'TV and movie Shorts are enabled until midnight in '+p.config.zone+'.':
+   p.hold?'Choose one video in Media queue or start all eligible TV and movies for today.':
+   'Eligible videos run automatically. Select a title in Media queue to make it next.';
+ return '<div class="mediaRun"><strong>TV &amp; movie Shorts</strong><p>'+esc(note)+'</p>'+
+   (paused?'<small>Resume processing to start.</small>':busy?'<small>Media waits for the current Pulse attempt to finish.</small>':'')+
+   '<div class="line">'+(p.hold?'<button class="primary" data-media-run="all" '+(paused?'disabled':'')+'>'+icon('play',15)+'Start all for today</button>':'')+
+   (release?'<button data-media-run="">'+(all?'Restore schedule':'Clear selection')+'</button>':'')+
+   (page==='pulse'?link('queue','Media queue'):'')+'</div>'+
+   (page==='queue'?'<div class="sourceCounts">'+(state.sources||[]).map(r=>
+     pill(originName(r.origin)+' · '+(r.errors?'Read error':fmt(r.count)+' files'),r.errors?'bad':r.count?'good':'')).join('')+
+     link('system','Check sources')+'</div><small>Library folders include subfolders. The inbox takes files at the top level. Newly detected files wait for copying to finish.</small>':'')+'</div>';
+}
+
 function drawPulse(){
  const p=state.settings.pulse;
  const c=p.config;
@@ -62,11 +83,11 @@ function drawPulse(){
  const schedule=c.enabled?'Daily at '+String(c.hour).padStart(2,'0')+':00 '+esc(c.zone):'On demand';
  $('edition').innerHTML='<div class="pulseBanner"><div>'+icon('pulse',29)+' '+esc(c.brand)+'</div><strong>'+esc(label)+'</strong><span>'+schedule+' · Manual publishing</span></div>'+
    '<div class="fields"><p>'+esc(s.note||'Create a narrated tech Short with six illustrated scenes. Each draft includes links to its sources.')+'</p>'+
-   (!p.pulseOnly&&c.enabled?'<p>'+ (p.hold?esc(p.hold)+'. TV and movie Shorts are on hold until the draft succeeds.':'Pulse is complete. TV and movie Shorts can run.')+'</p>':'')+
+   (s.stage==='Skipped'?link('logs','View activity'):'')+
    (running&&job.take?'<small>Scene '+Number(job.scene)+' of 6 · Take '+Number(job.take)+' of '+Number(job.takes)+'</small>':'')+
    '<div class="between">'+pill(s.model||'Local AI',s.stage==='Failed'?'bad':'good')+
-   '<button class="primary" id="runPulse" '+(canRun?'':'disabled')+'>'+(p.done?'Created today':busy?'In queue':'Create today’s draft')+'</button></div>'+
-   '<output id="runMessage" role="status"></output></div>';
+   '<button class="primary" id="runPulse" '+(canRun?'':'disabled')+'>'+(p.done?'Created today':busy?'In queue':['Skipped','Failed'].includes(s.stage)?'Retry Pulse':'Create today’s draft')+'</button></div>'+
+   '<output id="runMessage" role="status"></output></div>'+mediaControls();
  $('runPulse').onclick=async ev=>{
    ev.currentTarget.disabled=true;
    try{state.settings=await post('settings/pulse-run');drawPulse()}

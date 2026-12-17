@@ -50,6 +50,36 @@ class Media(unittest.TestCase):
         if hasattr(worker,"SETTINGS"):
             self.enterContext(patch.dict(worker.SETTINGS,clear=True))
 
+    def test_one_manual_title_during_pulse_hold(self):
+        write(c.STATE/"pulse-settings.json",c.pulse.defaults())
+        self.enterContext(patch.object(c.pulse,"EXCHANGE",c.EXCHANGE))
+        movie=self.movies/"Latest (2025).mp4"
+        episode=self.tv/"Show.S01E01.mp4"
+        for path in (movie,episode):
+            path.touch()
+        seen={}
+        with patch.object(c,"process") as process:
+            c.tick(seen)
+            process.assert_not_called()
+            self.assertEqual(len(seen),2)
+            chosen=c.identity(episode)
+            c.pulse.release_media(c.STATE,c.OUT,chosen)
+            (c.EXCHANGE/"processing.pause").touch()
+            c.tick(seen)
+            process.assert_not_called()
+            (c.EXCHANGE/"processing.pause").unlink()
+            c.tick(seen)
+            process.assert_called_once()
+            self.assertEqual(process.call_args.args[1],chosen)
+            (c.EXCHANGE/chosen).mkdir()
+            write(c.EXCHANGE/chosen/"done.json",{})
+            c.tick(seen)
+            process.assert_called_once()
+            self.assertFalse(c.pulse.status(c.STATE,c.OUT)["release"])
+            c.pulse.release_media(c.STATE,c.OUT,"all")
+            c.tick(seen)
+            self.assertEqual(process.call_args.args[0],movie)
+
     def test_priority_and_identity(self):
         for folder in ["A/Season 1","B/Season 1"]:
             base=self.tv/folder

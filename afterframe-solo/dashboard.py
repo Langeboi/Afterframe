@@ -262,6 +262,16 @@ def mutate(params,data):
             t.event("Pulse settings saved")
         elif op=="pulse-run":
             pulse.request(STATE,OUT)
+        elif op=="media-run":
+            target=data.get("target")
+            if target not in ("all",""):
+                if not isinstance(target,str) or not KEY.fullmatch(target):
+                    raise prefs.Invalid("Choose a video from the media queue.")
+                if (target not in media.catalog(INBOX,STATE)["items"] or (OUT/target).exists()
+                        or (EXCHANGE/target/"done.json").exists() or (STATE/f"{target}.error.json").exists()
+                        or (EXCHANGE/target/"analysis-error.json").exists()):
+                    raise prefs.Invalid("Choose an available, unfinished video. Retry failed videos first.")
+            pulse.release_media(STATE,OUT,target)
         elif op=="autopilot":
             if data.get("enabled") is False:
                 autopilot.disable(STATE)

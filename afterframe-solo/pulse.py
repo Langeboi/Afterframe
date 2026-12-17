@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import signal
+import re
 import hashlib
 import os
 from pathlib import Path
@@ -76,12 +77,45 @@ def completed(state,out,date):
     return last.get("date")==date and last.get("stage")=="Ready"
 
 
-def hold_reason(state,out,now=None):
+def media_release(state,when):
+    # Expire the exception at local midnight without altering the daily schedule.
+    release=preferences.stored(state/"media-release.json",{})
+    target=release.get("target","")
+    if release.get("date")!=when.date().isoformat():
+        return ""
+    if target=="all":
+        return target
+    if (re.fullmatch("[a-f0-9]{20}",target) and not (state/f"{target}.error.json").exists()
+            and not (EXCHANGE/target/"done.json").exists()
+            and not (EXCHANGE/target/"analysis-error.json").exists()):
+        return target
+    return ""
+
+
+def release_media(state,out,target):
+    if os.getenv("PULSE_ONLY")=="1":
+        raise preferences.Invalid("This station only produces Pulse.")
+    when=local_time(config(state))
+    if target and (EXCHANGE/"processing.pause").exists():
+        raise preferences.Invalid("Resume processing first.")
+    if target and target!="all" and not re.fullmatch("[a-f0-9]{20}",target):
+        raise preferences.Invalid("Choose a video from the queue.")
+    if target=="all" and not hold_reason(state,out,when,include_release=False):
+        raise preferences.Invalid("The media queue is already open.")
+    write(state/"media-release.json",dict(date=when.date().isoformat(),target=target))
+    log.event("Media queue override changed",target=target or "schedule",date=when.date().isoformat())
+
+
+def hold_reason(state,out,now=None,*,include_release=True,key=None):
     settings=config(state)
     when=local_time(settings,now)
     date=when.date().isoformat()
     if not settings["enabled"] or completed(state,out,date):
         return ""
+    if include_release:
+        target=media_release(state,when)
+        if target and target in ("all",key):
+            return ""
     if (state/"pulse-request.json").is_file():
         return "Waiting for the requested Pulse draft"
     last=preferences.stored(state/"pulse-status.json",{})
@@ -98,7 +132,7 @@ def status(state,out):
     date=when.date().isoformat()
     last=preferences.stored(state/"pulse-status.json",{})
     queued=(state/"pulse-request.json").is_file()
-    return dict(config=settings,publishers=list(news.FEEDS),voices=video.VOICES,
+    return dict(release=media_release(state,when),config=settings,publishers=list(news.FEEDS),voices=video.VOICES,
                 queued=queued,last=last,done=completed(state,out,date),hold=hold_reason(state,out,when),
                 pulseOnly=os.getenv("PULSE_ONLY")=="1")
 
@@ -199,16 +233,17 @@ def tick(state,out,now=None):
         return False
     if settings["model"]=="auto":
         settings["model"]="qwen2.5:7b" if resources.live().get("gpu_free",0)>=8000 else "qwen2.5:3b"
+    retry=last.get("retry",0)+int(manual and not recovering) if last.get("date")==date else 0
     def record(stage,note,**extra):
         write(state/"pulse-status.json",dict(date=date,stage=stage,note=note,key=key,ts=time.time(),
-                                              model=settings["model"],**extra))
+                                              model=settings["model"],retry=retry,**extra))
     started=time.monotonic()
     record("Running","Preparing today’s story.",quality=settings["quality"])
     log.event("Pulse production started",key,date=date,zone=settings["zone"],manual=manual,
               quality=settings["quality"],budget_s=14400 if settings["quality"] else None)
     try:
         with production_window(14400 if settings["quality"] else 0):
-            story,pair=news.research(settings,history(out))
+            story,pair=news.research(dict(settings,retry=retry),history(out))
             sources,timings=publish_local(out,state,key,date,settings,story,pair,started)
         check=[]
         for i,b in enumerate(story["beats"],1):

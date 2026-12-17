@@ -217,3 +217,11 @@ dialog.wide{width:min(980px,95vw)}
 #pulseDesk .link svg{flex-shrink:0}
 #runMessage:empty{display:none}
 @media(max-width:720px){nav a{min-width:0;padding-inline:0}nav a .short{font-size:9px}}
+
+.runPanel{margin-bottom:18px}
+.mediaRun{display:grid;gap:10px;padding:18px 22px;min-width:0}
+#edition .mediaRun{border-top:1px solid var(--line)}
+.mediaRun p{font-size:13px;overflow-wrap:anywhere;line-height:1.55}
+.mediaRun .line{flex-wrap:wrap}
+.mediaRun .line:empty{display:none}
+.sourceCounts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}

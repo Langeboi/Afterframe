@@ -25,6 +25,16 @@ def storyboard():
         for i,art in enumerate(video.ART[:6])])
 
 
+def writer_output(pair=PAIR):
+    draft=storyboard()
+    _,options=news.evidence_options(pair)
+    for beat in draft["beats"]:
+        source=beat.pop("source")
+        beat.pop("quote")
+        beat["passage"]=next(n for n,(index,_) in options.items() if index==source)
+    return draft
+
+
 class Pulse(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
@@ -66,7 +76,7 @@ class Pulse(unittest.TestCase):
             plan["beats"][0][field]=value
             with self.assertRaises(news.Skip):
                 news.validate(plan,PAIR)
-        with patch.object(news,"ask",side_effect=[storyboard(),{"same_event":False}]),self.assertRaises(news.Skip):
+        with patch.object(news,"ask",side_effect=[writer_output(),{"same_event":False}]),self.assertRaises(news.Skip):
             news.write_story("local",PAIR)
 
     def test_manual_schedule_and_storage(self):
@@ -138,12 +148,48 @@ class Illustrations(unittest.TestCase):
             self.assertEqual(images.illustrate("Title",plan["beats"]),{})
 
 class Research(unittest.TestCase):
+    def test_retry_uses_passage_ids_and_preserves_grounding(self):
+        broken=writer_output()
+        broken["beats"][0]["passage"]=123456
+        def respond(model,prompt,payload,schema):
+            if "beats" in schema["required"]:
+                self.assertIn("passage",schema["properties"]["beats"]["items"]["required"])
+                if "Revise carefully" in prompt:
+                    self.assertIn("Scene 1 needs a valid passage",prompt)
+                    return writer_output()
+                return broken
+            return dict.fromkeys(schema["required"],True)
+        with patch.object(news,"ask",side_effect=respond) as ask:
+            result=news.write_story("local",PAIR,"Explain how it works.")
+            self.assertEqual(ask.call_count,3)
+            for beat in result["beats"]:
+                self.assertIn(beat["quote"],PAIR[beat["source"]-1]["text"])
+        bad=writer_output()
+        bad["beats"][0]["line"]+=" Save 98%."
+        with patch.object(news,"ask",side_effect=[bad,writer_output() | {"title":"Only 45 dollars"}]):
+            with self.assertRaisesRegex(news.Skip,"Title includes a number"):
+                news.write_story("local",PAIR,"Explain how it works.")
+
+    def test_activity_explains_rejection_and_retry_changes_candidates(self):
+        pairs=[[dict(x,title=f"Development {i}",text=x["text"]*30) for x in PAIR] for i in range(5)]
+        def answer(model,prompt,payload,schema):
+            if "beats" in schema["required"]:
+                return writer_output([dict(x,text=x["text"]*30) for x in PAIR])
+            return dict(dict.fromkeys(schema["required"],True),explains_mechanism=False)
+        settings=dict(pulse.defaults(),model="local",retry=1)
+        with patch.object(news,"collect",return_value=pairs),patch.object(news,"load_model"),patch.object(
+                news,"ollama"),patch.object(news,"ask",side_effect=answer) as writer,patch.object(news.log,"event") as events:
+            with self.assertRaisesRegex(news.Skip,"did not explain how"):
+                news.research(settings,[])
+            self.assertEqual(writer.call_args_list[0].args[2][0]["headline"],"Development 3")
+            self.assertTrue(any("did not explain" in call.kwargs.get("reason","") for call in events.call_args_list))
+
     def test_writer_and_review_protocol(self):
         feeds=list(news.FEEDS)[:2]
         pair=[dict(x,text=x["text"]*8) for x in PAIR]
         import json
         replies=[{"models":[{"name":"qwen2.5:3b"}]},
-                 {"message":{"content":json.dumps(storyboard())}},
+                 {"message":{"content":json.dumps(writer_output(pair))}},
                  {"message":{"content":json.dumps(dict.fromkeys(news.REVIEW["required"],True))}},{}]
         with patch.object(news,"collect",return_value=[pair]),patch.object(news,"ollama",side_effect=replies) as api:
             draft,references=news.research(dict(feeds=feeds,model="qwen2.5:3b"),[])
@@ -296,6 +342,29 @@ class DailyQueue(unittest.TestCase):
         self.assertEqual(self.research.call_count,4)
         self.queue.assert_called_once()
 
+    def test_manual_release_expires_without_marking_pulse_complete(self):
+        self.now=NOW
+        self.research.side_effect=news.Skip("Missing evidence")
+        self.c.dispatch({})
+        self.queue.assert_not_called()
+        pulse.release_media(self.s,self.o,"all")
+        self.c.dispatch({})
+        self.queue.assert_called_once()
+        info=pulse.status(self.s,self.o)
+        self.assertFalse(info["hold"])
+        self.assertFalse(info["done"])
+        self.assertEqual(info["last"]["stage"],"Skipped")
+        self.assertTrue(info["config"]["enabled"])
+        pulse.request(self.s,self.o)
+        self.c.dispatch({})
+        self.assertEqual(self.research.call_args.args[0]["retry"],1)
+        self.now=NOW.replace(hour=23)
+        self.assertTrue(pulse.hold_reason(self.s,self.o))
+        self.assertFalse(pulse.status(self.s,self.o)["release"])
+        self.now=NOW.replace(day=2,hour=1)
+        self.c.dispatch({})
+        self.assertEqual(self.research.call_args.args[0]["retry"],0)
+
     def test_time_zones(self):
         with self.assertRaises(preferences.Invalid):
             pulse.validate(dict(pulse.defaults(),zone="../UTC"))
@@ -438,6 +507,14 @@ class Cinematic(unittest.TestCase):
 
 
 class TechnicalReporting(unittest.TestCase):
+    def test_exclude_unrelated_headlines_and_navigation(self):
+        headlines=["Scientists use AI to study proteins","Google lets schools use AI to search"]
+        items=[dict(x,title=title) for x,title in zip(PAIR,headlines)]
+        self.assertFalse(news.candidates(items,[],NOW.timestamp(),quality=True))
+        html=f"<p>Menu and newsletter</p><article><p>{ARTICLE}</p></article><p>More news</p>"
+        self.assertEqual(news.plain(html,True),ARTICLE)
+        self.assertEqual(news.plain(f"<p>Latest</p><p>Topics</p><p>{ARTICLE}</p>",True),ARTICLE)
+
     def test_select_technical_evidence(self):
         story="A lab measured latency and memory bandwidth. The design requires new processors."
         article="A product arrived today. "*27+story
@@ -459,7 +536,7 @@ class TechnicalReporting(unittest.TestCase):
 
     def test_editor_rejects_generic_pitches(self):
         shallow=dict.fromkeys(news.REVIEW["required"],True)
-        with patch.object(news,"ask",side_effect=[storyboard(),shallow]) as writer,self.assertRaises(news.Skip):
+        with patch.object(news,"ask",side_effect=[writer_output(),shallow]) as writer,self.assertRaises(news.Skip):
             news.write_story("local",PAIR,"Lead with the result.")
         self.assertIn("explains_mechanism",writer.call_args.args[-1]["required"])
 

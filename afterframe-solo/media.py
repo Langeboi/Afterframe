@@ -194,7 +194,7 @@ def catalog(inbox,state,refresh=False):
     return index
 
 
-def queue(inbox,state,seen,exchange):
+def observe(inbox,state,seen):
     index=catalog(inbox,state,True)["items"]
     now=time.monotonic()
     for key in list(seen):
@@ -206,8 +206,14 @@ def queue(inbox,state,seen,exchange):
             if not (state/f"{key}.json").exists():
                 t.event("Inbox file detected",key,kind=info["kind"],origin=info["origin"],
                         date=info["date"],basis=info["basis"])
+    return index
+
+
+def queue(inbox,state,seen,exchange,first=""):
+    index=observe(inbox,state,seen)
+    now=time.monotonic()
     sources=roots(inbox)
-    for key in sorted(index,key=lambda k:(index[k]["priority"],k),reverse=True):
+    for key in sorted(index,key=lambda k:(k==first,index[k]["priority"],k),reverse=True):
         if (exchange/"processing.pause").exists():
             return
         if now-seen[key]<int(os.getenv("SETTLE_SECONDS","90")):

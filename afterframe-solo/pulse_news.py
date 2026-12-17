@@ -42,29 +42,56 @@ class Text(HTMLParser):
     def __init__(self, article=False):
         super().__init__()
         self.article=article
-        self.hidden=self.p=0
+        self.hidden=self.in_article=0
+        self.paragraph=None
         self.parts=[]
+        self.body=[]
 
     def handle_starttag(self,tag,attrs):
         if tag in ("script","style","nav","footer","aside"):
             self.hidden+=1
-        if tag=="p":
-            self.p=1
+        if tag=="article":
+            self.in_article+=1
+        if tag=="p" and self.article:
+            self.finish_paragraph()
+            self.paragraph=[]
 
     def handle_endtag(self,tag):
         if tag in ("script","style","nav","footer","aside"):
             self.hidden=max(0,self.hidden-1)
-        if tag=="p":
-            self.p=0
+        if tag in ("p","article"):
+            self.finish_paragraph()
+        if tag=="article":
+            self.in_article=max(0,self.in_article-1)
+
+    def finish_paragraph(self):
+        if self.paragraph is None:
+            return
+        text=" ".join(self.paragraph).strip()
+        self.paragraph=None
+        # Some sites put each navigation link in a separate paragraph.
+        if len(text.split())>=5 or text.endswith((".","?","!")):
+            self.parts.append(text)
+            if self.in_article:
+                self.body.append(text)
 
     def handle_data(self,data):
-        if not self.hidden and (self.p or not self.article):
-            self.parts.append(data)
+        if not self.hidden:
+            if not self.article:
+                self.parts.append(data)
+            elif self.paragraph is not None:
+                self.paragraph.append(data)
 
 
 def plain(source, article=False):
     parser=Text(article)
     parser.feed(source)
+    parser.close()
+    parser.finish_paragraph()
+    if article:
+        body=clean(" ".join(parser.body),8000)
+        if len(body)>=140:
+            return body
     return clean(" ".join(parser.parts),8000)
 
 
@@ -135,7 +162,10 @@ def related(a,b):
 PRIMARY={"Google","Microsoft","NVIDIA","MIT News","NVIDIA Developer","Google Research","Cloudflare"}
 PARENTS={"NVIDIA Developer":"NVIDIA","Google Research":"Google"}
 GENERIC={"ai","google","nvidia","amd","openai","microsoft","apple","tech","model","models",
-         "software","intel","first","launches","launch","announces","company","says","data"}
+         "software","intel","first","launches","launch","announces","company","says","data",
+         "to","on","by","in","at","of","as","if","an","no","so","it","its","has","had","is",
+         "do","we","or","be","up","out","off","get","use","can","was","now","new","more",
+         "make","makes","over","into","let","lets","need","all","us","our","next","will"}
 MECHANISM=re.compile(r"\b(architectures?|algorithms?|inference|semiconductor|processors?|cache|"
     r"training|transformers?|quantization|interconnects?|bandwidth|manufacturing|attention|"
     r"photonic\w*|quantum|transistors?|lithography|memory|storage|compression|networking|"
@@ -253,10 +283,48 @@ def schema(**fields):
 
 
 STRING={"type":"string"}
-BEAT=schema(kicker=STRING,label=STRING,art=dict(type="string",enum=list(ART)),line=STRING,
-            steps=dict(type="array",items=STRING,maxItems=3),
-            source=dict(type="integer",enum=[1,2]),quote=STRING)
-PLAN=schema(title=STRING,description=STRING,beats=dict(type="array",items=BEAT,minItems=6,maxItems=6))
+def evidence_options(pair):
+    """Number contiguous passages. The writer selects a citation without retyping it."""
+    material=[]
+    options={}
+    for source,item in enumerate(pair,1):
+        excerpts=[]
+        for sentence in re.split(r"(?<=[.!?])\s+",item["text"]):
+            words=sentence.split()
+            while words:
+                count=min(32,len(words))
+                while count and len(" ".join(words[:count]))>220:
+                    count-=1
+                excerpt=" ".join(words[:count])
+                words=words[max(1,count):]
+                if count<5 or len(excerpt)<12:
+                    continue
+                number=len(options)+1
+                options[number]=(source,excerpt)
+                excerpts.append(dict(id=number,text=excerpt))
+        if excerpts:
+            material.append(dict(publisher=item["name"],headline=item["title"],passages=excerpts))
+    if len(material)<2:
+        raise Skip("Too few readable passages from distinct publishers.")
+    return material,options
+
+
+def storyboard_schema(options):
+    beat=schema(passage=dict(type="integer",enum=list(options)),line=STRING,
+                kicker=STRING,label=STRING,art=dict(type="string",enum=list(ART)),
+                steps=dict(type="array",items=STRING,maxItems=3))
+    return schema(title=STRING,description=STRING,beats=dict(type="array",items=beat,minItems=6,maxItems=6))
+
+
+def attach_evidence(plan,options):
+    for i,beat in enumerate(plan["beats"],1):
+        number=beat.pop("passage")
+        if type(number)!=int or number not in options:
+            raise Skip(f"Scene {i} needs a valid passage ID.")
+        beat["source"],beat["quote"]=options[number]
+    return plan
+
+
 REVIEW=schema(same_event={"type":"boolean"},all_supported={"type":"boolean"},no_contradictions={"type":"boolean"})
 
 
@@ -272,16 +340,20 @@ def validate(plan,pair):
     if not isinstance(plan,dict) or not isinstance(plan.get("beats"),list) or len(plan["beats"])!=6:
         raise Skip("The storyboard needs six scenes.")
     combined=" ".join(x["title"]+" "+x["text"] for x in pair)
-    def check(field,limit,evidence):
+    def check(field,limit,evidence,name):
         value=clean(field,limit+1)
-        if (not value or len(value)>limit or re.search(r"https?://|www\.",value,re.I)
-                or not set(re.findall(r"\d+(?:[.,]\d+)*%?",value))<=set(re.findall(r"\d+(?:[.,]\d+)*%?",evidence))):
-            raise Skip("A line was too long or contained unsupported numbers or links.")
+        if not value or len(value)>limit:
+            raise Skip(f"{name} must contain 1 to {limit} characters.")
+        if re.search(r"https?://|www\.",value,re.I):
+            raise Skip(f"Remove links from {name}.")
+        numbers=r"\d+(?:[.,]\d+)*%?"
+        if not set(re.findall(numbers,value))<=set(re.findall(numbers,evidence)):
+            raise Skip(f"{name} includes a number absent from its source.")
         return value
-    plan["title"]=check(plan["title"],96,combined)
-    plan["description"]=check(plan["description"],380,combined)
+    plan["title"]=check(plan["title"],96,combined,"Title")
+    plan["description"]=check(plan["description"],380,combined,"Description")
     used=set()
-    for b in plan["beats"]:
+    for i,b in enumerate(plan["beats"],1):
         if b.get("art") not in ART or type(b.get("source"))!=int or not 1<=b["source"]<=len(pair):
             raise Skip("Invalid scene or publisher reference.")
         used.add(publisher(pair[b["source"]-1]["name"]))
@@ -290,26 +362,27 @@ def validate(plan,pair):
         b["quote"]=clean(b["quote"],220)
         if len(b["quote"])<12 or b["quote"].casefold() not in evidence.casefold():
             raise Skip("A supporting passage was missing from its article.")
-        b["line"]=check(b["line"],205,evidence)
-        b["kicker"]=check(b["kicker"],36,evidence)
-        b["label"]=check(b["label"],25,evidence)
+        b["line"]=check(b["line"],205,evidence,f"Scene {i} line")
+        b["kicker"]=check(b["kicker"],36,evidence,f"Scene {i} kicker")
+        b["label"]=check(b["label"],25,evidence,f"Scene {i} label")
         b["steps"]=ordered_steps(b["line"],b.get("steps"))
         b["explanation"]=explanation(b)
         b["publishers"]=[source["name"]]
         if len(b["line"].split())<6 or any(len(w)>32 for w in b["line"].split()):
             raise Skip("A narration line needs rewriting.")
     total=sum(len(b["line"].split()) for b in plan["beats"])
-    if len(used)<2 or not 95<=total<=145:
-        raise Skip("The script must draw on at least two sources and fit the runtime.")
+    if len(used)<2:
+        raise Skip("Use passage IDs from at least two different publishers.")
+    if not 95<=total<=145:
+        raise Skip(f"The script has {total} words. Aim for 110 to 125 words across six scenes.")
     pulse_parts.direct(plan["beats"])
     pulse_motion.plan(plan["beats"])
     return plan
 
 
 def write_story(model,pair,angle=""):
-    material=[dict(id=i,headline=x["title"],article=x["text"]) for i,x in enumerate(pair,1)]
-    beat=schema(**{**BEAT["properties"],"source":dict(type="integer",enum=list(range(1,len(pair)+1)))})
-    output=schema(**{**PLAN["properties"],"beats":dict(PLAN["properties"]["beats"],items=beat)})
+    material,options=evidence_options(pair)
+    output=storyboard_schema(options)
     prompt="""Cover a single shared news event. Create a short title, one-sentence description and six scenes.
 Write for one listener. Aim for 110–125 spoken words total. Vary scene lengths within 10–26 words.
 Mix short sentences with longer explanations. Vary sentence openings and everyday verbs.
@@ -329,8 +402,9 @@ When helpful, use one clear analogy. Memory can be warehouse shelves, bandwidth 
 traffic, and parallel processing can be workers completing independent tasks. Name the analogy
 in the narration. Don't give invented figures or imply a speedup the sources did not report.
 Where it fits the story, return to the opening component at the end.
-Use at least two of the supplied publishers across the story. Cite each beat with its source number and an EXACT 5–12 word contiguous quote from that article.
-Keep the quote separate from narration. Attribute forecasts and company claims. No invented numbers, quotations, links or advice."""
+For each scene choose the integer passage ID that supports its claims. Use at least two different
+publishers across the six scenes. Do not speak passage IDs. Keep digits exactly as in the source.
+Use at most 96 characters for the title, 380 for the description and 205 per narration line. Attribute forecasts and company claims. No invented numbers, quotations, links or advice."""
     if angle:
         prompt+="""
 Report the actual new result. Avoid generic tutorials, product lists and buying advice.
@@ -339,15 +413,22 @@ and practical consequence. Explain one causal chain in everyday language. Name a
 choice and how it changes the outcome. Give the relevant test conditions if reporting a measurement.
 If numbers are absent, explain the documented behavior. Never invent a comparison or caveat.
 Define an unfamiliar term before relying on it. Write for the ear. """+angle
-    for attempt in range(1 if angle else 2):
+    for attempt in range(2):
         try:
-            plan=validate(ask(model,prompt,material,output),pair)
+            plan=attach_evidence(ask(model,prompt,material,output),options)
+            validate(plan,pair)
             break
         except (Skip,KeyError,ValueError,TypeError,AttributeError) as exc:
-            if attempt or angle:
-                raise Skip("Writer could not produce a grounded, timed storyboard.") from exc
-            prompt+=" Revise carefully. "+(str(exc) if isinstance(exc,Skip) else "Ensure valid JSON.")
-    return audit(model,material,plan,bool(angle))
+            reason=str(exc) if isinstance(exc,Skip) else "The writer returned an incomplete storyboard."
+            if attempt:
+                raise Skip(reason) from exc
+            log.event("Retrying Pulse storyboard",level="warn",reason=reason)
+            prompt+=" Revise carefully. "+reason
+    return audit(model,review_material(pair),plan,bool(angle))
+
+
+def review_material(pair):
+    return [dict(id=i,headline=x["title"],article=x["text"]) for i,x in enumerate(pair,1)]
 
 
 def audit(model,material,plan,quality,original=None):
@@ -368,11 +449,23 @@ Metaphors are acceptable only if clearly illustrative and consistent with the fa
 qualifiers and technical distinctions in each scene, and a more natural reading with less repetition.
 Reject ambiguous pronouns and strained synonyms."""
     verdict=ask(model,"""Audit independently. Reject different events even if companies overlap.
-Check narration, headings, title, description and the meaning of any explanatory diagrams and steps against the articles. Reject unsupported claims,
+Check each scene against its cited passage and article. Check narration, headings, title, description and
+the meaning of any explanatory diagrams and steps against the articles. Reject unsupported claims,
 contradictions, speculative details stated as facts, or misleading use of numbers."""+criteria,
         payload,checks)
-    if not all(verdict.get(k) is True for k in checks["required"]):
-        raise Skip("The editorial check flagged a claim or mismatched sources.")
+    reasons={"same_event":"The articles describe different events.",
+             "all_supported":"A claim lacks support in its cited article.",
+             "no_contradictions":"The review found contradictory claims.",
+             "specific_change":"The script did not identify a specific change.",
+             "explains_mechanism":"The script did not explain how the change works.",
+             "evidence_in_context":"The script lacked evidence or relevant limits.",
+             "meaning_preserved":"The edit changed the meaning.",
+             "more_natural":"The edit did not improve the narration."}
+    for key in checks["required"]:
+        if not isinstance(verdict,dict) or type(verdict.get(key))!=bool:
+            raise Skip("The local writer returned an incomplete editorial review.")
+        if not verdict[key]:
+            raise Skip(reasons[key])
     return plan
 
 
@@ -426,7 +519,7 @@ technical terms even when repeated. Keep each scene's step phrases in order. Kee
         remaining=repetitions(edited)
         if sum(remaining.values())>=sum(repeats.values()):
             raise Skip("The edit did not reduce repetition.")
-        material=[dict(id=i,headline=x["title"],article=x["text"]) for i,x in enumerate(articles,1)]
+        material=review_material(articles)
         audit(model,material,copy,True,original=lines)
     except (Skip,KeyError,ValueError,TypeError,AttributeError,OSError) as exc:
         log.event("Keeping reviewed Pulse wording",reason=str(exc) if isinstance(exc,Skip) else type(exc).__name__)
@@ -439,18 +532,22 @@ def editorial(model,sources):
     # Bound total evidence so the writer and critic see the same material.
     articles=[dict(x,text=passage(x["text"],5600//len(sources))) for x in sources]
     drafts=[]
+    rejected=[]
     for angle in ("Lead with the engineering bottleneck.", "Explain how the design differs from the earlier approach.",
                   "Open with a concrete result and trace its cause."):
         log.stage("Writing and checking Pulse",model=model,sources=len(articles),angle=angle)
         try:
-            draft=write_story(model,articles,angle)
-        except (Skip,ValueError,TypeError,AttributeError,KeyError):
-            log.event("Pulse draft declined",level="warn",angle=angle)
+            feedback=" Address the previous review. "+rejected[-1] if rejected else ""
+            draft=write_story(model,articles,angle+feedback)
+        except (Skip,ValueError,TypeError,AttributeError,KeyError) as exc:
+            reason=str(exc) if isinstance(exc,Skip) else "The local writer returned invalid review data."
+            rejected.append(reason)
+            log.event("Pulse draft declined",level="warn",angle=angle,reason=reason)
             continue
         if not any(draft["beats"]==d["beats"] for d in drafts):
             drafts.append(draft)
     if not drafts:
-        raise Skip("No candidate script passed the editorial checks.")
+        raise Skip(Counter(rejected).most_common(1)[0][0])
     choice=1
     if len(drafts)>1:
         log.stage("Comparing Pulse scripts",drafts=len(drafts))
@@ -475,16 +572,27 @@ def research(settings,history):
     quality=settings.get("quality",False)
     pairs=collect(settings["feeds"],history,now,quality)
     model=settings["model"]
+    # On a same-day retry, rotate to the next group rather than repeating the same three stories.
+    offset=(settings.get("retry",0)*3)%len(pairs)
+    candidates_to_try=(pairs[offset:]+pairs[:offset])[:3]
+    rejected=[]
     load_model(model)
     try:
-        for pair in pairs[:3]:
+        for group in candidates_to_try:
+            pair=[dict(item) for item in group]
+            publishers=[item["name"] for item in pair]
             try:
                 enrich(pair,quality)
                 log.stage("Writing and checking Pulse",model=model)
                 return (editorial(model,pair) if quality else write_story(model,pair)),pair
-            except Skip as exc:
-                log.event("Pulse candidate declined",level="warn",reason=str(exc))
-        raise Skip("No story passed the editorial checks. See Activity for details.")
+            except (Skip,json.JSONDecodeError) as exc:
+                reason=str(exc) if isinstance(exc,Skip) else "The local writer returned invalid review data."
+                rejected.append(reason)
+                log.event("Pulse candidate declined",level="warn",publishers=publishers,reason=reason)
+        reason=Counter(rejected).most_common(1)[0][0]
+        count=len(rejected)
+        noun="story" if count==1 else "stories"
+        raise Skip(f"Skipped {count} {noun}. {reason} See Activity for each result.")
     finally:
         try:
             ollama("generate",dict(model=model,keep_alive=0,stream=False),timeout=20)
