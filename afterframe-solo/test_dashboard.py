@@ -147,6 +147,19 @@ class Dashboard(TestCase):
             self.assertEqual(json.loads(z.read("youtube.json"))["tags"],"TV, series")
         self.assertEqual(self.client.get("/export/invalid/1").status_code,404)
 
+    def test_pulse_controls(self):
+        info = self.state()["settings"]["pulse"]
+        self.assertFalse(info["config"]["enabled"])
+        endpoint = "/api/settings/pulse"
+        data = dict(info["config"], enabled=True, hour=18)
+        self.assertEqual(self.client.post(endpoint,json=dict(data,hour=24)).status_code,400)
+        self.assertEqual(self.client.post(endpoint,json=data).status_code,200)
+        self.assertEqual(self.state()["settings"]["pulse"]["config"],data)
+        self.assertEqual(self.client.post(endpoint+"-run",json={}).status_code,200)
+        self.assertEqual(self.client.post(endpoint+"-run",json={}).status_code,400)
+        self.assertTrue(self.state()["settings"]["pulse"]["queued"])
+        self.assertEqual(self.state()["mode"],"manual")
+
     def test_style_upgrade_and_selection(self):
         old = self.state()["settings"]["processing"]
         old.pop("style")

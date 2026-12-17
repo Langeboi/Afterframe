@@ -1,0 +1,147 @@
+"""A single daily production slot shared with the Solo controller. No publishing calls."""
+from datetime import datetime, timezone
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import time
+
+from common import read, write, EXCHANGE
+import preferences
+import pulse_news as news
+import pulse_images
+import pulse_video as video
+import resources
+import telemetry as log
+
+
+def defaults():
+    return dict(enabled=False,hour=14,voice="af_heart",brand="Afterframe Pulse",music=True,
+                model="auto",feeds=list(news.FEEDS))
+
+
+def validate(data):
+    if (not isinstance(data,dict) or data.keys()!=defaults().keys()
+            or type(data["hour"])!=int or not 0<=data["hour"]<=23
+            or any(type(data[k])!=bool for k in ("enabled","music"))
+            or not isinstance(data["voice"],str) or data["voice"] not in video.VOICES
+            or data["model"] not in ("auto","qwen2.5:3b","qwen2.5:7b")
+            or not isinstance(data["brand"],str) or not 1<=len(data["brand"].strip())<=24
+            or any(c in data["brand"] for c in "<>\n\r")
+            or not isinstance(data["feeds"],list) or not 2<=len(data["feeds"])<=len(news.FEEDS)
+            or not all(isinstance(k,str) and k in news.FEEDS for k in data["feeds"])
+            or len(set(data["feeds"]))!=len(data["feeds"])):
+        raise preferences.Invalid("Choose at least two publishers and valid Pulse settings.")
+    return data
+
+
+def config(state):
+    return validate(preferences.stored(state/"pulse-settings.json",defaults()))
+
+
+def today():
+    return datetime.now(timezone.utc)
+
+
+def key_for(date):
+    return hashlib.sha256(("pulse/"+date).encode()).hexdigest()[:20]
+
+
+def status(state,out):
+    last=preferences.stored(state/"pulse-status.json",{})
+    queued=(state/"pulse-request.json").is_file()
+    return dict(config=config(state),publishers=list(news.FEEDS),voices=video.VOICES,
+                queued=queued,last=last,done=(out/key_for(today().date().isoformat())/"episode.json").is_file())
+
+
+def request(state,out):
+    info=status(state,out)
+    if info["done"] or info["queued"]:
+        raise preferences.Invalid("Today’s edition is already queued or complete.")
+    write(state/"pulse-request.json",{"requested":time.time()})
+    log.event("Pulse edition requested")
+
+
+def history(out):
+    prior=[]
+    for manifest in sorted(out.glob("*/pulse.json"),reverse=True):
+        if manifest.is_symlink() or manifest.parent.is_symlink():
+            continue
+        data=read(manifest)
+        if time.time()-data["made"] < 30*86400:
+            prior.extend(data["references"])
+    return prior
+
+
+def publish_local(out,state,key,date,settings,story,sources,started):
+    model_root=Path(os.getenv("HF_HOME","/models"))/"pulse"
+    references=[{k:s[k] for k in ("name","title","url","ts")} for s in sources]
+    with tempfile.TemporaryDirectory(dir=out,prefix=".pulse-") as tmp:
+        folder=Path(tmp)/"ready"
+        folder.mkdir()
+        timings={"research":round(time.monotonic()-started,2)}
+        before=time.monotonic()
+        stills=pulse_images.illustrate(story["title"],story["beats"])
+        timings["illustrations"]=round(time.monotonic()-before,2)
+        duration,words=video.render(folder,story["beats"],settings,model_root,stills,timings)
+        elapsed=round(time.monotonic()-started,2)
+        description=story["description"]+"\n\nSources\n"+"\n".join(
+            s["name"]+" · "+s["url"] for s in references)+"\n\nAI narration and illustrative graphics. #TechNews #Shorts"
+        clip=dict(title=story["title"],description=description,file="pulse.mp4",start=0,end=duration,
+                  kind="news",style="pulse",genre="Science & Technology",series=settings["brand"],
+                  tags=["Tech News"],render_s=timings.get("render",elapsed))
+        info=dict(kind="news",origin="pulse",label=story["title"],date=date,basis="Edition",
+                  transcript="Kokoro",duration=duration,file=story["title"])
+        write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],
+              voice=settings["voice"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
+        write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip]))
+        job=EXCHANGE/key
+        job.mkdir(exist_ok=True)
+        write(job/"plan.json",[dict(clip,words=words)])
+        thumbs=state/"thumbnails"
+        thumbs.mkdir(exist_ok=True)
+        for i in (0,1):
+            shutil.copyfile(folder/"cover.jpg",thumbs/f"{key}-{i}.jpg")
+        folder.rename(out/key)
+        return references,timings
+
+
+def tick(state,out,now=None):
+    if (EXCHANGE/"processing.pause").exists():
+        return False
+    now=now or today()
+    date=now.date().isoformat()
+    key=key_for(date)
+    settings=config(state)
+    pending=state/"pulse-request.json"
+    last=preferences.stored(state/"pulse-status.json",{})
+    manual=pending.is_file()
+    if not manual and (not settings["enabled"] or now.hour<settings["hour"] or
+                       (last.get("date")==date and last.get("stage")!="Running")):
+        return False
+    if (out/key/"episode.json").exists():
+        pending.unlink(missing_ok=True)
+        return False
+    if settings["model"]=="auto":
+        settings["model"]="qwen2.5:7b" if resources.live().get("gpu_free",0)>=8000 else "qwen2.5:3b"
+    def record(stage,note,**extra):
+        write(state/"pulse-status.json",dict(date=date,stage=stage,note=note,key=key,ts=time.time(),
+                                              model=settings["model"],**extra))
+    started=time.monotonic()
+    record("Running","Preparing today’s story.")
+    try:
+        story,pair=news.research(settings,history(out))
+        sources,timings=publish_local(out,state,key,date,settings,story,pair,started)
+        record("Ready",story["title"],sources=sources,timings=timings)
+        log.event("Pulse edition ready for manual review",key,elapsed_s=round(time.monotonic()-started,2))
+    except news.Skip as exc:
+        record("Skipped",str(exc))
+        log.event("Pulse edition skipped",level="warn",reason=str(exc))
+    except Exception as exc:
+        log.failure("Pulse production failed",exc,key)
+        record("Failed","Check Activity for details. Correct the issue and run again.")
+    finally:
+        pending.unlink(missing_ok=True)
+        log.stage("Idle")
+    return True

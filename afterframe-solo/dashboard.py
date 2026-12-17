@@ -8,6 +8,7 @@ import delivery
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import RedirectResponse
 import media
+import pulse
 import base64
 from contextlib import asynccontextmanager
 import hmac
@@ -230,7 +231,7 @@ def video(request):
 
 
 def settings():
-    return dict(autopilot=autopilot.status(STATE),processing=prefs.pipeline(STATE),youtube=prefs.defaults(STATE),
+    return dict(pulse=pulse.status(STATE,OUT),autopilot=autopilot.status(STATE),processing=prefs.pipeline(STATE),youtube=prefs.defaults(STATE),
                 connection=youtube.connection(),categories=prefs.CATEGORIES,
                 models=prefs.MODELS,speech=prefs.SPEECH)
 
@@ -255,7 +256,12 @@ def mutate(params,data):
             return JSONResponse(prefs.draft(STATE,key,n,clip))
         if "key" in params:
             return Response(status_code=404)
-        if op=="autopilot":
+        if op=="pulse":
+            write(STATE/"pulse-settings.json",pulse.validate(data))
+            t.event("Pulse settings saved")
+        elif op=="pulse-run":
+            pulse.request(STATE,OUT)
+        elif op=="autopilot":
             if data.get("enabled") is False:
                 autopilot.disable(STATE)
             elif data.get("enabled") is True:
@@ -356,7 +362,7 @@ def icon(request):
 
 def asset(request):
     name = request.path_params.get("name","index.html")
-    if name not in ("index.html","app.js","settings.js","style.css"):
+    if name not in ("index.html","app.js","settings.js","pulse.js","style.css"):
         return Response(status_code=404)
     return FileResponse(ASSETS/name)
 

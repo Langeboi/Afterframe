@@ -1,0 +1,331 @@
+"""Local speech, motion graphics and sound design for Pulse."""
+import hashlib
+from functools import lru_cache
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import urllib.request
+import wave
+import time
+
+import resources
+import telemetry as log
+from render import FF, probe
+
+ASSETS = {
+    "kokoro-v1.0.int8.onnx": "6e742170d309016e5891a994e1ce1559c702a2ccd0075e67ef7157974f6406cb",
+    "voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+}
+BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
+RATE = 24000
+FPS = 30
+ART = ("chip","memory","network","signal","stack","clock")
+VOICES = {"af_heart":"Heart", "af_bella":"Bella", "am_michael":"Michael", "am_fenrir":"Fenrir"}
+
+
+def asset(root, name):
+    root.mkdir(exist_ok=True, parents=True)
+    file = root/name
+    if not file.exists():
+        log.stage("Downloading Pulse voice", model=name)
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            part = Path(tmp)/name
+            with urllib.request.urlopen(BASE+name, timeout=90) as response, part.open("wb") as target:
+                while block := response.read(1024*1024):
+                    target.write(block)
+                    if target.tell() > 100_000_000:
+                        raise ValueError("Unexpected voice file size")
+            verify(part, ASSETS[name])
+            part.replace(file)
+    else:
+        verify(file, ASSETS[name])
+    return str(file)
+
+
+def verify(file, digest):
+    h = hashlib.sha256()
+    with file.open("rb") as f:
+        while block := f.read(1024*1024):
+            h.update(block)
+    if h.hexdigest() != digest:
+        raise ValueError("Voice file checksum failed")
+
+
+def spoken(text):
+    text = re.sub(r"\b(RTX|GTX) ([1-5]\d)(\d\d)\b", r"\1 \2 \3", text)
+    text = re.sub(r"(\d)\s*GB\b",r"\1 gigabytes",text,flags=re.I)
+    text = re.sub(r"(\d)\s*nm\b",r"\1 nanometers",text)
+    for token in ("AI","VRAM","GPU","CPU","RTX","SSD","API","LLM","USB","AMD","GPT"):
+        name = "V ram" if token=="VRAM" else " ".join(token)
+        text = re.sub(r"\b"+token+r"(s?)\b",name+r"\1",text)
+    return text
+
+
+def narrate(beats, voice, cache):
+    import numpy as np
+    import onnxruntime as rt
+    from kokoro_onnx import Kokoro
+    model, styles = [asset(cache, name) for name in ASSETS]
+    options = rt.SessionOptions()
+    options.intra_op_num_threads = min(6,resources.PROFILE.get("threads",2))
+    engine = Kokoro.from_session(rt.InferenceSession(model, options, providers=["CPUExecutionProvider"]),styles)
+    log.stage("Narrating Pulse", model=voice)
+    chunks = []
+    for beat in beats:
+        sound, rate = engine.create(spoken(beat["line"]),voice=voice,lang="en-us",speed=1.0)
+        sound = np.asarray(sound,dtype=np.float32).reshape(-1)
+        if rate!=RATE or not RATE < len(sound) < RATE*20 or not np.isfinite(sound).all() or np.max(abs(sound)) < .03:
+            raise ValueError("Check Pulse narration")
+        chunks.append(sound)
+    return chunks
+
+
+def score(chunks, beats, music):
+    import numpy as np
+    # Match the exact sentence boundaries. Word timing inside each sentence is approximate.
+    sound = [np.zeros(int(.14*RATE))]
+    cursor = len(sound[0])
+    words = []
+    for i,(chunk, beat) in enumerate(zip(chunks, beats)):
+        beat["start"] = cursor/RATE if i else 0
+        tokens = beat["line"].split()
+        weights = [max(2,len(w)**.77)+(1.8 if w.endswith((",",".","?","!")) else 0) for w in tokens]
+        bounds = np.r_[0,np.cumsum(weights)]/sum(weights)*len(chunk)/RATE+cursor/RATE
+        words.extend([[round(float(a),3),round(float(b),3),w] for a,b,w in zip(bounds,bounds[1:],tokens)])
+        silence = np.zeros(int((.26 if i<len(beats)-1 else .6)*RATE))
+        sound.extend([chunk,silence])
+        cursor += len(chunk)+len(silence)
+        beat["end"] = cursor/RATE
+    audio = np.concatenate(sound)
+    audio *= .83/max(.01,np.abs(audio).max())
+    if music:
+        # Original plucked synth. Let consonants and sibilants sit above the bed.
+        for n,start in enumerate(range(0,len(audio),RATE//2)):
+            sample = audio[start:start+RATE]
+            t = np.arange(len(sample))/RATE
+            hz = (146.83,220,293.66,369.99,130.81,196,293.66,329.63)[n%8]
+            note = np.sin(math.tau*hz*t)+.18*np.sin(math.tau*2*hz*t)
+            sample += (.023 if n%4==0 else .014)*note*(1-np.exp(-80*t))*np.exp(-5*t)
+        for beat in beats:
+            k = int(beat["start"]*RATE)
+            t = np.arange(RATE//4)/RATE
+            audio[k:k+len(t)] += .022*np.sin(math.tau*(840*t-1100*t*t))*np.exp(-26*t)
+    audio[-RATE//3:] *= np.linspace(1,0,RATE//3)
+    return (np.clip(audio,-1,1)*32767).astype("<i2").tobytes(),words
+
+
+# Leave the right rail and lower controls clear on portrait displays.
+W,H = 1080,1920
+CYAN, LIME, WHITE, GREY = "#5DE9FF","#C5FC74","#F1F6FF","#93A9BE"
+
+
+@lru_cache(maxsize=80)
+def font(size, mono=False):
+    from PIL import ImageFont
+    return ImageFont.truetype("DejaVuSansMono.ttf" if mono else "DejaVuSans-Bold.ttf", size)
+
+
+def fit(text,limit,size,mono=False):
+    while size>14 and font(size,mono).getlength(text)>limit:
+        size -= 2
+    return font(size,mono)
+
+
+@lru_cache(maxsize=1)
+def backdrop():
+    import numpy as np
+    from PIL import Image,ImageDraw
+    y,x = np.ogrid[:H,:W]
+    g = np.exp(-((x-505)/480)**2-((y-893)/475)**2)
+    image = Image.fromarray(np.stack([8+4*g,14+31*g,26+45*g],axis=2).astype("uint8"))
+    d=ImageDraw.Draw(image)
+    for i in range(34,W,46):
+        for j in range(70,H-100,46):
+            d.point((i,j),fill="#355365")
+    return image
+
+
+def artwork(d, art, t, cx=504, cy=879):
+    """Individual diagrams are schematic illustrations. Never fabricate measured data."""
+    sin,cos,tau = math.sin,math.cos,math.tau
+    def line(points,ink=CYAN,width=4):
+        d.line(points,ink,width,joint="curve")
+    def dot(x,y,r,ink):
+        d.ellipse((x-r,y-r,x+r,y+r),fill=ink)
+    def plane(y,w,h,top,edge,depth=28,x=cx):
+        pts=[(x-w,y),(x,y-h),(x+w,y),(x,y+h)]
+        for a,b,ink in [(pts[0],pts[3],"#153850"),(pts[3],pts[2],"#0C253B")]:
+            d.polygon([a,b,(b[0],b[1]+depth),(a[0],a[1]+depth)],ink,edge,width=2)
+        d.polygon(pts,top,edge,width=3)
+    if art in ("chip","stack","memory"):
+        for i in range(5):
+            for side in (-1,1):
+                y=cy+104+i*23
+                x=cx+side*(230-i*40)
+                pts=[(x,y),(x+side*90,y+45),(x+side*159,y+45)]
+                line(pts,"#286077",3)
+                dot(*pts[-1],5,CYAN if i==int(t*4)%5 else "#3A768D")
+        if art=="chip":
+            plane(cy+28,297,148,"#153144",CYAN,38)
+            for i in range(13):
+                for s in (-1,1):
+                    x=cx+s*(22+i*21)
+                    y=cy+177-(i+1)*10.5
+                    line([(x,y),(x+s*18,y+9)],LIME if (i-int(t*6))%6==0 else CYAN,6)
+            y=cy-34-12*sin(t*2)
+            plane(y,204,102,"#1C5469",CYAN,35)
+            for a in range(-2,3):
+                for b in range(-2,3):
+                    plane(y+17*(a+b),30,15,LIME if (a+b-int(t*3))%5==0 else "#358195","#346E7B",2,cx+34*(a-b))
+        else:
+            count=4 if art=="stack" else 3
+            for i in range(count):
+                y=cy+110-i*(77+9*sin(t*1.6))
+                plane(y,271,122,"#164157",CYAN,23)
+                if i==count-1 and art=="memory":
+                    for j in range(6):
+                        plane(y+(j-2.5)*16,66,34,LIME if (j-int(t*3))%5==0 else "#2592A8",CYAN,14,cx+(j-2.5)*38)
+                else:
+                    plane(y,128,56,"#167D98",LIME if i==count-1 else CYAN,3)
+    elif art=="signal":
+        for i in range(43):
+            x=cx+(i-21)*16
+            h=10+abs(sin(t*3+i*.31)*cos(i*.22-t*2))*212*(1-abs(i-21)/25)
+            d.rounded_rectangle((x-5,cy-h,x+5,cy+h),5,LIME if i%11==int(t*6)%11 else CYAN)
+    else:
+        for i,r in enumerate((119,184,257)):
+            a=t*(24 if i%2 else -28)+100*i
+            box=(cx-r,cy-r,cx+r,cy+r)
+            d.ellipse(box,outline="#285369",width=2)
+            d.arc(box,a,a+115,CYAN if i!=1 else LIME,width=6)
+        if art=="clock":
+            for i in range(60):
+                a=tau*i/60
+                dot(cx+234*cos(a),cy+234*sin(a),6 if i%5==0 else 2,WHITE)
+            for a,r,c in [(t*.55,171,CYAN),(t*.045-2,98,LIME)]:
+                line([(cx,cy),(cx+r*cos(a),cy+r*sin(a))],c,13)
+            dot(cx,cy,19,WHITE)
+        else:
+            for i in range(6):
+                a=tau*i/6+t*.24
+                x,y=cx+239*cos(a),cy+239*sin(a)
+                line([(cx,cy),(x,y)],"#327E9A",3)
+                k=(t*.63+i*.23)%1
+                dot(cx+(x-cx)*k,cy+(y-cy)*k,7,LIME)
+                dot(x,y,28,"#103C50")
+                dot(x,y,14,CYAN)
+            dot(cx,cy,61,"#154A62")
+            dot(cx,cy,32,LIME)
+
+
+def groups(words):
+    chunk=[]
+    for word in words:
+        if chunk and (len(chunk)==4 or len(" ".join(w[2] for w in chunk+[word]))>23):
+            yield chunk
+            chunk=[]
+        chunk.append(word)
+        if word[2].endswith((",","?",".","!")):
+            yield chunk
+            chunk=[]
+    if chunk:
+        yield chunk
+
+
+def frame(beats, captions, t, brand, stills=None):
+    from PIL import ImageDraw
+    image=backdrop().copy()
+    d=ImageDraw.Draw(image)
+    i=max(n for n,beat in enumerate(beats) if beat["start"]<=t)
+    beat=beats[i]
+    age=t-beat["start"]
+    def text(x,y,value,size=34,color=WHITE,limit=850,mono=False,anchor="mm"):
+        d.text((x,y),value,font=fit(value,limit,size,mono),fill=color,anchor=anchor)
+    for k in range(3):
+        x=82+22*k
+        d.line((x,195,x+15,153),LIME if k==2 else CYAN,12)
+    text(172,175,brand.upper(),32,WHITE,492,anchor="lm")
+    text(908,175,"TECH   /   %02d"%(i+1),26,GREY,215,True,"rm")
+    for n in range(len(beats)):
+        width=824/len(beats)
+        x=84+n*width
+        d.rectangle((x,237,x+width-10,243),"#22374A")
+        f=1 if n<i else min(1,age/(beat["end"]-beat["start"])) if n==i else 0
+        if f:
+            d.rectangle((x,237,x+(width-10)*f,243),LIME if n==i else CYAN)
+    shift=round(40*math.exp(-9*age))
+    text(504,343+shift,beat["kicker"].upper(),34,CYAN,810,True)
+    text(504,468+shift,beat["label"].upper(),100,WHITE,838)
+    if stills and i in stills:
+        image.paste(stills[i],(92,575))
+        d.rectangle((92,575,916,1193),outline="#286077",width=3)
+        d.rectangle((92,575,331,619),fill="#0b2132")
+        text(211,597,"AI ILLUSTRATION",22,CYAN,220,True)
+        d.line((92,1193,92+824*age/(beat["end"]-beat["start"]),1193),LIME,5)
+    else:
+        artwork(d,beat["art"],age,cy=883+shift)
+    caption=next((g for g in captions if g[0][0]<=t<g[-1][1]+.14),None)
+    if caption:
+        index=max(j for j,w in enumerate(caption) if w[0]<=t)
+        tokens=[w[2] for w in caption]
+        f=fit(" ".join(tokens),828,73)
+        x=504-f.getlength(" ".join(tokens))/2
+        for j,token in enumerate(tokens):
+            d.text((x,1320),token,font=f,anchor="lm",fill=LIME if j==index else WHITE)
+            x+=f.getlength(token+" ")
+    text(504,1484,"  /  ".join(beat["publishers"]),28,GREY,825,True)
+    return image
+
+
+def render(folder, beats, settings, cache, stills=None, timings=None):
+    if timings is None:
+        timings={}
+    started=time.monotonic()
+    chunks=narrate(beats,settings["voice"],cache)
+    pcm,words=score(chunks,beats,settings["music"])
+    duration=len(pcm)/(2*RATE)
+    if not 30<=duration<=59.9:
+        raise ValueError("Pulse narration outside 30–60 seconds")
+    timings["narration"]=round(time.monotonic()-started,2)
+    started=time.monotonic()
+    log.stage("Animating Pulse",duration_s=round(duration,2))
+    audio=folder/"voice.wav"
+    with wave.open(str(audio),"wb") as wav:
+        wav.setparams((1,2,RATE,0,"NONE","NONE"))
+        wav.writeframes(pcm)
+    output=folder/"pulse.mp4"
+    captions=list(groups(words))
+    def encode(encoder):
+        hardware, codec=resources.encoder_args(encoder,resources.PROFILE.get("gpu_index",0))
+        vf="format=nv12,hwupload" if hardware else "format=yuv420p"
+        cmd=FF+hardware+["-f","rawvideo","-pix_fmt","rgb24","-s","1080x1920","-r",str(FPS),
+            "-i","pipe:0","-i",str(audio),"-vf",vf,"-af","loudnorm=I=-16:TP=-1.5:LRA=9",
+            *codec,"-threads",str(min(8,resources.PROFILE.get("threads",2))),"-c:a","aac",
+            "-ar","48000","-b:a","160k","-movflags","+faststart",str(output)]
+        with subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
+            for n in range(round(duration*FPS)):
+                img=frame(beats,captions,n/FPS,settings["brand"],stills)
+                if n==FPS:
+                    img.save(folder/"cover.jpg",quality=92)
+                proc.stdin.write(img.tobytes())
+        if proc.returncode:
+            raise RuntimeError("Pulse encode failed")
+    encoder=resources.PROFILE.get("encoder","x264")
+    try:
+        encode(encoder)
+    except (BrokenPipeError,RuntimeError):
+        if encoder=="x264":
+            raise
+        log.event("Retrying Pulse on CPU",level="warn")
+        encode("x264")
+    audio.unlink()
+    streams={s["codec_type"]:s for s in probe(output)["streams"]}
+    v,a=streams["video"],streams["audio"]
+    if ((v["width"],v["height"],v["codec_name"],a["codec_name"])!=(1080,1920,"h264","aac")
+            or any(abs(float(s["duration"])-duration)>.2 for s in (v,a))):
+        raise ValueError("Pulse output failed verification")
+    timings["render"]=round(time.monotonic()-started,2)
+    return duration, words

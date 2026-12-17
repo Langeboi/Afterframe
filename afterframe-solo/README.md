@@ -1,5 +1,7 @@
 # Afterframe Solo 0.8 · Manual test build
 
+[Afterframe Pulse](../PULSE.md) creates narrated tech news drafts from RSS sources. Run it in Solo or use the independent RTX 3080 Compose setup for a second channel.
+
 One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional manual YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. Solo is a separate installation from Afterframe Cluster. Do not have both watch the same inbox or share queue state.
 
 **Pick one installation method.** Use native Debian 13 inside a TrueNAS Debian container, or Docker Compose on a Linux server. Install in the guest, never in the TrueNAS host shell. This release targets x86-64 Linux. Allow storage for model downloads and rendered media. A GPU is optional. Start with 8 GB of available RAM if possible. The test build locks publishing to manual mode. Each upload needs separate confirmation even if the default visibility is Public. Google credentials are optional.

@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
+ pulse:'M2 12h5l3-9 4 18 3-9h5',
  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M19 5l-1 1M6 18l-1 1',
  moon:'M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z',
  bell:'M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3z M10 20q2 2 4 0',
@@ -22,7 +23,7 @@ const paths={
 function icon(name,size=18){
  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
 }
-const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Newest releases first. Select a title to see its date source and captions.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],youtube:['YouTube','Manage your channel, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
+const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Newest releases first. Select a title to see its date source and captions.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],pulse:['Pulse','Daily tech news with original narration and animated illustrations.'],youtube:['YouTube','Manage your channel, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
 let state,events=[],page,frozen=false,loading=false,failed=false;
 const fmt=(n)=>Number(n).toLocaleString();
 const time=ts=>new Date(ts*1000).toLocaleTimeString('en-GB');
@@ -147,14 +148,14 @@ function status(j){
 }
 function nameOf(j){return j.label||titlePlain(j.source)}
 function typeMatch(j){return !$('mediaType').value||(j.kind||'tv')===$('mediaType').value}
-function originName(k){return ({inbox:'Local inbox',movies:'Movie share',tv:'TV share'})[k]||'Inbox'}
+function originName(k){return ({pulse:'Pulse',inbox:'Local inbox',movies:'Movie share',tv:'TV share'})[k]||'Inbox'}
 function sources(){
  return '<section class="panel sourceStatus">'+head('Media sources','<small>Scanned '+age(state.scanned)+'</small>')+
    (state.sources||[]).map(r=>'<div class="between">'+icon('folder')+'<b>'+originName(r.origin)+'</b><small>'+fmt(r.count)+' files</small>'+
    pill(r.errors?'Read error':r.count?'Readable':'Empty',r.errors?'bad':r.count?'good':'')+'</div>').join('')+'</section>';
 }
 function mediaInfo(j){
- const details=[originName(j.origin),j.kind==='movie'?'Movie':'TV episode'];
+ const details=[originName(j.origin),j.kind==='news'?'Tech news':j.kind==='movie'?'Movie':'TV episode'];
  if(j.date)details.push(j.basis+' · '+j.date);
  if(j.transcript)details.push('Captions · '+j.transcript);
  return '<p>'+details.map(esc).join(' &nbsp; / &nbsp; ')+'</p>';
@@ -162,7 +163,7 @@ function mediaInfo(j){
 function table(list,summary){
  return '<section class="panel">'+head(summary?'Media queue':list.length+' videos',summary?link('queue','View all'):'')+
  (list.length?'<table><thead><tr><th>Title</th><th>Status</th><th>Shorts</th><th></th></tr></thead><tbody>'+list.map(j=>
- '<tr><td><button class="episode" data-episode="'+j.key+'">'+poster(j)+'<span><b>'+esc(nameOf(j))+'</b><small>'+(j.kind==='movie'?'Movie':'TV')+' · '+(j.duration?Math.round(j.duration/60)+' min · ':'')+esc(j.date||age(j.ts))+(j.transcript?' · '+esc(j.transcript):'')+'</small></span></button></td><td>'+status(j)+'</td><td>'+(j.clip?j.clip+'/'+j.total:j.clips.length||'—')+'</td><td><button class="icon" aria-label="Inspect video" data-episode="'+j.key+'">'+icon('next')+'</button></td></tr>').join('')+'</tbody></table>':empty('queue',summary?'No videos yet':'No matching videos',summary?'Add a movie or episode to a connected source.':'Check your inbox or search.'))+'</section>';
+ '<tr><td><button class="episode" data-episode="'+j.key+'">'+poster(j)+'<span><b>'+esc(nameOf(j))+'</b><small>'+(j.kind==='news'?'Tech news':j.kind==='movie'?'Movie':'TV')+' · '+(j.duration?Math.round(j.duration/60)+' min · ':'')+esc(j.date||age(j.ts))+(j.transcript?' · '+esc(j.transcript):'')+'</small></span></button></td><td>'+status(j)+'</td><td>'+(j.clip?j.clip+'/'+j.total:j.clips.length||'—')+'</td><td><button class="icon" aria-label="Inspect video" data-episode="'+j.key+'">'+icon('next')+'</button></td></tr>').join('')+'</tbody></table>':empty('queue',summary?'No videos yet':'No matching videos',summary?'Add a movie or episode to a connected source.':'Check your inbox or search.'))+'</section>';
 }
 function nodes(summary){
  return '<section class="panel nodes">'+head('Server health',summary?link('system','Details'):'')+Object.keys(state.nodes).map(host).join('')+'</section>';
@@ -187,6 +188,7 @@ function draw(){
  $('errors').classList.toggle('has-errors',events.some(e=>e.level==='error'));
  $('space').innerHTML=h.disk_total&&h.online?'<div class="left">'+icon('system',15)+'Local storage</div><progress aria-label="Local storage" max="'+Number(h.disk_total)+'" value="'+(h.disk_total-h.free)+'"></progress><small>'+bytes(h.free)+' available</small>':'';
  $('actions').innerHTML=page==='logs'||page==='system'?'<a href="/diagnostics" class="button">'+icon('download',16)+'Download diagnostics</a>':page==='youtube'?pill(state.mode==='autopilot'?'Autopilot on':'Manual only',state.mode==='autopilot'?'wait':'good'):page==='shorts'?link('youtube','YouTube settings'):toggle('processing');
+ if(page==='pulse'){drawPulse();return;}
  if(page==='youtube'||page==='system'){
    if(!$('settingsForm'))buildSettings();
    if(page==='system')$('health').innerHTML=system();
@@ -213,7 +215,7 @@ function route(){
  $('mediaType').value='';
  $('mediaType').hidden=!['queue','shorts'].includes(page);
  $('visibility').hidden=page!=='shorts';
- $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='logs'?'<label>Operations</label>':'')+'<a class="'+(page===k?'on':'')+'" href="#'+k+'">'+icon(k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
+ $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='logs'?'<label>Operations</label>':'')+'<a class="'+(page===k?'on':'')+'" href="#'+k+'">'+icon(k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',pulse:'Pulse',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
  $('heading').textContent=pages[page][0];
  document.title=pages[page][0]+' · Afterframe Solo';
  $('subtitle').textContent=pages[page][1];

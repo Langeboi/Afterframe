@@ -3,7 +3,7 @@ import os
 import re
 from common import read, write
 
-CATEGORIES = {"24":"Entertainment", "1":"Film & Animation", "23":"Comedy",
+CATEGORIES = {"28":"Science & Technology", "24":"Entertainment", "1":"Film & Animation", "23":"Comedy",
               "22":"People & Blogs", "27":"Education", "10":"Music", "20":"Gaming"}
 DEFAULTS = {"privacy":"private", "audience":"", "category":"auto", "tags":"",
             "language":"", "license":"youtube", "notify":False, "footer":"#Shorts #Afterframe"}
@@ -104,7 +104,7 @@ def draft(state,key,n,clip):
     footer=base.pop("footer")
     genre=clip.get("genre","Entertainment")
     if base["category"]=="auto":
-        base["category"]="1" if clip.get("kind")=="movie" else {"Comedy":"23","Animation":"1"}.get(genre,"24")
+        base["category"]="28" if clip.get("kind")=="news" else "1" if clip.get("kind")=="movie" else {"Comedy":"23","Animation":"1"}.get(genre,"24")
     tags=[x.strip() for x in base["tags"].split(",") if x.strip()]
     series=re.split(r"(?i)\bS\d+E\d+\b",clip.get("series",""))[0].strip()
     for tag in [series,genre,*clip.get("tags",[])]:

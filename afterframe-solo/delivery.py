@@ -38,6 +38,10 @@ def bundle(path,draft,poster,plan,key,n):
             archive.writestr("description.txt",draft["description"])
             archive.writestr("youtube.json",json.dumps(dict(draft,categoryName=CATEGORIES[draft["category"]]),
                                                        ensure_ascii=False,indent=2))
+            review=path.parent/"pulse.json"
+            if path.name=="pulse.mp4":
+                if review.is_file() and not review.is_symlink() and review.stat().st_size<=100000:
+                    archive.write(review,"pulse.json")
             if poster.is_file() and not poster.is_symlink() and not poster.parent.is_symlink():
                 archive.write(poster,"preview.jpg")
             if plan.is_file() and not plan.is_symlink() and not plan.parent.is_symlink():

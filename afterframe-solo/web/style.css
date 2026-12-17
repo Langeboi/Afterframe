@@ -198,7 +198,7 @@ dialog.wide{width:min(980px,95vw)}
 #review{color:var(--rose)}
 @media(min-width:721px){.player>div:first-child{position:sticky;top:0;align-self:start}}
 @media(max-width:930px){.setup{grid-template-columns:minmax(0,1fr);gap:0}.fields{padding:17px}}
-@media(max-width:720px){nav{grid-template-columns:repeat(6,1fr)}nav a{font-size:10px}#draftForm{margin-top:20px}.pairs{gap:10px}.field :is(select,input,textarea){padding:9px 8px;font-size:13px}}
+@media(max-width:720px){nav{grid-template-columns:repeat(7,1fr)}nav a{font-size:10px}#draftForm{margin-top:20px}.pairs{gap:10px}.field :is(select,input,textarea){padding:9px 8px;font-size:13px}}
 @media(max-width:380px){.pairs{grid-template-columns:1fr}nav a{font-size:9px}}
 
 .sourceStatus .between b{margin-right:auto;font-size:13px;font-weight:550}
@@ -206,3 +206,13 @@ dialog.wide{width:min(980px,95vw)}
 .sourceStatus .between{gap:12px}
 .sourceStatus .between .pill{min-width:76px;justify-content:center}
 @media(max-width:500px){.sourceStatus .between{gap:6px}.sourceStatus .between svg{display:none}}
+#edition{margin-bottom:20px}
+.pulseBanner{background:radial-gradient(ellipse at 115% 38%,#10607080,transparent 58%),linear-gradient(110deg,#081424,#102c3e);color:#eaf8ff;padding:24px;display:grid;gap:12px}
+.pulseBanner div{display:flex;align-items:center;gap:10px;font-weight:650;color:#68ebff}
+.pulseBanner strong{font-size:clamp(21px,2vw,29px);line-height:1.24;letter-spacing:-.7px}
+.pulseBanner span{font-size:13px;color:#bdea8a}
+.pulseFeeds,.pulseCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+#pulseDesk .link{line-height:1.45;overflow-wrap:anywhere}
+#pulseDesk .link svg{flex-shrink:0}
+#runMessage:empty{display:none}
+@media(max-width:720px){nav a{min-width:0;padding-inline:0}nav a .short{font-size:9px}}

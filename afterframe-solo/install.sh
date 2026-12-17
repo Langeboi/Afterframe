@@ -61,8 +61,8 @@ pip_install=("$app/venv/bin/python" -m pip install --no-cache-dir)
 if nvidia-smi -L >/dev/null 2>&1; then
     "${pip_install[@]}" nvidia-cublas-cu12==12.6.4.1 nvidia-cudnn-cu12==9.5.1.17 || echo 'CUDA packages unavailable. CPU fallback enabled.' >&2
 fi
-install -m 644 focus.py close.py yunet.onnx yunet-LICENSE media.py subtitles.py edition.py autopilot.py preferences.py delivery.py common.py telemetry.py preflight.py controller.py dashboard.py render.py youtube.py status.py worker.py resources.py speech.py "$app"
-install -m 644 web/settings.js web/app.js web/index.html web/style.css "$app/web"
+install -m 644 pulse.py pulse_benchmark.py pulse_images.py pulse_news.py pulse_video.py focus.py close.py yunet.onnx yunet-LICENSE media.py subtitles.py edition.py autopilot.py preferences.py delivery.py common.py telemetry.py preflight.py controller.py dashboard.py render.py youtube.py status.py worker.py resources.py speech.py "$app"
+install -m 644 web/pulse.js web/settings.js web/app.js web/index.html web/style.css "$app/web"
 install -m 755 native/launch "$app/launch"
 for service in controller dashboard; do
     cat > "/etc/systemd/system/afterframe-solo-$service.service" <<UNIT

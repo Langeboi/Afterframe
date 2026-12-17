@@ -13,6 +13,7 @@ import telemetry as t
 from common import EXCHANGE, clean, number, read, write
 from render import FF, probe, render
 import preferences
+import pulse
 import autopilot
 
 INBOX = Path(os.getenv("INBOX", "/inbox"))
@@ -196,7 +197,8 @@ if __name__ == "__main__":
     seen = {}
     while True:
         try:
-            tick(seen)
+            if not pulse.tick(STATE,OUT) and os.getenv("PULSE_ONLY")!="1":
+                tick(seen)
         except Exception as exc:
             t.failure("Controller scan failed", exc)
         time.sleep(10)

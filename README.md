@@ -1,5 +1,7 @@
 # Afterframe
 
+[Afterframe Pulse](PULSE.md) creates narrated tech news drafts from RSS sources. Run it in Solo or use the independent RTX 3080 Compose setup for a second channel.
+
 Afterframe turns TV episodes and films into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. The Solo test build requires individual approval for every YouTube upload. Cluster starts with uploading off. No Google account is needed to test.
 
 | Deployment | Entry point |
