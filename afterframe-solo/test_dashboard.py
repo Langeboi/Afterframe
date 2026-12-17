@@ -39,6 +39,16 @@ class Dashboard(TestCase):
         self.client.headers["X-Afterframe"]="console"
         self.key="a"*20
 
+    def test_voice_samples(self):
+        for voice in d.pulse.video.VOICES:
+            response=self.client.get(f"/{voice}.mp3")
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.headers["content-type"],"audio/mpeg")
+            self.assertGreater(len(response.content),10000)
+        self.assertEqual(self.client.get("/other.mp3").status_code,404)
+        self.client.auth=None
+        self.assertEqual(self.client.get("/am_michael.mp3").status_code,401)
+
     def test_auth(self):
         d.PASSWORD.unlink()
         self.assertEqual(self.client.get("/").status_code,503)

@@ -510,3 +510,64 @@ class Pronunciation(unittest.TestCase):
         self.assertEqual(beats[0]["reading"]["take"],5)
         self.assertEqual(len(final[0]),600)
         self.assertEqual(len(final[1]),550)
+
+
+class SpokenStyle(unittest.TestCase):
+    def setUp(self):
+        self.draft=news.validate(storyboard(),PAIR)
+        self.lines=[
+            "Acme has unveiled a computer designed for students who travel between classrooms throughout the school day.",
+            "How do you carry it from one lesson to the next? The design is built around portability.",
+            "Take the keyboard, for example. It detaches from the rest of the machine when you leave class.",
+            "Once you arrive, you can put the two pieces back together and start typing again.",
+            "As for the software, those programs run locally on the device you brought with you.",
+            "For students moving between rooms, that means taking their computer along and choosing when to attach the keys."
+        ]
+
+    def test_voice_defaults_and_saved_choice(self):
+        self.assertEqual(pulse.defaults()["voice"],"am_michael")
+        for voice in ["am_michael","am_puck","am_onyx","am_fenrir","af_heart","af_bella"]:
+            with tempfile.TemporaryDirectory() as tmp:
+                state=Path(tmp)
+                write(state/"pulse-settings.json",dict(pulse.defaults(),voice=voice))
+                self.assertEqual(pulse.config(state)["voice"],voice)
+
+    def test_repetition_hints(self):
+        hints=news.repetitions(["This means fewer delays. This means lower power.",
+                                "It moves data and moves heat. That moves the limit.",
+                                "We can see how it works. Now see how it works."])
+        self.assertEqual(hints["this means"],2)
+        self.assertEqual(hints["moves"],3)
+        self.assertEqual(hints["see how it works"],2)
+        self.assertFalse(news.repetitions(["A GPU does arithmetic.","One GPU fits.","That GPU runs locally."]))
+        with patch.object(news,"ask") as writer:
+            varied=dict(beats=[dict(line="A single sentence.")])
+            self.assertIs(news.polish("local",PAIR,varied),varied)
+            writer.assert_not_called()
+
+    def test_copy_edit_is_audited(self):
+        def answer(model,prompt,payload,schema):
+            if "lines" in schema["required"]:
+                return dict(lines=self.lines)
+            self.assertIn("meaning_preserved",schema["required"])
+            self.assertIn("more_natural",schema["required"])
+            self.assertEqual(payload["original_lines"],[b["line"] for b in self.draft["beats"]])
+            return dict.fromkeys(schema["required"],True)
+        with patch.object(news,"ask",side_effect=answer) as writer:
+            result=news.polish("local",PAIR,self.draft)
+            self.assertEqual(writer.call_count,2)
+        self.assertEqual([b["line"] for b in result["beats"]],self.lines)
+        for old,new in zip(self.draft["beats"],result["beats"]):
+            self.assertNotEqual(old["line"],new["line"])
+            self.assertEqual((old["quote"],old["source"]),(new["quote"],new["source"]))
+
+    def test_failed_edit_preserves_original(self):
+        import copy
+        original=copy.deepcopy(self.draft)
+        for replies in [[dict(lines=self.lines),dict(meaning_preserved=False)],
+                        [dict(lines=self.lines[:-1])],[TimeoutError()],
+                        [dict(lines=[self.lines[0]+" GPU"]+self.lines[1:])],
+                        [dict(lines=[self.lines[0]+" 45 watts"]+self.lines[1:])]]:
+            with patch.object(news,"ask",side_effect=replies):
+                self.assertIs(news.polish("local",PAIR,self.draft),self.draft)
+                self.assertEqual(self.draft,original)

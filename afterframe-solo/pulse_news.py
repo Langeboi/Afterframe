@@ -1,4 +1,5 @@
 """Read fixed public publisher feeds and plan an English tech news short with Ollama."""
+from collections import Counter
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
@@ -310,7 +311,10 @@ def write_story(model,pair,angle=""):
     beat=schema(**{**BEAT["properties"],"source":dict(type="integer",enum=list(range(1,len(pair)+1)))})
     output=schema(**{**PLAN["properties"],"beats":dict(PLAN["properties"]["beats"],items=beat)})
     prompt="""Cover a single shared news event. Create a short title, one-sentence description and six scenes.
-Write original conversational narration. Each line must be 18–21 spoken words, about 115 total.
+Write for one listener. Aim for 110–125 spoken words total. Vary scene lengths within 10–26 words.
+Mix short sentences with longer explanations. Vary sentence openings and everyday verbs.
+Once a subject is clear, refer back with a pronoun, a natural synonym or a shorter description.
+Keep names, units and precise technical terms consistent. Avoid repeating a point in different words.
 Open on a specific consequence. Explain the change, mechanism and caveats. End with a useful takeaway.
 Choose the most relevant physical component for each scene. Vary subjects where possible.
 Give each scene a kicker up to 30 characters and a vivid label up to 20 characters.
@@ -343,21 +347,92 @@ Define an unfamiliar term before relying on it. Write for the ear. """+angle
             if attempt or angle:
                 raise Skip("Writer could not produce a grounded, timed storyboard.") from exc
             prompt+=" Revise carefully. "+(str(exc) if isinstance(exc,Skip) else "Ensure valid JSON.")
+    return audit(model,material,plan,bool(angle))
+
+
+def audit(model,material,plan,quality,original=None):
     checks=REVIEW
     criteria=""
-    if angle:
+    if quality:
         checks=schema(**REVIEW["properties"],specific_change={"type":"boolean"},
                       explains_mechanism={"type":"boolean"},evidence_in_context={"type":"boolean"})
         criteria=""" Require a specific development, a causal explanation of how it works, and
 evidence in context including relevant constraints. Reject generic explainers and sales pitches.
 Metaphors are acceptable only if clearly illustrative and consistent with the facts."""
+    payload=dict(articles=material,script=plan)
+    if original:
+        payload["original_lines"]=original
+        checks=schema(**checks["properties"],meaning_preserved={"type":"boolean"},
+                      more_natural={"type":"boolean"})
+        criteria+=""" Compare the new narration to original_lines. Require the same meaning, attribution,
+qualifiers and technical distinctions in each scene, and a more natural reading with less repetition.
+Reject ambiguous pronouns and strained synonyms."""
     verdict=ask(model,"""Audit independently. Reject different events even if companies overlap.
 Check narration, headings, title, description and the meaning of any explanatory diagrams and steps against the articles. Reject unsupported claims,
 contradictions, speculative details stated as facts, or misleading use of numbers."""+criteria,
-        dict(articles=material,script=plan),checks)
+        payload,checks)
     if not all(verdict.get(k) is True for k in checks["required"]):
         raise Skip("The editorial check flagged a claim or mismatched sources.")
     return plan
+
+
+def repetitions(lines):
+    """Hints for a copy edit, never a reason to discard a fact-checked story."""
+    openings,phrases,words=Counter(),Counter(),Counter()
+    for line in lines:
+        for sentence in re.split(r"(?<=[.!?])\s+",line):
+            tokens=re.findall(r"[A-Za-z]+(?:['’][A-Za-z]+)?",sentence)
+            lower=[word.lower() for word in tokens]
+            if len(lower)>=2:
+                openings[" ".join(lower[:2])]+=1
+            phrases.update(" ".join(lower[i:i+4]) for i in range(len(lower)-3))
+            words.update(w for token,w in zip(tokens,lower)
+                         if token.islower() and len(w)>=4 and w not in STOP)
+    hints={}
+    for counts,limit in ((openings,1),(phrases,1),(words,2)):
+        for phrase,count in counts.items():
+            if count>limit:
+                hints[phrase]=count
+    return hints
+
+
+def polish(model,articles,draft):
+    lines=[b["line"] for b in draft["beats"]]
+    repeats=repetitions(lines)
+    if not repeats:
+        return draft
+    log.stage("Editing repeated Pulse wording",patterns=len(repeats))
+    try:
+        # A wording pass can change only the six lines, never the source mapping or quotes.
+        result=ask(model,"""Read this as one spoken story. Return six lines in the same order.
+Smooth out repeated openings, verbs and descriptions. Use natural synonyms, clear pronouns or cut
+redundancy. Leave good lines alone. Preserve the facts, caveats, names, figures, units and exact
+technical terms even when repeated. Keep each scene's step phrases in order. Keep 100–130 words total.""",
+            dict(lines=lines,steps=[b.get("steps",[]) for b in draft["beats"]],
+                 repetitions=dict(list(repeats.items())[:12])),
+            schema(lines=dict(type="array",items=STRING,minItems=6,maxItems=6)))
+        revised=result["lines"]
+        if not isinstance(revised,list) or len(revised)!=6:
+            raise Skip("Incomplete copy edit.")
+        copy=dict(draft,beats=[dict(b,line=line) for b,line in zip(draft["beats"],revised)])
+        validate(copy,articles)
+        edited=[b["line"] for b in copy["beats"]]
+        for old,new in zip(draft["beats"],copy["beats"]):
+            # Preserve figures, acronyms and visual cues alongside the editorial audit.
+            anchors=r"\b(?:[A-Z]{2,}\w*|\w*\d[\w.,]*\d|\w*\d\w*)\b%?"
+            if (re.findall(anchors,old["line"])!=re.findall(anchors,new["line"]) or
+                    old.get("steps",[])!=new["steps"]):
+                raise Skip("The edit changed protected details.")
+        remaining=repetitions(edited)
+        if sum(remaining.values())>=sum(repeats.values()):
+            raise Skip("The edit did not reduce repetition.")
+        material=[dict(id=i,headline=x["title"],article=x["text"]) for i,x in enumerate(articles,1)]
+        audit(model,material,copy,True,original=lines)
+    except (Skip,KeyError,ValueError,TypeError,AttributeError,OSError) as exc:
+        log.event("Keeping reviewed Pulse wording",reason=str(exc) if isinstance(exc,Skip) else type(exc).__name__)
+        return draft
+    log.event("Pulse wording revised",before=len(repeats),after=len(remaining))
+    return copy
 
 
 def editorial(model,sources):
@@ -379,15 +454,19 @@ def editorial(model,sources):
     choice=1
     if len(drafts)>1:
         log.stage("Comparing Pulse scripts",drafts=len(drafts))
-        copies=[dict(id=i,lines=[b["line"] for b in draft["beats"]]) for i,draft in enumerate(drafts,1)]
+        copies=[]
+        for i,draft in enumerate(drafts,1):
+            lines=[b["line"] for b in draft["beats"]]
+            copies.append(dict(id=i,lines=lines,repeated_patterns=len(repetitions(lines))))
         verdict=ask(model,"Pick the clearest script when read aloud. Favor a specific opening, accurate "
-            "explanations, conversational rhythm, and a useful takeaway over hype.",copies,
+            "explanations and a useful takeaway. When equally clear, prefer varied wording and rhythm. "
+            "Allow repetition of precise technical terms.",copies,
             schema(choice=dict(type="integer",enum=list(range(1,len(drafts)+1)))))
         choice=verdict.get("choice")
         if type(choice)!=int or not 1<=choice<=len(drafts):
             raise Skip("The editor could not choose a reviewed script.")
     log.event("Pulse script selected",drafts=len(drafts),choice=choice,publishers=len(articles))
-    return drafts[choice-1]
+    return polish(model,articles,drafts[choice-1])
 
 
 def research(settings,history):

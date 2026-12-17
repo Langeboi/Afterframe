@@ -13,10 +13,12 @@ function drawPulse(){
           field('zone','Time zone',c.zone,'text','required maxlength="64" list="pulseZones"'))+
      '<datalist id="pulseZones">'+[...new Set(['UTC',c.zone,Intl.DateTimeFormat().resolvedOptions().timeZone,'Europe/Copenhagen',...(Intl.supportedValuesOf?.('timeZone')||[])])].map(z=>'<option value="'+esc(z)+'"></option>').join('')+'</datalist>'+
      field('quality','Quality mode · up to 4 hours',c.quality,'check')+
-     '<small>Prioritize technical developments, check the evidence and review five takes per scene. Recheck acronyms at playback speed.</small>'+
+     '<small>Check the evidence, edit repetitive phrasing and review five takes per scene. Recheck acronyms at playback speed.</small>'+
      pair(field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'}),
           field('pace','Speech speed (%)',c.pace,'number','min="90" max="120" required'))+
-     pair(field('voice','Kokoro · US English',c.voice,p.voices),field('brand','On-screen name',c.brand,'text','required maxlength="24"'))+
+     pair(field('voice','Narrator · US English',c.voice,p.voices),field('brand','On-screen name',c.brand,'text','required maxlength="24"'))+
+     '<div class="field"><span id="voiceLabel">Voice preview</span>'+
+     '<audio controls preload="none" id="voicePreview" aria-labelledby="voiceLabel"></audio></div>'+
      field('cinematic','3D animation · moving parts and camera transitions',c.cinematic,'check')+
      field('detail','High-detail animation · smoother edges and shadows',c.detail,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
@@ -25,6 +27,20 @@ function drawPulse(){
      '<div class="pulseFeeds">'+p.publishers.map((name,i)=>field('feed'+i,esc(name),c.feeds.includes(name),'check')).join('')+
      '</div></div><div class="save"><output role="status"></output><button class="primary">Save settings</button></div></form></div>';
    const form=$('pulseForm'),message=form.querySelector('output');
+   const preview=$('voicePreview'),{voice,pace}=form.elements;
+   function sampleSpeed(){
+     if(!pace.validity.valid)return;
+     preview.defaultPlaybackRate=preview.playbackRate=pace.valueAsNumber/100;
+     $('voiceLabel').textContent='Voice preview · '+p.voices[voice.value]+' · '+pace.value+'%';
+   }
+   function sampleVoice(){
+     preview.pause();
+     preview.src='/'+encodeURIComponent(voice.value)+'.mp3';
+     sampleSpeed();
+   }
+   voice.onchange=sampleVoice;
+   pace.oninput=sampleSpeed;
+   sampleVoice();
    form.oninput=()=>{form.dataset.dirty='yes';notice(message,'Save changes before running.');$('runPulse').disabled=true};
    form.onsubmit=async ev=>{
      ev.preventDefault();

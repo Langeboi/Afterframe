@@ -28,7 +28,10 @@ BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-file
 RATE = 24000
 FPS = 30
 ART = tuple(pulse_parts.SUBJECTS)
-VOICES = {"af_heart":"Heart", "af_bella":"Bella", "am_michael":"Michael", "am_fenrir":"Fenrir"}
+DEFAULT_VOICE = "am_michael"
+VOICES = {"am_michael":"Michael · Male", "am_fenrir":"Fenrir · Male",
+          "am_onyx":"Onyx · Male", "am_puck":"Puck · Male",
+          "af_heart":"Heart · Female", "af_bella":"Bella · Female"}
 
 
 def asset(root, name):

@@ -20,7 +20,7 @@ import telemetry as log
 
 
 def defaults():
-    return dict(enabled=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice="af_heart",brand="Afterframe Pulse",music=True,detail=True,
+    return dict(enabled=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,
                 model="auto",feeds=list(news.FEEDS))
 
 

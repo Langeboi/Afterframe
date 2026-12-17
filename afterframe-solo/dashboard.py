@@ -30,6 +30,7 @@ import telemetry as t
 PASSWORD = Path(os.getenv("DASHBOARD_PASSWORD_FILE","/auth/password"))
 KEY = re.compile("[0-9a-f]{20}")
 ASSETS = Path(__file__).with_name("web")
+VOICE_SAMPLES = {f"{voice}.mp3" for voice in pulse.video.VOICES}
 PAUSES = {"processing": EXCHANGE/"processing.pause"}
 
 
@@ -362,6 +363,8 @@ def icon(request):
 
 def asset(request):
     name = request.path_params.get("name","index.html")
+    if name in VOICE_SAMPLES:
+        return FileResponse(ASSETS/name,media_type="audio/mpeg")
     if name not in ("index.html","app.js","settings.js","pulse.js","style.css"):
         return Response(status_code=404)
     return FileResponse(ASSETS/name)

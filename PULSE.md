@@ -28,6 +28,12 @@ The default **Quality mode** allows up to four hours per attempt including first
 - The review desk flags scenes with a lower transcript match or an unrecognized technical term. Pulse gives priority to takes that retain terms such as AI, GPU and API. Numbers and acronyms may produce false alarms. Check these by ear. A transcription match cannot establish naturalness or factual accuracy.
 - Activity shows progress and take scores. The Studio ZIP records the selected reading for each scene in `pulse.json`. Disable Quality mode for the faster single-reading workflow. High-detail animation is controlled separately.
 
+### Narrator and wording
+
+New installations use **Michael**, a male US English Kokoro voice. Saved choices survive an upgrade. Go to **Pulse → Production → Narrator** to switch between Michael, Fenrir, Onyx, Puck, Heart and Bella. Play the same short sample at the selected speed before saving. Samples are bundled with the dashboard and play locally. The browser approximates the tempo adjustment. Final takes can have different pauses.
+
+Pulse varies sentence lengths, verbs and references while keeping technical names consistent. Quality mode checks the winning script for repeated sentence openings, phrases and frequently used words. If it finds a pattern, the writer gets one more pass at the narration. The source references and supporting quotes stay fixed. Pulse checks the revised lines against the articles and the original script. It keeps the original if the checks fail or repetition does not decrease. Activity records the decision.
+
 ### Narration speed
 
 **Pulse → Production → Speech speed** defaults to **108%** and accepts 90 to 120. At 100% Pulse uses the selected recording unchanged. It adjusts the tempo of speech separately from the music and preserves pitch. It then recalculates scene and caption timing. The renderer reduces the adjustment near the 30 and 60 second boundaries. After a tempo change, Whisper rechecks scenes containing supported acronyms in Quality mode. If an acronym disappears or the check fails, Pulse keeps the original tempo for that scene. It can restore the full original reading to stay within the duration window. The Studio ZIP records the original diagnostics and the final check when an adjusted reading is retained. Activity logs show pace changes and reversions. Check technical names and numbers by ear.

@@ -28,7 +28,7 @@ if __name__=="__main__":
         pulse_video.asset(cache,name)
     started=time.monotonic()
     with tempfile.TemporaryDirectory() as tmp:
-        duration,_=pulse_video.render(Path(tmp),beats,dict(voice="af_heart",music=True,brand="Afterframe Pulse"),
+        duration,_=pulse_video.render(Path(tmp),beats,dict(voice=pulse_video.DEFAULT_VOICE,music=True,brand="Afterframe Pulse"),
                                       cache,timings=result)
     result.update(total_seconds=round(time.monotonic()-started,2),video_seconds=round(duration,2))
     print(json.dumps(result,indent=2))
