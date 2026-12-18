@@ -261,3 +261,7 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .uploadSwitch span:before{content:"";width:17px;height:17px;border-radius:50%;background:white;box-shadow:0 1px 3px #0004;transition:transform .16s ease}
 .uploadSwitch[aria-checked=true] span{background:var(--accent)}
 .uploadSwitch[aria-checked=true] span:before{transform:translateX(16px)}
+.queueActions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.queueActions .jobCompact{width:100%}
+.firstAction{color:var(--blue)}
+.firstAction[aria-pressed=true]{color:var(--mint);border-color:currentColor}

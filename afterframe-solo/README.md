@@ -84,6 +84,8 @@ Both methods default to HTTP on the server's loopback interface, port 8787. From
 
 ## Series and local files
 
+**Run first** on a series or movie moves it to the front of the media queue after active work. A series includes its current unfinished episodes in your configured order. Skipped and failed items stay out. Choose another title to replace the selection or **First · Undo** to clear it. The selection survives restarts. Pauses, the daily Pulse hold and a specific episode selected with **Make Shorts next** still take precedence.
+
 **Media queue** groups TV shows by their directory across seasons. Flat libraries use episode codes such as S01E03 or 1x03. Movies stay separate. Open a folder to choose a particular episode. **Skip series** excludes all unfinished episodes and future episodes with that same show identity. **Remove from queue** excludes one source version. **Removed** lets you restore either choice. Restoring a show preserves separately removed episodes. Active work stops at the next checkpoint. Renaming a show folder or replacing a file can change its identity.
 
 Open a Short in **Shorts library** and select **Delete Short**. Confirmation hides the Short and excludes it from scheduled publishing. The controller removes the local MP4, thumbnail and saved draft on its next cleanup pass, including when processing is paused. The dashboard keeps read-only access to the output mount. If the controller is offline the request waits. Check Activity for completion or a failure. The original, sibling Shorts, processing records, Studio upload history and any YouTube copies are preserved. A pending transfer blocks deletion. Deleting the last Short does not requeue its source or reset the daily Pulse schedule.

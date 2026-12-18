@@ -171,6 +171,7 @@ def snapshot(request):
     keys.update({key:Path(row["relative"]).name for key,row in entries.items() if KEY.fullmatch(key)})
     config=autopilot.configuration(STATE)
     rules=media.exclusions(STATE)
+    selected=media.run_first(STATE)
     jobs=[]
     removed=[]
     for k,v in keys.items():
@@ -186,6 +187,8 @@ def snapshot(request):
             if item["skipped"]:
                 removed.append(item)
                 continue
+            if k in selected and item["stage"] not in ("Failed","Source missing"):
+                item["runFirst"]=True
         jobs.append(item)
     # Count each episode once, including paused and removed work, before UI filtering.
     totals={}
@@ -357,6 +360,13 @@ def mutate(params,data):
             t.event("Pulse settings saved")
         elif op=="pulse-run":
             pulse.request(STATE,OUT)
+        elif op=="run-first":
+            key=data.get("key")
+            clear=data.get("clear",False)
+            if (not isinstance(key,str) or not KEY.fullmatch(key) or type(clear) is not bool
+                    or os.getenv("PULSE_ONLY")=="1"):
+                raise prefs.Invalid("Choose a movie or series from the media queue.")
+            media.prioritize(STATE,EXCHANGE,OUT,media.catalog(INBOX,STATE)["items"],key,clear)
         elif op in ("skip","restore"):
             key,scope=data.get("key"),data.get("scope")
             if not isinstance(key,str) or not KEY.fullmatch(key) or scope not in ("video","series"):
@@ -378,6 +388,11 @@ def mutate(params,data):
             if op=="restore" and value in selection:
                 selection.remove(value)
             write(STATE/"queue-skips.json",rules)
+            if op=="skip":
+                selected=media.run_first(STATE)
+                remaining=[k for k in selected if k in entries and not media.skipped(k,entries[k],rules)]
+                if len(remaining)!=len(selected):
+                    write(STATE/"queue-first.json",dict(keys=remaining))
             target=pulse.media_release(STATE,pulse.local_time(pulse.config(STATE)))
             if target in entries and media.skipped(target,entries[target],rules):
                 pulse.release_media(STATE,OUT,"")

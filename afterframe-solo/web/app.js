@@ -213,6 +213,8 @@ function queueRows(jobs){
     }
     const group=folders.get(id);
     group.episodes++;
+    if(canPrioritize(j)&&!group.waitKey)group.waitKey=j.key;
+    if(j.runFirst)group.runFirst=true;
     if(j.stage==='Failed')group.failures=(group.failures||0)+1;
     if(j.priority?.[1])group.seasons.add(j.priority[1]);
     if(!['Complete','Archived'].includes(j.stage))group.waiting++;
@@ -230,13 +232,25 @@ function chronological(a,b){
  const [day,s,e,m]=a.priority||[0,0,0,0], [day2,s2,e2,m2]=b.priority||[0,0,0,0];
  return Number(!s)-Number(!s2)||s-s2||e-e2||day-day2||m-m2||a.key.localeCompare(b.key);
 }
+function canPrioritize(j){
+ return !j.skipped&&!j.active&&['Waiting','Render queued','Ranking queued','Analysis queued'].includes(j.stage);
+}
+function firstButton(j){
+ if(state.settings.pulse.pulseOnly||j.skipped)return '';
+ const key=j.folder?j.waitKey:j.kind==='movie'&&canPrioritize(j)?j.key:'';
+ if(!key)return '';
+ const on=!!j.runFirst;
+ return '<button class="folderAction firstAction" data-first="'+key+'" aria-pressed="'+on+'" title="'+
+ (on?'Return to normal queue order':'Run this title after active work and any Pulse hold')+'">'+
+ (on?'First · Undo':'Run first')+'</button>';
+}
 function folderRow(j){
  const count=j.seasons.size;
  const sub=j.episodes+' episode'+(j.episodes===1?'':'s')+(count?' · '+count+' season'+(count===1?'':'s'):'')+(j.waiting&& !j.series.skipped?' · '+j.waiting+' unfinished':'');
  const mode=j.series.skipped?'Restore':'Skip';
  const action=(page!=='queue'||!showRemoved||j.series.skipped)?'<button class="folderAction" data-group="'+j.key+'">'+mode+' series</button>':'';
  return '<tr><td><button class="episode" data-folder="'+j.series.id+'"><i class="folderIcon">'+icon('folder',24)+'</i><span><b>'+esc(j.label)+'</b><small>'+sub+'</small>'+seriesTime(j.series.id)+'</span></button></td>'+
- '<td>'+action+(j.failures?pill(j.failures+' failed','bad'):'')+(j.active?status(j):'')+'</td><td>'+j.clips.length+'</td><td><button class="icon" aria-label="Open series" data-folder="'+j.series.id+'">'+icon('next')+'</button></td></tr>';
+ '<td><div class="queueActions">'+firstButton(j)+action+'</div>'+(j.failures?pill(j.failures+' failed','bad'):'')+(j.active?status(j):'')+'</td><td>'+j.clips.length+'</td><td><button class="icon" aria-label="Open series" data-folder="'+j.series.id+'">'+icon('next')+'</button></td></tr>';
 }
 function queueTable(){
  const source=showRemoved?(state.removed||[]):state.jobs;
@@ -253,6 +267,7 @@ function queueTable(){
    '<small>'+(queuePage+1)+' / '+pages+'</small>'+
    '<button class="icon" data-queue-page="'+(queuePage+1)+'" aria-label="Next page" '+(queuePage+1<pages?'':'disabled')+'>'+icon('next',16)+'</button></div>';
  const nav='<div class="queueNav">'+(selected?'<button data-folder="">‹ All titles</button><b>'+esc(selected.series.label)+'</b>'+seriesTime(folderId)+
+   firstButton(queueRows(source.filter(j=>j.series?.id===folderId))[0])+
    (!showRemoved||selected.skipped==='series'?'<button data-group="'+selected.key+'">'+(selected.series.skipped?'Restore':'Skip')+' series</button>':''):'')+
    '<button data-removed="1">'+(showRemoved?'Back to queue':'Removed ('+(state.removed||[]).length+')')+'</button></div>';
  return nav+table(list.slice(start,start+queueSize),false,list.length,controls);
@@ -260,7 +275,7 @@ function queueTable(){
 function table(list,summary,total=list.length,controls=''){
  return '<section class="panel">'+head(summary?'Media queue':fmt(total)+(total===1?' title':' titles'),summary?link('queue','View all'):controls)+
  (list.length?'<table><thead><tr><th>Title</th><th>Status</th><th>Shorts</th><th></th></tr></thead><tbody>'+list.map(j=>j.folder?folderRow(j):
- '<tr><td><button class="episode" data-episode="'+j.key+'">'+poster(j)+'<span><b>'+esc(nameOf(j))+'</b><small>'+(j.kind==='news'?'Tech news':j.kind==='movie'?'Movie':'TV')+' · '+(j.duration?Math.round(j.duration/60)+' min · ':'')+esc(j.date||age(j.ts))+(j.transcript?' · '+esc(j.transcript):'')+'</small></span></button></td><td>'+status(j)+'</td><td>'+(j.clip?j.clip+'/'+j.total:j.clips.length||'—')+'</td><td><button class="icon" aria-label="Inspect video" data-episode="'+j.key+'">'+icon('next')+'</button></td></tr>').join('')+'</tbody></table>':empty('queue',summary?'No videos yet':'No matching videos',summary?'Add a movie or episode to a connected source.':'Check your inbox or search.'))+'</section>';
+ '<tr><td><button class="episode" data-episode="'+j.key+'">'+poster(j)+'<span><b>'+esc(nameOf(j))+'</b><small>'+(j.kind==='news'?'Tech news':j.kind==='movie'?'Movie':'TV')+' · '+(j.duration?Math.round(j.duration/60)+' min · ':'')+esc(j.date||age(j.ts))+(j.transcript?' · '+esc(j.transcript):'')+'</small></span></button></td><td><div class="queueActions">'+status(j)+firstButton(j)+'</div></td><td>'+(j.clip?j.clip+'/'+j.total:j.clips.length||'—')+'</td><td><button class="icon" aria-label="Inspect video" data-episode="'+j.key+'">'+icon('next')+'</button></td></tr>').join('')+'</tbody></table>':empty('queue',summary?'No videos yet':'No matching videos',summary?'Add a movie or episode to a connected source.':'Check your inbox or search.'))+'</section>';
 }
 function nodes(summary){
  return '<section class="panel nodes">'+head('Server health',summary?link('system','Details'):'')+Object.keys(state.nodes).map(host).join('')+'</section>';
@@ -328,7 +343,7 @@ function episodeBody(j){
     const remove=j.kind!=='news'&&!['Complete','Archived','Source missing'].includes(j.stage)?
        '<button data-'+(j.skipped==='series'?'group':'skip')+'="'+j.key+'">'+(j.skipped?'Restore '+j.skipped:'Remove from queue')+'</button>':'';
     return (j.active||j.percent>0&&j.percent<100?meter(j):status(j))+mediaInfo(j)+timing(j)+'<p>Job <code>'+j.key+'</code></p>'+(j.reason?'<pre>'+esc(j.reason)+'</pre>':'')+
-    '<div class="line">'+start+remove+jobLink(j.key)+(j.retry&&!j.skipped?'<button data-retry="'+j.key+'">'+icon('refresh')+'Retry video</button>':'')+'</div>'+clips(j,j.clips);
+    '<div class="line">'+firstButton(j)+start+remove+jobLink(j.key)+(j.retry&&!j.skipped?'<button data-retry="'+j.key+'">'+icon('refresh')+'Retry video</button>':'')+'</div>'+clips(j,j.clips);
 }
 function draw(){
  if(!state)return;
@@ -433,6 +448,18 @@ document.addEventListener('click',async ev=>{
     queuePage=0;
     $('query').value='';
     draw();
+    return;
+ }
+ if(d.first){
+    b.disabled=true;
+    try{
+       const clear=b.getAttribute('aria-pressed')==='true';
+       await post('settings/run-first',{key:d.first,clear});
+       if($('modal').open)$('modal').close();
+       if(!clear)queuePage=0;
+       await update();
+    }catch(err){dialog('Queue priority','<p>'+esc(err.message)+'</p>')}
+    finally{b.disabled=false}
     return;
  }
  if(d.group||d.skip){

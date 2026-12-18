@@ -230,17 +230,52 @@ def schedule(index,first,order):
     return sorted(index,key=position)
 
 
+def run_first(state):
+    return set(preferences.stored(state/"queue-first.json",{}).get("keys",[]))
+
+
+def prioritize(state,exchange,out,index,key,clear):
+    """Select one title's current jobs. New seasons added later enter normally."""
+    row=index.get(key)
+    if not row:
+        raise preferences.Invalid("This title is no longer in the library.")
+    show=series(row)
+    if not show and row["kind"]!="movie":
+        raise preferences.Invalid("Choose a movie or series.")
+    group=[k for k,item in index.items() if series(item)==show] if show else [key]
+    if clear:
+        if not run_first(state).intersection(group):
+            raise preferences.Invalid("The priority selection has changed.")
+        keys=[]
+    else:
+        rules=exclusions(state)
+        keys=[k for k in group if not skipped(k,index[k],rules) and not (out/k).exists()
+              and not (exchange/k/"done.json").exists() and not (exchange/k/"analysis-error.json").exists()
+              and not (state/f"{k}.error.json").exists()]
+        if not keys:
+            raise preferences.Invalid("No waiting work for this title. Restore or retry the video first.")
+    write(state/"queue-first.json",dict(keys=keys))
+    t.event("Queue priority cleared" if clear else "Title selected to run first",key,
+            label=show["label"] if show else row["label"],count=len(keys))
+
+
 def queue(inbox,state,seen,exchange,first=""):
     index=observe(inbox,state,seen)
     now=time.monotonic()
     sources=roots(inbox)
     rules=exclusions(state)
-    for key in schedule(index,first,preferences.pipeline(state)["episodeOrder"]):
+    ordered=schedule(index,first,preferences.pipeline(state)["episodeOrder"])
+    selected=run_first(state)
+    if selected:
+        # Preserve episode order and any explicit single-video Pulse release.
+        ordered.sort(key=lambda k:(k!=first,k not in selected))
+    for key in ordered:
         if (exchange/"processing.pause").exists():
             return
         if now-seen[key]<int(os.getenv("SETTLE_SECONDS","90")):
             continue
-        if (exchange/key/"done.json").exists() or (state/f"{key}.error.json").exists():
+        if ((exchange/key/"done.json").exists() or (state/f"{key}.error.json").exists()
+                or (exchange/key/"analysis-error.json").exists()):
             continue
         info=index[key]
         if skipped(key,info,rules) or info["origin"] not in sources:
@@ -260,7 +295,7 @@ def queue(inbox,state,seen,exchange,first=""):
 def dashboard_order(job):
     done=job["stage"] in ("Complete","Archived")
     priority=job.get("priority",[0,0,0,0])
-    return (not job.get("active"),done,[-v for v in priority] if not done else [],-job["ts"])
+    return (not job.get("active"),not job.get("runFirst"),done,[-v for v in priority] if not done else [],-job["ts"])
 
 
 def series(info):

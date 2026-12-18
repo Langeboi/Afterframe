@@ -221,6 +221,38 @@ class Dashboard(TestCase):
         self.assertEqual(stopped["percent"],68)
         self.assertEqual(stopped["stopped"],"Rendering")
 
+    def test_run_first_scope_and_undo(self):
+        import media
+        for name in ("Harbor.S02E01.mp4","Harbor.S01E01.mp4","Escape (2010).mp4","Top (2025).mp4"):
+            (d.INBOX/name).touch()
+        with patch.dict("os.environ",SETTLE_SECONDS="0",LIBRARY_SCAN_SECONDS="0"):
+            def queue(first=""):
+                return [p.stem for p,_,_ in media.queue(d.INBOX,d.STATE,{},d.EXCHANGE,first)]
+            def select(key,clear=False):
+                return self.client.post("/api/settings/run-first",json=dict(key=key,clear=clear)).status_code
+            normal=queue()
+            keys={Path(j["source"]).stem:j["key"] for j in self.state()["jobs"]}
+            series=keys["Harbor.S02E01"]
+            film=keys["Escape (2010)"]
+            self.assertEqual(select("../outside"),400)
+            self.assertEqual(select(series),200)
+            self.assertEqual(queue()[:2],["Harbor.S01E01","Harbor.S02E01"])
+            self.assertEqual(queue(film)[0],"Escape (2010)")
+            self.assertEqual(sum(bool(x.get("runFirst")) for x in self.state()["jobs"]),2)
+            self.assertFalse((d.STATE/"media-release.json").exists())
+            self.assertEqual(select(film),200)
+            self.assertEqual(select(series,True),400)
+            self.assertEqual(queue()[0],"Escape (2010)")
+            self.assertEqual(self.state()["jobs"][0]["key"],film)
+            self.assertEqual(select(film,True),200)
+            self.assertEqual(queue(),normal)
+            self.assertEqual(select(series),200)
+            self.client.post("/api/settings/skip",json=dict(key=series,scope="series"))
+            self.assertFalse(media.run_first(d.STATE))
+            self.assertEqual(select(series),400)
+            write(d.STATE/f"{film}.error.json",{})
+            self.assertEqual(select(film),400)
+
     def test_skip_rescan_restore_and_individual_override(self):
         import media
         tv=d.INBOX.parent/"TV-share"
