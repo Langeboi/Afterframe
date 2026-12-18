@@ -91,7 +91,11 @@ def admission(state,source,inbox=None):
     return config["session"]
 
 
-def eligible(state,config,key,manifest,n):
+def redo_holds(history):
+    return {(r.get("parent",r["source"]),r.get("clip")) for r in history.values()}
+
+
+def eligible(state,config,key,manifest,n,holds=None):
     session=config.get("session")
     if not edition.RELEASE or not session or manifest.get("session") != session:
         return False
@@ -99,6 +103,11 @@ def eligible(state,config,key,manifest,n):
         if not config.get("includePulse"):
             return False
     elif prefs.stored(state/f"{key}.json",{}).get("session") != session:
+        return False
+    # When a user has requested a replacement, don't send the old cut automatically.
+    if holds is None:
+        holds=redo_holds(media.revisions(state))
+    if (key,n) in holds or (key,None) in holds:
         return False
     if media.deleted(state,key,n).exists():
         return False
@@ -123,13 +132,14 @@ def tick(state,out,clip_file):
                  and not p.is_symlink() and not p.parent.is_symlink()]
     def priority(path):
         return (read(path).get("media",{}).get("priority",[0]*4),-path.stat().st_mtime_ns)
+    holds=redo_holds(media.revisions(state))
     for path in sorted(manifests,key=priority,reverse=True):
         key=path.parent.name
         manifest=read(path)
         if manifest.get("session") != config["session"]:
             continue
         for n in range(1,len(manifest["clips"])+1):
-            if not eligible(state,config,key,manifest,n):
+            if not eligible(state,config,key,manifest,n,holds):
                 continue
             item=clip_file(key,n)
             if not item:

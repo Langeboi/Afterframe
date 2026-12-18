@@ -162,7 +162,7 @@ function showEditor(j,c,buttons){
  '<a class="button" id="bundle" download href="/export/'+target+'">'+icon('download',16)+'Studio ZIP</a></div>'+
  '<output role="status"></output></form>';
  dialog(nameOf(j)+' · Short '+n,'<div class="player"><div><video src="/video/'+target+'" controls playsinline preload="metadata"></video>'+
- '<div class="line">'+buttons+'<button class="danger" id="deleteLocal" '+(c.status==='Check Studio'?'disabled':'')+'>Delete Short</button></div>'+info+'</div><div>'+formHtml+
+ '<div class="line">'+buttons+redoButton(j,c)+'<button class="danger" id="deleteLocal" '+(c.status==='Check Studio'?'disabled':'')+'>Delete Short</button></div>'+info+'</div><div>'+formHtml+
  (local&&channel.id?'<button id="review">'+icon('youtube')+'Review upload</button>':local?link('youtube','YouTube settings'):'')+'</div></div>');
  $('modal').classList.add('wide');
  const form=$('draftForm'),out=form.querySelector('output'),review=$('review'),bundle=$('bundle');

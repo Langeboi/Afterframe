@@ -23,7 +23,7 @@ const paths={
 function icon(name,size=18){
  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
 }
-const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to browse episodes, or skip all its seasons at once.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],pulse:['Pulse','Daily tech news with original narration and animated illustrations.'],youtube:['YouTube','Manage your channel, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
+const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to manage episodes, restart a show or redo individual Shorts.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],pulse:['Pulse','Daily tech news with original narration and animated illustrations.'],youtube:['YouTube','Manage your channel, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
 let state,events=[],page,frozen=false,loading=false,failed=false;
 const fmt=(n)=>Number(n).toLocaleString();
 const time=ts=>new Date(ts*1000).toLocaleTimeString('en-GB');
@@ -111,7 +111,7 @@ function shelf(){
 function library(){
  const groups=state.jobs.filter(typeMatch).map(j=>{
     const items=j.clips.filter(c=>(!$('visibility').value||$('visibility').value===c.status)&&matching([j.source,j.label,j.key,c]));
-    return items.length?'<section>'+head(nameOf(j),'<small>'+items.length+' shorts</small>')+'<div class="cards">'+items.map(c=>card({j,c})).join('')+'</div></section>':'';
+    return items.length?'<section>'+head(nameOf(j),'<small>'+esc(versionName(j))+' · '+items.length+' Shorts</small>')+'<div class="cards">'+items.map(c=>card({j,c})).join('')+'</div></section>':'';
  }).join('');
  return '<div class="library">'+(groups||empty('shorts','No matching shorts','Rendered clips appear here after verification.'))+'</div>';
 }
@@ -210,17 +210,19 @@ function queueRows(jobs){
     if(!j.series){rows.push(j);continue}
     const id=j.series.id;
     if(!folders.has(id)){
-       const folder={...j,folder:true,label:j.series.label,episodes:0,waiting:0,seasons:new Set(),clips:[]};
+       const folder={...j,folder:true,label:j.series.label,episodes:0,sources:new Set(),waiting:0,seasons:new Set(),clips:[]};
        folders.set(id,folder);
        rows.push(folder);
     }
     const group=folders.get(id);
-    group.episodes++;
+    group.sources.add(sourceId(j));
+    group.episodes=group.sources.size;
     if(canPrioritize(j)&&!group.waitKey)group.waitKey=j.key;
     if(j.runFirst)group.runFirst=true;
     if(j.stage==='Failed')group.failures=(group.failures||0)+1;
     if(j.priority?.[1])group.seasons.add(j.priority[1]);
     if(!['Complete','Archived'].includes(j.stage))group.waiting++;
+    if(j.active)Object.assign(group,{active:true,stage:j.stage,phase:j.phase,percent:j.percent});
     group.clips.push(...j.clips);
  }
  return rows;
@@ -250,18 +252,15 @@ function firstButton(j){
 function folderRow(j){
  const count=j.seasons.size;
  const sub=j.episodes+' episode'+(j.episodes===1?'':'s')+(count?' · '+count+' season'+(count===1?'':'s'):'')+(j.waiting&& !j.series.skipped?' · '+j.waiting+' unfinished':'');
- const mode=j.series.skipped?'Restore':'Skip';
- const action=(page!=='queue'||!showRemoved||j.series.skipped)?'<button class="folderAction" data-group="'+j.key+'">'+mode+' series</button>':'';
+ const activity=j.active?status(j):j.series.skipped?pill('Skipped'):j.failures?pill(j.failures+' failed','bad'):
+    j.runFirst?pill('Run first','busy'):j.waiting?pill('In queue'):pill('Complete','good');
  return '<tr><td><button class="episode" data-folder="'+j.series.id+'"><i class="folderIcon">'+icon('folder',24)+'</i><span><b>'+esc(j.label)+'</b><small>'+sub+'</small>'+seriesTime(j.series.id)+'</span></button></td>'+
- '<td><div class="queueActions">'+firstButton(j)+action+'</div>'+(j.failures?pill(j.failures+' failed','bad'):'')+(j.active?status(j):'')+'</td><td>'+j.clips.length+'</td><td><button class="icon" aria-label="Open series" data-folder="'+j.series.id+'">'+icon('next')+'</button></td></tr>';
+ '<td><div class="queueActions">'+activity+'</div>'+'</td><td>'+j.clips.length+'</td><td><button class="icon" aria-label="Manage series" title="Manage series" data-folder="'+j.series.id+'">'+icon('next')+'</button></td></tr>';
 }
 function queueTable(){
+ if(folderId)return seriesPanel();
  const source=showRemoved?(state.removed||[]):state.jobs;
- const selected=folderId&&source.find(j=>j.series?.id===folderId);
- if(!selected)folderId='';
- const matches=source.filter(j=>(!folderId||j.series?.id===folderId)&&typeMatch(j)&&matching(j));
- if(folderId&&state.settings.processing.episodeOrder==='chronological')matches.sort(chronological);
- const list=folderId?matches:queueRows(matches);
+ const list=queueRows(source.filter(j=>typeMatch(j)&&matching(j)));
  const pages=Math.ceil(list.length/queueSize);
  queuePage=Math.max(0,Math.min(queuePage,pages-1));
  const start=queuePage*queueSize;
@@ -269,16 +268,14 @@ function queueTable(){
    '<button class="icon" data-queue-page="'+(queuePage-1)+'" aria-label="Previous page" '+(queuePage?'':'disabled')+'>'+icon('next',16)+'</button>'+
    '<small>'+(queuePage+1)+' / '+pages+'</small>'+
    '<button class="icon" data-queue-page="'+(queuePage+1)+'" aria-label="Next page" '+(queuePage+1<pages?'':'disabled')+'>'+icon('next',16)+'</button></div>';
- const nav='<div class="queueNav">'+(selected?'<button data-folder="">‹ All titles</button><b>'+esc(selected.series.label)+'</b>'+seriesTime(folderId)+
-   firstButton(queueRows(source.filter(j=>j.series?.id===folderId))[0])+
-   (!showRemoved||selected.skipped==='series'?'<button data-group="'+selected.key+'">'+(selected.series.skipped?'Restore':'Skip')+' series</button>':''):'')+
+ const nav='<div class="queueNav">'+
    '<button data-removed="1">'+(showRemoved?'Back to queue':'Removed ('+(state.removed||[]).length+')')+'</button></div>';
  return nav+table(list.slice(start,start+queueSize),false,list.length,controls);
 }
 function table(list,summary,total=list.length,controls=''){
  return '<section class="panel">'+head(summary?'Media queue':fmt(total)+(total===1?' title':' titles'),summary?link('queue','View all'):controls)+
  (list.length?'<table><thead><tr><th>Title</th><th>Status</th><th>Shorts</th><th></th></tr></thead><tbody>'+list.map(j=>j.folder?folderRow(j):
- '<tr><td><button class="episode" data-episode="'+j.key+'">'+poster(j)+'<span><b>'+esc(nameOf(j))+'</b><small>'+(j.kind==='news'?'Tech news':j.kind==='movie'?'Movie':'TV')+' · '+(j.duration?Math.round(j.duration/60)+' min · ':'')+esc(j.date||age(j.ts))+(j.transcript?' · '+esc(j.transcript):'')+'</small></span></button></td><td><div class="queueActions">'+status(j)+firstButton(j)+'</div></td><td>'+(j.clip?j.clip+'/'+j.total:j.clips.length||'—')+'</td><td><button class="icon" aria-label="Inspect video" data-episode="'+j.key+'">'+icon('next')+'</button></td></tr>').join('')+'</tbody></table>':empty('queue',summary?'No videos yet':'No matching videos',summary?'Add a movie or episode to a connected source.':'Check your inbox or search.'))+'</section>';
+ '<tr><td><button class="episode" data-episode="'+j.key+'">'+poster(j)+'<span><b>'+esc(nameOf(j))+'</b><small>'+(j.kind==='news'?'Tech news':j.kind==='movie'?'Movie':'TV')+' · '+(j.duration?Math.round(j.duration/60)+' min · ':'')+esc(j.date||age(j.ts))+(j.redo?' · '+esc(versionName(j)):'')+(j.transcript?' · '+esc(j.transcript):'')+'</small></span></button></td><td><div class="queueActions">'+status(j)+firstButton(j)+'</div></td><td>'+(j.clip?j.clip+'/'+j.total:j.clips.length||'—')+'</td><td><button class="icon" aria-label="Inspect video" data-episode="'+j.key+'">'+icon('next')+'</button></td></tr>').join('')+'</tbody></table>':empty('queue',summary?'No videos yet':'No matching videos',summary?'Add a movie or episode to a connected source.':'Check your inbox or search.'))+'</section>';
 }
 function nodes(summary){
  return '<section class="panel nodes">'+head('Server health',summary?link('system','Details'):'')+Object.keys(state.nodes).map(host).join('')+'</section>';
@@ -346,7 +343,7 @@ function episodeBody(j){
     const remove=j.kind!=='news'&&!['Complete','Archived','Source missing'].includes(j.stage)?
        '<button data-'+(j.skipped==='series'?'group':'skip')+'="'+j.key+'">'+(j.skipped?'Restore '+j.skipped:'Remove from queue')+'</button>':'';
     return (j.active||j.percent>0&&j.percent<100?meter(j):status(j))+mediaInfo(j)+timing(j)+'<p>Job <code>'+j.key+'</code></p>'+(j.reason?'<pre>'+esc(j.reason)+'</pre>':'')+
-    '<div class="line">'+firstButton(j)+start+remove+jobLink(j.key)+(j.retry&&!j.skipped?'<button data-retry="'+j.key+'">'+icon('refresh')+'Retry video</button>':'')+'</div>'+clips(j,j.clips);
+    '<div class="line">'+firstButton(j)+start+remove+redoButton(j)+jobLink(j.key)+(j.retry&&!j.skipped?'<button data-retry="'+j.key+'">'+icon('refresh')+'Retry video</button>':'')+'</div>'+clips(j,j.clips);
 }
 function draw(){
  if(!state)return;
@@ -371,9 +368,11 @@ function draw(){
    return;
  }
  const body=page==='overview'?metrics()+shelf()+'<div class="grid">'+table(queueRows(state.jobs).slice(0,6),true)+nodes(true)+'</div>'+journal(true):
- page==='queue'?(state.settings.pulse.pulseOnly?'':'<section class="panel runPanel">'+mediaControls()+'</section>')+queueTable():page==='logs'?journal(false):page==='system'?system():library();
+ page==='queue'?(folderId||state.settings.pulse.pulseOnly?'':'<section class="panel runPanel">'+mediaControls()+'</section>')+queueTable():page==='logs'?journal(false):page==='system'?system():library();
  if(body!==$('content')._body){
+    const scroll=$('episodeList')?.scrollTop;
     $('content').innerHTML=body;
+    if(scroll&&$('episodeList'))$('episodeList').scrollTop=scroll;
     $('content')._body=body;
  }
 }
@@ -383,20 +382,25 @@ function route(){
  $('content')._body=null;
  $('content').replaceChildren();
  page=Object.hasOwn(pages,view)?view:'overview';
+ const id=new URLSearchParams(query).get('series');
+ folderId=page==='queue'&&/^[a-f0-9]{20}$/.test(id)?id:'';
+ selectedSource=new URLSearchParams(query).get('source')||'';
+ seasonFilter='';
+ if(folderId)showRemoved=false;
  frozen=false;
  $('freeze').textContent='Freeze';
  $('query').value=new URLSearchParams(query).get('job')||'';
  $('visibility').value=$('service').value='';
  $('level').value=new URLSearchParams(query).get('errors')?'error':'';
  $('mediaType').value='';
- $('mediaType').hidden=!['queue','shorts'].includes(page);
+ $('mediaType').hidden=!!folderId||!['queue','shorts'].includes(page);
  $('visibility').hidden=page!=='shorts';
  $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='logs'?'<label>Operations</label>':'')+'<a class="'+(page===k?'on':'')+'" href="#'+k+'">'+icon(k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',pulse:'Pulse',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
  $('heading').textContent=pages[page][0];
  document.title=pages[page][0]+' · Afterframe Solo';
  $('subtitle').textContent=pages[page][1];
  $('filters').hidden=!['queue','logs','shorts'].includes(page);
- $('query').placeholder=page==='logs'?'Search messages, job IDs, errors…':'Search movies and shows…';
+ $('query').placeholder=folderId?'Search this series…':page==='logs'?'Search messages, job IDs, errors…':'Search movies and shows…';
  for(const id of ['service','level','freeze'])$(id).hidden=page!=='logs';
  $('modal').close();
  draw();
@@ -444,10 +448,14 @@ document.addEventListener('click',async ev=>{
    $('modal').close();
    if(b.hash&&b.hash===location.hash)route();
  }
- if(d.folder!==undefined||d.removed){
-    folderId=d.folder||'';
-    if(page!=='queue'){showRemoved=false;location.hash='queue';return}
-    if(d.removed)showRemoved=!showRemoved;
+ if(d.redo){confirmRedo(b);return}
+ if(d.source){selectedSource=d.source;draw();return}
+ if(d.folder!==undefined){
+    location.hash='queue'+(d.folder?'?series='+d.folder:'');
+    return;
+ }
+ if(d.removed){
+    showRemoved=!showRemoved;
     queuePage=0;
     $('query').value='';
     draw();

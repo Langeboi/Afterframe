@@ -41,7 +41,7 @@ class Reset(unittest.TestCase):
         for path in saved:
             path.write_bytes(b'{"preserve":true}')
         for path in [s/f"{key}.json",s/f"{key}.error.json",s/f"purge-{key}-1.json",s/f"deleted-{key}-1.json",
-                     s/"queue-skips.json",s/"queue-first.json",s/"media-release.json",s/"pulse-status.json",s/"autopilot.json",
+                     s/"redo-jobs.json",s/"queue-skips.json",s/"queue-first.json",s/"media-release.json",s/"pulse-status.json",s/"autopilot.json",
                      s/"drafts"/f"{key}-1.json",s/"thumbnails"/f"{key}-0.jpg",w/"processing.pause"]:
             write(path,dict(session="old"))
         (w/key).mkdir()

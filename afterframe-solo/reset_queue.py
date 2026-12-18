@@ -11,7 +11,7 @@ KEY = r"[a-f0-9]{20}"
 CLIP = r"(?:0[1-9]|10)-[\w-]*\.mp4"
 WORK = {"request.json", "speech.flac", "words.json", "analysis-error.json", "plan.json",
         "render-progress.json", "runtime.json", "caption-plan.json", "done.json"}
-STATE = {"pulse-status.json", "pulse-request.json", "media-release.json", "queue-skips.json", "queue-first.json",
+STATE = {"pulse-status.json", "pulse-request.json", "media-release.json", "queue-skips.json", "queue-first.json", "redo-jobs.json",
          "controller.pulse", "dashboard.pulse"}
 PULSE = {"episode.json", "pulse.json", "cover.jpg", "voice.wav", "pulse.mp4"}
 

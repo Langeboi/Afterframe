@@ -66,6 +66,19 @@ class Publishing(unittest.TestCase):
             self.assertEqual(d.mutate({"op":"autopilot"},self.policy).status_code,400)
             self.send.assert_not_called()
 
+    def test_redo_holds_only_selected_originals(self):
+        self.enable()
+        self.finish(count=2)
+        key="b"*20
+        manifest=read(self.out/key/"episode.json")
+        config=ap.configuration(self.state)
+        write(self.state/"redo-jobs.json",{"c"*20:dict(source=key,parent=key,clip=1)})
+        self.assertFalse(ap.eligible(self.state,config,key,manifest,1))
+        self.assertTrue(ap.eligible(self.state,config,key,manifest,2))
+        write(self.state/"redo-jobs.json",{"d"*20:dict(source=key,scope="series")})
+        self.run_scheduler()
+        self.send.assert_not_called()
+
     def test_activation_checks(self):
         for changed in [dict(confirm=False),dict(rights=False),dict(channel="other"),dict(interval=0),
                         dict(defaults=dict(self.policy["defaults"],privacy="private"))]:

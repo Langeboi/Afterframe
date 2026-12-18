@@ -237,6 +237,43 @@ class Dashboard(TestCase):
         self.assertEqual(stopped["percent"],68)
         self.assertEqual(stopped["stopped"],"Rendering")
 
+    def test_series_restart(self):
+        import media
+        self.assertEqual(self.client.get("/series.js").status_code,200)
+        names=["Harbor.S02E03","Harbor.S01E02","Harbor.S01E01","Elsewhere.S01E01"]
+        for name in names:
+            (d.INBOX/(name+".mp4")).touch()
+        write(d.STATE/"processing.json",dict(episodeOrder="newest"))
+        with patch.dict("os.environ",SETTLE_SECONDS="0",LIBRARY_SCAN_SECONDS="0"):
+            def queue():
+                return list(media.queue(d.INBOX,d.STATE,{},d.EXCHANGE))
+            keys={p.stem:k for p,k,_ in queue()}
+            first=keys[names[0]]
+            def restart(n):
+                return self.client.post("/api/settings/redo",json=dict(
+                    scope="series",key=first,confirm=f"series/{first}/{n}"))
+            def skip(key):
+                self.assertEqual(self.client.post("/api/settings/skip",json=dict(
+                    scope="video",key=key)).status_code,200)
+            skip(keys[names[1]])
+            self.assertEqual(restart(3).status_code,400)
+            result=restart(2)
+            self.assertEqual(result.status_code,202)
+            self.assertEqual(restart(2).status_code,400)
+            self.assertEqual(len(media.revisions(d.STATE)),2)
+            tasks=queue()
+            self.assertEqual([p.stem for p,_,_ in tasks],[names[2],names[0],names[3]])
+            self.assertEqual(tasks[0][1],result.json()["key"])
+            self.assertEqual(tasks[-1][1],keys[names[3]])
+            self.assertEqual(len(self.state()["jobs"]),3)
+            self.client.post("/api/processing/pause")
+            self.assertEqual(queue(),[])
+            self.client.post("/api/processing/resume")
+            skip(tasks[0][1])
+            write(d.STATE/(tasks[1][1]+".error.json"),dict(reason="failed"))
+            self.assertEqual(restart(1).status_code,202)
+            self.assertEqual([p.stem for p,_,_ in queue()],[names[0],names[3]])
+
     def test_run_first_scope_and_undo(self):
         import media
         for name in ("Harbor.S02E01.mp4","Harbor.S01E01.mp4","Escape (2010).mp4","Top (2025).mp4"):

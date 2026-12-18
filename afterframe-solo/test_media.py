@@ -224,6 +224,75 @@ class Media(unittest.TestCase):
             c.process(src,key)
         self.assertEqual([x.name for x in (c.OUT/key).glob("*.mp4")],["01-English.mp4"])
 
+    def test_redo_selected_short_keeps_siblings_and_ledger(self):
+        src=self.tv/"Harbor.S01E01.mkv"
+        src.touch()
+        key=c.identity(src)
+        job=c.EXCHANGE/key
+        job.mkdir()
+        write(job/"done.json",dict(clips=2))
+        original=c.OUT/key
+        original.mkdir()
+        clips=[dict(start=i,end=i+35,title="Moment",description="Test",file=f"{i}.mp4",
+                    words=[[i+.1,i+.4,"Hello"]]) for i in (0,45)]
+        for clip in clips:
+            (original/clip["file"]).write_bytes(b"old")
+        write(original/"episode.json",dict(source=src.name,clips=clips))
+        ledger=c.STATE/"uploads"/f"{key}-2.sent"
+        draft=c.STATE/"drafts"/f"{key}-2.json"
+        for path in (ledger,draft):
+            path.parent.mkdir()
+            write(path,dict(title="Saved"))
+        write(c.STATE/"processing.json",dict(captionLead=190))
+        media.catalog(c.INBOX,c.STATE,refresh=True)
+        def redo():
+            return d.mutate(dict(op="redo"),dict(scope="short",key=key,clip=2,confirm=f"short/{key}/2"))
+        self.assertEqual(redo().status_code,400)
+        write(job/"plan.json",clips)
+        self.assertEqual(redo().status_code,202)
+        self.assertEqual(redo().status_code,400)
+        [(path,new,item)]=list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE))
+        self.assertNotEqual(key,new)
+        data=dict(format=dict(duration=100),streams=[dict(codec_type="audio",tags=dict(language="eng"))])
+        def encode(source,path,clip,*args):
+            self.assertEqual(clip["captionLead"],190)
+            path.write_bytes(b"new")
+        with patch.object(c,"probe",return_value=data),patch.object(worker,"analyze",side_effect=AssertionError), \
+             patch.object(c,"render",side_effect=encode) as render,patch.object(c,"thumbnail"), \
+             patch.object(c.autopilot,"admission",side_effect=AssertionError), \
+             patch.object(c.caption_sync,"review",return_value=(clips[1]["words"],dict(status="checked"))):
+            c.process(path,new,item)
+        render.assert_called_once()
+        manifest=read(c.OUT/new/"episode.json")
+        self.assertIsNone(manifest["session"])
+        self.assertEqual(len(manifest["clips"]),1)
+        self.assertEqual(read(c.EXCHANGE/new/"plan.json"),clips[1:])
+        self.assertEqual(read(job/"plan.json"),clips)
+        self.assertEqual([p.read_bytes() for p in original.glob("*.mp4")],[b"old",b"old"])
+        for path in (ledger,draft):
+            self.assertEqual(read(path),dict(title="Saved"))
+        self.assertFalse(list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE)))
+        # A removed single-clip request must not lock the entire episode.
+        self.assertEqual(redo().status_code,202)
+        [(_,removed,_)]=list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE))
+        self.assertEqual(d.mutate(dict(op="skip"),dict(scope="video",key=removed)).status_code,200)
+        restart=dict(scope="episode",key=key,confirm=f"episode/{key}/1")
+        self.assertEqual(d.mutate(dict(op="redo"),restart).status_code,202)
+        [(path,fresh,item)]=list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE))
+        self.enterContext(patch.object(subtitles,"reuse",return_value=(dialogue(),"Sidecar · en")))
+        def analyze(folder,*args):
+            self.assertTrue((folder/"words.json").exists())
+            write(folder/"plan.json",clips[:1])
+        with patch.object(c,"probe",return_value=data),patch.object(worker,"analyze",side_effect=analyze) as rank, \
+             patch.object(c,"render",side_effect=encode),patch.object(c,"thumbnail"), \
+             patch.object(c.caption_sync,"review",return_value=(clips[0]["words"],dict(status="checked"))):
+            c.process(path,fresh,item)
+        rank.assert_called_once()
+        self.assertEqual(read(c.EXCHANGE/fresh/"plan.json"),clips[:1])
+        self.assertIsNone(read(c.OUT/fresh/"episode.json")["session"])
+        self.assertTrue((c.OUT/new/"episode.json").exists())
+        self.assertFalse(list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE)))
+
     def test_bad_input_records_error_and_moves_on(self):
         bad=self.movies/"Broken (2026).mp4"
         bad.touch()

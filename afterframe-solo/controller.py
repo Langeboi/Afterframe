@@ -164,6 +164,8 @@ def produce(source,key,item,admitted,job,final,started):
             resources.PROFILE[field]=resources.AUTOMATIC[field]
     t.event("Processing settings applied",key,style=settings["style"],ranking=settings["ranking"],limit=settings["limit"],
             minimum=settings["minimum"],maximum=settings["maximum"],contextMax=settings["contextMax"],score=settings["score"])
+    redo=(item or {}).get("redo",{})
+    original=redo.get("source",key)
     local = STATE/f"{key}.json"
     probe_data=None
     if not local.exists():
@@ -175,7 +177,7 @@ def produce(source,key,item,admitted,job,final,started):
         if item is None:
             item=media.metadata(source,*media.location(source,INBOX),source.stat())
         info=dict(item,file=source.name,duration=duration)
-        info["session"]=autopilot.admission(STATE,source,INBOX)
+        info["session"]=None if redo else autopilot.admission(STATE,source,INBOX)
         write(local,info)
         thumbnail(source, key, 0, duration * .23)
     info = read(local)
@@ -196,7 +198,17 @@ def produce(source,key,item,admitted,job,final,started):
         write(local,info)
     audio=info["englishAudio"]
     t.event("Selected English audio",key,track=audio+1,language="en",method=info["audioSelection"])
-    if not (job/"request.json").exists():
+    if redo.get("clip") and not (job/"plan.json").exists():
+        # Copy the untrimmed selection. Caption timing and the mix are rebuilt below.
+        parent=EXCHANGE/redo["parent"]/"plan.json"
+        if parent.parent.is_symlink() or parent.is_symlink() or not parent.is_file():
+            raise ValueError("Original edit plan unavailable. Restart this episode instead.")
+        plan=validate(read(parent),info["duration"])
+        write(job/"plan.json",[plan[redo["clip"]-1]])
+        info["transcript"]="Saved scene"
+        write(local,info)
+        t.event("Reusing selected scene",key,clip=redo["clip"],original=redo["parent"])
+    if not redo.get("clip") and not (job/"request.json").exists():
         t.stage("Checking subtitles",key)
         transcript,method=subtitles.reuse(source,probe_data or probe(source),info["duration"],key,english=True)
         if transcript:
@@ -209,7 +221,7 @@ def produce(source,key,item,admitted,job,final,started):
                                  "-af", "aresample=async=1:first_pts=0", "-sample_fmt", "s16", str(job/"speech.flac")],
                            check=True, stderr=subprocess.PIPE)
             t.finished("Audio ready", size_bytes=(job/"speech.flac").stat().st_size)
-        if identity(source) != key:
+        if identity(source) != original:
             raise ValueError("File changed during extraction")
         info["transcript"]=method
         write(local,info)
@@ -314,7 +326,7 @@ def produce(source,key,item,admitted,job,final,started):
         write(checkpoint,dict(plan=digest,settings=settings,total=len(plan),clips=metadata,captions=captions))
     if admitted and not admitted():
         return
-    if identity(source) != key:
+    if identity(source) != original:
         raise ValueError("File changed during render")
     elapsed=round(time.monotonic()-started,2)
     t.progress(99,phase="Saving media",clipPercent=100)

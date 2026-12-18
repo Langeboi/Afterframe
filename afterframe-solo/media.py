@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import stat
+import secrets
 import time
 
 from common import clean, read, write
@@ -230,6 +231,79 @@ def schedule(index,first,order):
     return sorted(index,key=position)
 
 
+def revisions(state):
+    return preferences.stored(state/"redo-jobs.json",{})
+
+
+def jobs(index,history):
+    """Expand library sources into versioned jobs without modifying the scan cache."""
+    rows=dict(index)
+    latest={}
+    for key,redo in history.items():
+        source=redo["source"]
+        if source not in index:
+            continue
+        rows[key]=dict(index[source],redo=redo)
+        if not redo.get("clip"):
+            old=latest.get(source,source)
+            rows[old]=dict(rows[old],superseded=True)
+            latest[source]=key
+    return rows
+
+
+def redo(state,exchange,index,data):
+    """Create independent work, plan, draft and upload identities for local review."""
+    scope,key,clip=data.get("scope"),data.get("key"),data.get("clip")
+    if (scope not in ("series","episode","short") or not isinstance(key,str)
+            or not re.fullmatch("[a-f0-9]{20}",key) or os.getenv("PULSE_ONLY")=="1"):
+        raise preferences.Invalid("Choose a series, episode or Short.")
+    history=revisions(state)
+    source=history.get(key,{}).get("source",key)
+    row=index.get(source)
+    if not row:
+        raise preferences.Invalid("Source no longer in the library. Check the media share.")
+    show=series(row)
+    if scope=="series" and not show:
+        raise preferences.Invalid("Select a TV series.")
+    if scope=="short":
+        if type(clip) is not int or not 1<=clip<=10:
+            raise preferences.Invalid("Choose a Short.")
+        plan=exchange/key/"plan.json"
+        if (plan.parent.is_symlink() or plan.is_symlink() or not plan.is_file()
+                or len(read(plan))<clip):
+            raise preferences.Invalid("The original edit plan is missing. Restart this episode to select scenes again.")
+    rules=exclusions(state)
+    latest={r["source"]:k for k,r in history.items() if not r.get("clip")}
+    targets={k:v for k,v in index.items() if (series(v) or {}).get("id")==show["id"]} if scope=="series" else {source:row}
+    targets={k:v for k,v in targets.items() if not skipped(latest.get(k,k),v,rules)}
+    if not targets:
+        raise preferences.Invalid("Restore the selection in the media queue first.")
+    if data.get("confirm")!=f"{scope}/{key}/{clip if scope=='short' else len(targets)}":
+        raise preferences.Invalid("The selection changed. Refresh and confirm again.")
+    # Reject repeated clicks, including retries from a stale browser tab.
+    for old,entry in history.items():
+        if entry["source"] not in targets or old in rules["videos"]:
+            continue
+        if scope=="short" and entry.get("clip") and (entry["parent"],entry["clip"])!=(key,clip):
+            continue
+        if not ((exchange/old/"done.json").is_file() or (state/f"{old}.error.json").is_file()
+                or (exchange/old/"analysis-error.json").is_file()):
+            raise preferences.Invalid("A redo is already queued for this selection.")
+    ids=[]
+    now=time.time()
+    for position,k in enumerate(schedule(targets,"","chronological")):
+        new=secrets.token_hex(10)
+        entry=dict(source=k,created=now,position=position,scope=scope)
+        if scope=="short":
+            entry.update(parent=key,clip=clip)
+        history[new]=entry
+        ids.append(new)
+    write(state/"redo-jobs.json",history)
+    write(state/"queue-first.json",dict(keys=ids))
+    t.event("Local redo queued",ids[0],scope=scope,count=len(ids),original=key)
+    return dict(count=len(ids),key=ids[0])
+
+
 def run_first(state):
     return set(preferences.stored(state/"queue-first.json",{}).get("keys",[]))
 
@@ -249,7 +323,7 @@ def prioritize(state,exchange,out,index,key,clear):
         keys=[]
     else:
         rules=exclusions(state)
-        keys=[k for k in group if not skipped(k,index[k],rules) and not (out/k).exists()
+        keys=[k for k in group if not index[k].get("superseded") and not skipped(k,index[k],rules) and not (out/k).exists()
               and not (exchange/k/"done.json").exists() and not (exchange/k/"analysis-error.json").exists()
               and not (state/f"{k}.error.json").exists()]
         if not keys:
@@ -260,7 +334,7 @@ def prioritize(state,exchange,out,index,key,clear):
 
 
 def queue(inbox,state,seen,exchange,first=""):
-    index=observe(inbox,state,seen)
+    index=jobs(observe(inbox,state,seen),revisions(state))
     now=time.monotonic()
     sources=roots(inbox)
     rules=exclusions(state)
@@ -268,16 +342,18 @@ def queue(inbox,state,seen,exchange,first=""):
     selected=run_first(state)
     if selected:
         # Preserve episode order and any explicit single-video Pulse release.
-        ordered.sort(key=lambda k:(k!=first,k not in selected))
+        ordered.sort(key=lambda k:(k!=first,k not in selected,
+                                   index[k].get("redo",{}).get("position",0) if k in selected else 0))
     for key in ordered:
         if (exchange/"processing.pause").exists():
             return
-        if now-seen[key]<int(os.getenv("SETTLE_SECONDS","90")):
+        info=index[key]
+        source=info.get("redo",{}).get("source",key)
+        if info.get("superseded") or now-seen[source]<int(os.getenv("SETTLE_SECONDS","90")):
             continue
         if ((exchange/key/"done.json").exists() or (state/f"{key}.error.json").exists()
                 or (exchange/key/"analysis-error.json").exists()):
             continue
-        info=index[key]
         if skipped(key,info,rules) or info["origin"] not in sources:
             continue
         root=sources[info["origin"]]
@@ -285,7 +361,7 @@ def queue(inbox,state,seen,exchange,first=""):
         if not path.is_relative_to(root) or ".." in path.parts:
             continue
         try:
-            if path.resolve()!=path or not path.is_file() or identity(path,inbox)!=key:
+            if path.resolve()!=path or not path.is_file() or identity(path,inbox)!=source:
                 continue
         except (OSError,RuntimeError):
             continue

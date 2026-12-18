@@ -89,7 +89,7 @@ def failure_details(value):
     return reason if isinstance(reason,dict) else {"detail":str(reason)[:800]}
 
 
-def episode(key, source, nodes, indexed=None, config=None, manifests=None):
+def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds=None):
     job = EXCHANGE/key
     local = STATE/f"{key}.json"
     failure = STATE/f"{key}.error.json"
@@ -118,7 +118,7 @@ def episode(key, source, nodes, indexed=None, config=None, manifests=None):
             ledger = STATE/"uploads"/f"{key}-{i}"
             status = "Uploaded" if ledger.with_suffix(".sent").exists() else (
                 "Check Studio" if ledger.with_suffix(".pending").exists() else "Local")
-            if status=="Local" and autopilot.eligible(STATE,config,key,details,i):
+            if status=="Local" and autopilot.eligible(STATE,config,key,details,i,holds):
                 status="Scheduled"
             item["clips"].append(dict(index=i,sync=clip.get("sync"),edit=clip.get("edit"),genre=clip.get("genre"), poster=(STATE/"thumbnails"/f"{key}-{i}.jpg").is_file(), **prefs.draft(STATE,key,i,clip),
                                       render_s=clip.get("render_s"),elapsed_s=clip.get("elapsed_s"),seconds=clip["end"]-clip["start"], status=status))
@@ -167,7 +167,10 @@ def snapshot(request):
     manifests={p.parent.name for p in OUT.glob("*/episode.json") if KEY.fullmatch(p.parent.name)}
     keys.update(dict.fromkeys(manifests))
     catalog=media.catalog(INBOX,STATE)
-    entries=catalog["items"]
+    history=media.revisions(STATE)
+    holds=autopilot.redo_holds(history)
+    active={h.get("job") for h in nodes.values() if h.get("online")}
+    entries=media.jobs(catalog["items"],history)
     keys.update({key:Path(row["relative"]).name for key,row in entries.items() if KEY.fullmatch(key)})
     config=autopilot.configuration(STATE)
     rules=media.exclusions(STATE)
@@ -176,7 +179,19 @@ def snapshot(request):
     removed=[]
     for k,v in keys.items():
         info=entries.get(k)
-        item=episode(k,v,nodes,info,config,manifests)
+        # A fresh episode run takes the place of unfinished older work. Published
+        # versions remain viewable, with their own upload records and drafts.
+        if info and info.get("superseded") and k not in manifests and k not in active:
+            continue
+        item=episode(k,v,nodes,info,config,manifests,holds)
+        if k in history:
+            item["redo"]=history[k]
+        if k in manifests and info and item.get("kind")!="news":
+            item["canRedo"]=(EXCHANGE/k/"plan.json").is_file()
+        if info and info.get("superseded"):
+            item["previous"]=True
+        if not info:
+            item["offline"]=True
         # Keep finished episodes in the series total during a source-share outage.
         known=info or load(STATE/f"{k}.json",{})
         show=media.series(known) if known.get("relative") and known.get("origin") else None
@@ -360,18 +375,25 @@ def mutate(params,data):
             t.event("Pulse settings saved")
         elif op=="pulse-run":
             pulse.request(STATE,OUT)
+        elif op=="redo":
+            if data.get("scope")=="short":
+                key,n=data.get("key"),data.get("clip")
+                if not isinstance(key,str) or type(n) is not int or not clip_file(key,n):
+                    raise prefs.Invalid("Choose an available Short.")
+            result=media.redo(STATE,EXCHANGE,media.catalog(INBOX,STATE)["items"],data)
+            return JSONResponse(result,202)
         elif op=="run-first":
             key=data.get("key")
             clear=data.get("clear",False)
             if (not isinstance(key,str) or not KEY.fullmatch(key) or type(clear) is not bool
                     or os.getenv("PULSE_ONLY")=="1"):
                 raise prefs.Invalid("Choose a movie or series from the media queue.")
-            media.prioritize(STATE,EXCHANGE,OUT,media.catalog(INBOX,STATE)["items"],key,clear)
+            media.prioritize(STATE,EXCHANGE,OUT,media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE)),key,clear)
         elif op in ("skip","restore"):
             key,scope=data.get("key"),data.get("scope")
             if not isinstance(key,str) or not KEY.fullmatch(key) or scope not in ("video","series"):
                 raise prefs.Invalid("Select a video or series.")
-            entries=media.catalog(INBOX,STATE)["items"]
+            entries=media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE))
             row=entries.get(key)
             if not row:
                 raise prefs.Invalid("Video no longer in the library.")
@@ -402,8 +424,8 @@ def mutate(params,data):
             if target not in ("all",""):
                 if not isinstance(target,str) or not KEY.fullmatch(target):
                     raise prefs.Invalid("Choose a video from the media queue.")
-                row=media.catalog(INBOX,STATE)["items"].get(target)
-                if (not row or media.skipped(target,row,media.exclusions(STATE)) or (OUT/target).exists()
+                row=media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE)).get(target)
+                if (not row or row.get("superseded") or media.skipped(target,row,media.exclusions(STATE)) or (OUT/target).exists()
                         or (EXCHANGE/target/"done.json").exists() or (STATE/f"{target}.error.json").exists()
                         or (EXCHANGE/target/"analysis-error.json").exists()):
                     raise prefs.Invalid("Choose an available, unfinished video. Retry failed videos first.")
@@ -511,7 +533,7 @@ def asset(request):
     name = request.path_params.get("name","index.html")
     if name in VOICE_SAMPLES:
         return FileResponse(ASSETS/name,media_type="audio/mpeg")
-    if name not in ("index.html","app.js","settings.js","pulse.js","style.css"):
+    if name not in ("index.html","app.js","series.js","settings.js","pulse.js","style.css"):
         return Response(status_code=404)
     return FileResponse(ASSETS/name)
 

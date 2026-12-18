@@ -8,7 +8,7 @@ from unittest.mock import patch
 import controller
 import worker
 
-from common import write
+from common import read, write
 from render import FF, probe
 
 
@@ -74,6 +74,18 @@ class Pipeline(unittest.TestCase):
                         worker,"run_speech",side_effect=simulate_speech),patch.dict(os.environ,RANKING="lightweight"):
                     controller.process(source, key)
                     controller.process(source, key)
+                    if not os.getenv("DEMO_DIR"):
+                        import media
+                        index={key:media.metadata(source,"inbox",source.name,source.stat())}
+                        redo=media.redo(root,controller.EXCHANGE,index,dict(
+                            key=key,scope="short",clip=1,confirm=f"short/{key}/1"))["key"]
+                        write(root/"processing.json",dict(captionLead=195))
+                        controller.process(source,redo,media.jobs(index,media.revisions(root))[redo])
+                        revised=read(root/redo/"episode.json")
+                        self.assertEqual(revised["clips"][0]["sync"]["lead_ms"],195)
+                        self.assertEqual(revised["media"]["englishAudio"],1)
+                        self.assertTrue((root/redo/revised["clips"][0]["file"]).is_file())
+                        self.assertEqual(read(controller.EXCHANGE/redo/"plan.json"),read(job/"plan.json"))
                 self.assertEqual(len(list((root/key).glob("*.mp4"))),1)
                 self.assertTrue((job/"done.json").exists())
                 for index in (0, 1):
