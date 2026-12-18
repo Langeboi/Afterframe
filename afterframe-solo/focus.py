@@ -6,6 +6,8 @@ import time
 
 from common import clean
 import telemetry
+import accents
+from caption_sync import display_words
 
 FPS = 10
 WINDOW = 1080/1200
@@ -116,14 +118,17 @@ def rhythm(clip,ratio,tight,medium):
         cursor=b
     result={0:[],1:[],2:[]}
     cuts=0
+    fast=edit.get("tone")=="urgent" or clip.get("genre") in ("Action","Thriller")
+    # Prefer changes of framing at the turn and payoff, with shorter holds for tense scenes.
+    hold,target,minimum=(4.6,3.0,1.95) if fast else (5.6,3.8,2.35)
     for a,b,x,level in segments:
         other=max(0,level-1) if level else 1
         view=other if level==2 and b-a>=6 else level
-        while b-a>=5.6:
-            options=[(abs(t-a-3.8)-weight,t) for t,weight in marks if a+2.35<=t<=min(a+5.6,b-1.6)]
+        while b-a>=hold:
+            options=[(abs(t-a-target)-weight,t) for t,weight in marks if a+minimum<=t<=min(a+hold,b-1.6)]
             if not options:
-                options=[(abs(w[0]-start-a-4.5),w[0]-start) for w in clip["words"]
-                         if a+3<=w[0]-start<=min(a+5.6,b-1.6)]
+                options=[(abs(w[0]-start-a-target),w[0]-start) for w in clip["words"]
+                         if a+minimum<=w[0]-start<=min(a+hold,b-1.6)]
             if not options:
                 break
             boundary=round(min(options)[1]*30)/30
@@ -159,14 +164,14 @@ def graph(ratio, crops, medium=()):
     return graph+",ass=cue.ass,"
 
 
-# Constant, renderer-owned typefaces and RGB colors. Transcript text is never a font name.
-INK = {
-    "speech":   ("DejaVu Sans",      "7FFF77", False),
-    "question": ("DejaVu Sans",      "20EAFF", True),
-    "urgent":   ("DejaVu Sans",      "FF5948", True),
-    "reveal":   ("DejaVu Serif",     "FFCA25", False),
-    "quiet":    ("DejaVu Serif",     "D795FF", False),
-    "figure":   ("DejaVu Sans Mono", "57CFFF", False),
+# Punctuation and tone control typography, never which words receive colour.
+FACES = {
+    "speech":   ("DejaVu Sans",      False),
+    "question": ("DejaVu Sans",      True),
+    "urgent":   ("DejaVu Sans",      True),
+    "reveal":   ("DejaVu Serif",     False),
+    "quiet":    ("DejaVu Serif",     False),
+    "figure":   ("DejaVu Sans Mono", False),
 }
 
 
@@ -193,7 +198,7 @@ def caption_face(clip,i,j):
     elif i<=edit.get("turn_word",-1)<j:
         beat="turn"
     kind=impact(" ".join(w[2] for w in words[i:j]),beat,edit.get("tone"))
-    face,rgb,slant=INK[kind]
+    face,slant=FACES[kind]
     # Keep one typeface through a phrase and repeat the same design on every render.
     if kind=="speech" and i and words[i-1][2].endswith((".","?","!")):
         variation=(sum(map(ord,clip.get("title","")))+i)%7
@@ -201,7 +206,7 @@ def caption_face(clip,i,j):
             face="DejaVu Serif"
         elif variation==1:
             slant=True
-    return face,rgb[4:]+rgb[2:4]+rgb[:2],slant,kind
+    return face,slant,kind
 
 
 BREAKS = (".","!","?",",",":","…")
@@ -242,6 +247,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     if brand == "AF / AFTERFRAME":
         brand = "AFTERFRAME"
     add(1,"Tag",0,duration,r"\an5\pos(524,1460)\fs32\fsp5\c&HFFFFFF&\alpha&H45&\bord2\blur2",brand)
+    marks=accents.highlights(clip)
     lines = headline(clip["title"].upper())
     size = min(fontsize(part,66,930) for part in lines)
     # A compact opening headline slides away, leaving the scene unobstructed.
@@ -250,11 +256,11 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     top = 470 if not lower and ratio >= 1.5 and not any(a < end for a,_,_ in crops) else 263
     for n,part in enumerate(lines):
         y = int(top + (n-(len(lines)-1)/2)*size*.98)
-        accent = "9FFFC2" if n==len(lines)-1 else "FFFFFF"
+        text=accents.headline(part,clip["words"],marks)
         add(2,"Head",0,end,rf"\an5\move(535,{y},535,{y-36},{until-300},{until})\fad(0,250)\fs{size}"
-            rf"\bord3\blur1\shad2\c&H{accent}&",part)
+            r"\bord3\blur1\shad2\c&HFFFFFF&\fscx94\fscy94\t(0,170,\fscx100\fscy100)",text)
 
-    words = clip["words"] if clip.get("captions",True) else []
+    words = display_words(clip["words"],offset,clip.get("captionLead",90)) if clip.get("captions",True) else []
     for i,j in phrases(words):
         tokens = [clean(w[2],32).upper() for w in words[i:j]]
         begin = words[i][0]-offset
@@ -262,7 +268,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
                      words[j][0]-offset if j<len(words) else duration)
         tight = ratio < 1.35 or any(a<=begin<b for a,b,_ in crops)
         y = 1272 if lower else (1060 if tight else 1120)
-        face,color,slant,kind = caption_face(clip,i,j)
+        face,slant,kind = caption_face(clip,i,j)
         # Anchor the full phrase, including invisible future words, to prevent horizontal jitter.
         split = len(tokens)
         if len(" ".join(tokens))>15 or len(tokens)>=5:
@@ -275,17 +281,20 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
             text = " ".join(tokens[first:last])
             size = fontsize(text, 78 if accent else 70 if kind in ("urgent","reveal") else 66,
                             740 if face=="DejaVu Serif" else 820)
-            fx = rf"\an5\pos(510,{cy})\fs{size}\fn{face}\fsp1\i{int(slant or (accent and kind=="speech"))}"
-            # One glow and one crisp foreground per reveal. No repeated zoom on each word.
+            fx = rf"\an5\fs{size}\fn{face}\fsp1\i{int(slant or (accent and kind=="speech"))}"
+            # The right and left edges stay anchored as each new word is revealed.
+            emphasis=any(i+n in marks for n in range(first,last))
             for k in range(first,last):
                 a = words[i+k][0]-offset
                 b = words[i+k+1][0]-offset if k+1<last else finish
-                shown = " ".join(tokens[first:k+1])
+                shown = accents.painted(tokens[first:k+1],i+first,marks)
                 hidden = (r"{\alpha&HFF&} "+" ".join(tokens[k+1:last])) if k+1<last else ""
-                ink = color if accent or k==len(tokens)-1 else "FFFFFF"
-                if not accent and k==len(tokens)-1 and k>first:
-                    shown = " ".join(tokens[first:k])+rf" {{\c&H{color}&}}"+tokens[k]
-                    ink = "FFFFFF"
-                add(2,"Voice",a,b,fx+rf"\bord9\blur14\3c&H{color}&\alpha&HA0&",shown+hidden)
-                add(3,"Voice",a,b,fx+rf"\bord5\3c&H000000&\shad2\4a&H60&\c&H{ink}&",shown+hidden)
+                position=accents.motion(510,cy,words[i+k][0]-words[i+first][0],emphasis)
+                # A soft timed halo only on the emphasized token. Keep the rest neutral.
+                if i+k in marks:
+                    color=accents.COLORS[marks[i+k]]
+                    before=(r"{\alpha&HFF&}"+" ".join(tokens[first:k])+" ") if k>first else ""
+                    glow=before+rf"{{\alpha&HA8&\t(0,200,\alpha&HFF&)}}"+tokens[k]+hidden
+                    add(2,"Voice",a,b,fx+position+rf"\bord7\blur12\3c&H{color}&",glow)
+                add(3,"Voice",a,b,fx+position+r"\bord5\3c&H000000&\shad2\4a&H60&\c&HFFFFFF&",shown+hidden)
     return "".join(events)

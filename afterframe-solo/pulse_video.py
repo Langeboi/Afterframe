@@ -30,6 +30,8 @@ BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-file
 RATE = 24000
 FPS = 30
 ART = tuple(pulse_parts.SUBJECTS)
+PULSE_INK={"speech":"7FFF77","question":"20EAFF","urgent":"FF5948","reveal":"FFCA25",
+           "quiet":"D795FF","figure":"57CFFF"}
 DEFAULT_VOICE = "am_michael"
 VOICES = {"am_michael":"Michael · Male", "am_fenrir":"Fenrir · Male",
           "am_onyx":"Onyx · Male", "am_puck":"Puck · Male",
@@ -335,7 +337,7 @@ def frame(beats, captions, t, brand, stills=None, detail=True, stage=None):
         takeaway=i==len(beats)-1 and caption is captions[-1]
         kind=focus.impact(phrase,"payoff" if takeaway else "")
         f=fit(phrase,828,62,kind)
-        highlight="#"+focus.INK[kind][1]
+        highlight="#"+PULSE_INK[kind]
         x=504-f.getlength(" ".join(tokens))/2
         for j,token in enumerate(tokens):
             d.text((x,1350 if stage else 1320),token,font=f,anchor="lm",fill=highlight if j==index else "#ffffff",stroke_width=4,stroke_fill="#050709")
@@ -369,7 +371,8 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
               subjects=[b["art"] for b in beats],
               diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
     output=folder/"pulse.mp4"
-    captions=list(groups(words))
+    sync["lead_ms"]=90
+    captions=list(groups(caption_sync.display_words(words)))
     def encode(encoder):
         hardware, codec=resources.encoder_args(encoder,resources.PROFILE.get("gpu_index",0))
         vf="format=nv12,hwupload" if hardware else "format=yuv420p"

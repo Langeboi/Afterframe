@@ -30,8 +30,24 @@ FEEDS = {
     "Google Research": "https://research.google/blog/rss/",
     "Cloudflare": "https://blog.cloudflare.com/rss/",
 }
+ORIGINAL_FEEDS=frozenset(FEEDS)
+FEEDS.update({
+    "BleepingComputer":"https://www.bleepingcomputer.com/feed/",
+    "SecurityWeek":"https://www.securityweek.com/feed/",
+    "KrebsOnSecurity":"https://krebsonsecurity.com/feed/",
+    "Cisco Talos":"https://blog.talosintelligence.com/rss/",
+    "Tom's Hardware":"https://www.tomshardware.com/feeds.xml",
+    "TechPowerUp":"https://www.techpowerup.com/rss/news",
+    "OpenAI":"https://openai.com/news/rss.xml",
+    "Hugging Face":"https://huggingface.co/blog/feed.xml",
+    "Microsoft Security":"https://www.microsoft.com/en-us/security/blog/feed/",
+})
 STOP = set("the a an with from into will over its for are has after not what when about your they that this more how new why their and but out now than says first here tech you can could just want get still been have like best make need say says some these take big consider wants must".split())
-TOPIC = re.compile(r"\b(ai|amd|intel|arm|chips?|processors?|models?|robot\w*|batter\w+|google|apple|nvidia|tesla|gpu\w*|rtx|openai|microsoft|android|iphone|space\w*|quantum|software|comput\w*|linux|launch\w*|gaming|phones?|laptops?)\b",re.I)
+TOPIC = re.compile(r"\b(cve|vulnerabilit\w*|cyber\w*|ransomware|hack\w*|breach\w*|zero.day|malware|security|patch\w*|"
+                   r"hardware|cpu\w*|motherboard\w*|graphics|ryzen|geforce|memory|ssd\w*|ddr\d|ram|semiconductor\w*|"
+                   r"gemini|claude|anthropic|llm\w*|chatgpt|deepmind|research\w*|neural|"
+                   r"antitrust|regulator\w*|scandal\w*|investigat\w*|lawsuit\w*|fraud|layoffs|"
+                   r"ai|amd|intel|arm|chips?|processors?|models?|robot\w*|batter\w+|google|apple|nvidia|tesla|gpu\w*|rtx|openai|microsoft|android|iphone|space\w*|quantum|software|comput\w*|linux|launch\w*|gaming|phones?|laptops?)\b",re.I)
 
 
 class Skip(Exception):
@@ -155,17 +171,54 @@ def terms(text):
     return set(re.findall(r"[a-z0-9]{2,}",text.lower()))-STOP
 
 
+CVE=re.compile(r"\bCVE-\d{4}-\d{4,}\b",re.I)
+DISPUTE=re.compile(r"\b(?:alleg\w*|scandal\w*|lawsuit\w*|antitrust|regulator\w*|suing|sues?|"
+                   r"fraud|misconduct|indict\w*|accus\w*|criminal|whistleblower\w*|controvers\w*|"
+                   r"rumou?rs?|reportedly|investigat\w*|leak\w*|layoffs?|settlement)\b",re.I)
+SECURITY=re.compile(r"\b(?:cve|zero.day|cyber\w*|vulnerabilit\w*|breach\w*|patch\w*|malware|"
+                    r"security|hack\w*|ransomware|exploit\w*|phishing|advisory)\b",re.I)
+ANNOUNCEMENT=re.compile(r"\b(?:announc\w*|launch\w*|introduc\w*|unveil\w*|releas\w*|"
+                        r"available|rolls? out|updates?|research\w*|breakthrough\w*|advisory|"
+                        r"patch\w*|vulnerabilit\w*|cve|benchmark\w*)\b",re.I)
+
+
+def coverage(item):
+    text=item["title"]+" "+item["text"][:450]
+    if DISPUTE.search(text):
+        return "industry"
+    if SECURITY.search(text):
+        return "security"
+    if ANNOUNCEMENT.search(text) and not MECHANISM.search(text):
+        return "release"
+    return "engineering"
+
+
+def official(item):
+    text=item["title"]+" "+(item.get("lead") or item["text"])[:700]
+    return (item["name"] in PRIMARY and allowed(item["name"],item["url"]) and
+            not DISPUTE.search(text) and bool(ANNOUNCEMENT.search(text)))
+
+
+def brief(pair):
+    return len(pair)==1 and pair[0].get("brief") is True and official(pair[0])
+
+
 def related(a,b):
     if a["url"]==b["url"]:
         return True
+    ids=[set(CVE.findall(x["title"].upper())) for x in (a,b)]
+    if all(ids):
+        return bool(ids[0]&ids[1])
     x,y=terms(a["title"]),terms(b["title"])
-    common=len(x&y)
+    # A year and "review" alone should not link unrelated launches.
+    common=len({w for w in x&y if not re.fullmatch(r"20\d\d|reviews?|year",w)})
     return common>=2 and common/max(1,min(len(x),len(y)))>=.38
 
 
-PRIMARY={"Google","Microsoft","NVIDIA","MIT News","NVIDIA Developer","Google Research","Cloudflare"}
-PARENTS={"NVIDIA Developer":"NVIDIA","Google Research":"Google"}
-GENERIC={"ai","google","nvidia","amd","openai","microsoft","apple","tech","model","models",
+PRIMARY={"Google","Microsoft","NVIDIA","MIT News","NVIDIA Developer","Google Research","Cloudflare",
+         "Cisco Talos","OpenAI","Hugging Face","Microsoft Security"}
+PARENTS={"NVIDIA Developer":"NVIDIA","Google Research":"Google","Microsoft Security":"Microsoft"}
+GENERIC={"review","year","years","best","top","ai","google","nvidia","amd","openai","microsoft","apple","tech","model","models",
          "software","intel","first","launches","launch","announces","company","says","data",
          "to","on","by","in","at","of","as","if","an","no","so","it","its","has","had","is",
          "do","we","or","be","up","out","off","get","use","can","was","now","new","more",
@@ -242,7 +295,7 @@ def candidates(entries,history,now,quality=False):
     return chosen
 
 
-def collect(names,history,now,quality=False):
+def collect(names,history,now,quality=False,briefs=False):
     entries=[]
     for name in names:
         try:
@@ -252,13 +305,22 @@ def collect(names,history,now,quality=False):
         except Exception as exc:
             log.event("Pulse feed unavailable",level="warn",publisher=name,error=type(exc).__name__)
     ranked=candidates(entries,history,now,quality)
-    log.event("Pulse stories ranked",articles=len(entries),candidates=len(ranked))
+    singles=[]
+    if briefs:
+        for item in entries:
+            if official(item) and not any(related(item,old) for old in history):
+                singles.append(item)
+        singles.sort(key=lambda x:(depth(x["text"][:1500])+int(bool(SECURITY.search(x["title"])))*5
+                                   -(now-x["ts"])/7200),reverse=True)
+    log.event("Pulse stories ranked",articles=len(entries),candidates=len(ranked),official=len(singles))
+    ranked.extend([[dict(item,brief=True)] for item in singles])
     if not ranked:
-        raise Skip("No fresh, matching headlines from two publishers. Check feeds in Activity.")
+        raise Skip("No fresh matching reports or eligible official announcements. Check feeds in Activity.")
     return ranked
 
 
 def enrich(pair,quality=False):
+    single=brief(pair)
     limit=8000 if quality else 2600
     for item in pair:
         if len(item["text"])<(3500 if quality else 1000):
@@ -270,6 +332,10 @@ def enrich(pair,quality=False):
                 log.event("Using Pulse feed excerpt",publisher=item["name"],error=type(exc).__name__)
         item["text"]=item["text"][:limit]
     pair[:]=[x for x in pair if len(x["text"])>=140]
+    if single:
+        if not brief(pair) or len(pair[0]["text"].split())<130 or DISPUTE.search(pair[0]["text"]):
+            raise Skip("Official report has insufficient detail or needs corroboration.")
+        return
     if len(pair)<2:
         raise Skip("Fewer than two articles had enough readable detail.")
 
@@ -320,7 +386,10 @@ def evidence_options(pair):
                 excerpts.append(dict(id=number,text=excerpt))
         if excerpts:
             material.append(dict(publisher=item["name"],headline=item["title"],passages=excerpts))
-    if len({publisher(x["publisher"]) for x in material})<2:
+    if brief(pair):
+        if len(set(text.casefold() for _,text in options.values()))<4:
+            raise Skip("Too few distinct passages in the official report.")
+    elif len({publisher(x["publisher"]) for x in material})<2:
         raise Skip("Too few readable passages from distinct publishers.")
     return material,options
 
@@ -331,6 +400,11 @@ def citation_choices(pair,options):
     groups={number:publisher(pair[source-1]["name"]) for number,(source,_) in options.items()}
     lead=next(iter(groups.values()))
     choices={name:list(options) for name in SCENES}
+    if brief(pair):
+        split=max(1,len(options)//2)
+        choices["opening"]=list(options)[:split]
+        choices["evidence"]=list(options)[split:]
+        return choices
     choices["opening"]=[n for n,group in groups.items() if group==lead]
     choices["evidence"]=[n for n,group in groups.items() if group!=lead]
     return choices
@@ -407,7 +481,15 @@ def validate(plan,pair):
         if len(b["line"].split())<6 or any(len(w)>32 for w in b["line"].split()):
             raise Skip("A narration line needs rewriting.")
     total=sum(len(b["line"].split()) for b in plan["beats"])
-    if len(used)<2:
+    if brief(pair):
+        name=publisher(pair[0]["name"])
+        if not re.search(r"\b"+re.escape(name)+r"\b",plan["beats"][0]["line"],re.I):
+            raise Skip("Name the official publisher in the opening line.")
+        if len({b["quote"].casefold() for b in plan["beats"]})<3:
+            raise Skip("Use at least three distinct supporting passages in this brief.")
+        if DISPUTE.search(" ".join([plan["title"],plan["description"]]+[b["line"] for b in plan["beats"]])):
+            raise Skip("Disputed claims require two publishers.")
+    elif len(used)<2:
         raise Skip("Use passage IDs from at least two different publishers.")
     if not 95<=total<=145:
         raise Skip(f"The script has {total} words. Aim for 110 to 125 words across six scenes.")
@@ -500,7 +582,21 @@ Write opening, context, mechanism, evidence, limits and takeaway in that order. 
 passage before writing its line. Base the line on that passage. In evidence, add a relevant fact
 from a different publisher than the opening. Do not speak passage IDs. Keep digits as in the source.
 Use at most 96 characters for the title, 380 for the description and 205 per narration line. Attribute forecasts and company claims. No invented numbers, quotations, links or advice."""
-    if angle:
+    topic=coverage(pair[0])
+    if topic!="engineering" or brief(pair):
+        prompt=prompt.replace("Explain the change, mechanism and caveats.","Explain the development, impact and caveats.")
+        prompt=prompt.replace("from a different publisher than the opening","from another supplied passage" if brief(pair) else "from the second publisher")
+        prompt+="""
+Report the actual event. Explain what happened, who is affected, why it matters, the evidence,
+what remains uncertain and the practical consequence. Do not invent a technical mechanism."""
+        if topic=="security":
+            prompt+=" Cover affected products, impact and documented mitigations. Avoid exploit instructions."
+        elif topic=="industry":
+            prompt+=" Distinguish allegations, official findings and responses. Attribute contested claims. Do not imply guilt."
+        if brief(pair):
+            prompt+=f" This is a single official report. Name {publisher(pair[0]['name'])} in the opening. Attribute claims, and never imply independent confirmation."
+        prompt+=" "+angle
+    elif angle:
         prompt+="""
 Report the actual new result. Avoid generic tutorials, product lists and buying advice.
 Use the six scenes to cover the change, prior bottleneck, mechanism, evidence, scope or limitation,
@@ -527,19 +623,24 @@ Other scenes may cite any supplied passage. Never invent support to satisfy a ci
     log.event("Pulse storyboard validated",model=model,
               publishers=sorted({b["publishers"][0] for b in plan["beats"]}),
               words=sum(len(b["line"].split()) for b in plan["beats"]))
-    return audit(model,review_material(pair),plan,bool(angle))
+    return audit(model,review_material(pair),plan,bool(angle) and topic=="engineering" and not brief(pair))
 
 
 def review_material(pair):
-    return [dict(id=i,headline=x["title"],article=x["text"],
+    return [dict(id=i,publisher=x["name"],headline=x["title"],article=x["text"],
                  **({"lead":x["lead"]} if x.get("lead") else {})) for i,x in enumerate(pair,1)]
 
 
 def audit(model,material,plan,quality,original=None):
     checks=REVIEW
     criteria=""
+    event_test="""Check that both articles cover the same event, even when their angles differ.
+Reject unrelated reports. Treat allegations as allegations and check attribution."""
+    if len(material)==1:
+        checks=schema(all_supported={"type":"boolean"},no_contradictions={"type":"boolean"})
+        event_test="Check this official report. Require attribution for claims. Reject unsupported accusations or claims of independent confirmation."
     if quality:
-        checks=schema(**REVIEW["properties"],specific_change={"type":"boolean"},
+        checks=schema(**checks["properties"],specific_change={"type":"boolean"},
                       explains_mechanism={"type":"boolean"},evidence_in_context={"type":"boolean"})
         criteria=""" Require a specific development, a causal explanation of how it works, and
 evidence in context including relevant constraints. Reject generic explainers and sales pitches.
@@ -552,9 +653,7 @@ Metaphors are acceptable only if clearly illustrative and consistent with the fa
         criteria+=""" Compare the new narration to original_lines. Require the same meaning, attribution,
 qualifiers and technical distinctions in each scene, and a more natural reading with less repetition.
 Reject ambiguous pronouns and strained synonyms."""
-    verdict=ask(model,"""Audit independently. same_event means both reports cover the same specific announcement,
-result or incident. Different details, angles and background are fine. Reject different events
-even if companies overlap. Use headlines and leads for event identity.
+    verdict=ask(model,"Audit independently. "+event_test+"""
 Check each scene against its cited passage and article. Check narration, headings, title, description and
 the meaning of any explanatory diagrams and steps against the articles. Reject unsupported claims,
 contradictions, speculative details stated as facts, or misleading use of numbers."""+criteria,
@@ -628,7 +727,7 @@ technical terms even when repeated. Keep each scene's step phrases in order. Kee
         if sum(remaining.values())>=sum(repeats.values()):
             raise Skip("The edit did not reduce repetition.")
         material=review_material(articles)
-        audit(model,material,copy,True,original=lines)
+        audit(model,material,copy,coverage(articles[0])=="engineering" and not brief(articles),original=lines)
     except (Skip,KeyError,ValueError,TypeError,AttributeError,OSError) as exc:
         log.event("Keeping reviewed Pulse wording",reason=str(exc) if isinstance(exc,Skip) else type(exc).__name__)
         return draft
@@ -645,8 +744,11 @@ def editorial(model,sources):
         articles.append(dict(source,text=excerpt,lead=lead))
     drafts=[]
     rejected=[]
-    for angle in ("Lead with the engineering bottleneck.", "Explain how the design differs from the earlier approach.",
-                  "Open with a concrete result and trace its cause."):
+    angles=("Lead with the engineering bottleneck.", "Explain how the design differs from the earlier approach.",
+            "Open with a concrete result and trace its cause.")
+    if coverage(articles[0])!="engineering" or brief(articles):
+        angles=("Lead with what happened.","Lead with who is affected.","Lead with the strongest documented finding.")
+    for angle in angles:
         log.stage("Writing and checking Pulse",model=model,sources=len(articles),angle=angle)
         try:
             feedback=" Address the previous review. "+rejected[-1] if rejected else ""
@@ -690,8 +792,17 @@ def source_pairs(group):
 
 
 def check_event(model,pair):
-    if pair[0]["title"].casefold()==pair[1]["title"].casefold():
-        return  # The independent script audit still checks both articles.
+    titles=[x["title"].casefold() for x in pair]
+    platforms=[set(re.findall(r"\b(?:ios|android|windows|linux|macos)\b",title.replace("iphone","ios")))
+               for title in titles]
+    # Give a shared product and platform (e.g. Google Finance for iPhone/iOS) or exact
+    # bulletin ID one full editorial audit instead of two opportunities for a false veto.
+    def phrases(title):
+        words=title.split()
+        return {(a,b) for a,b in zip(words,words[1:]) if (terms(a+" "+b)-GENERIC) and a not in STOP and b not in STOP}
+    if (titles[0]==titles[1] or set(CVE.findall(titles[0])) & set(CVE.findall(titles[1]))
+            or (platforms[0]&platforms[1] and phrases(titles[0])&phrases(titles[1]))):
+        return
     material=[dict(headline=x["title"],lead=x["text"][:750]) for x in pair]
     answer=ask(model,"""Do both reports describe the same specific announcement, result or incident?
 Different perspectives on that event are fine. A company or topic in common alone is insufficient.
@@ -706,10 +817,14 @@ def research(settings,history):
     now=time.time()
     log.stage("Reading Pulse feeds")
     quality=settings.get("quality",False)
-    pairs=collect(settings["feeds"],history,now,quality)
+    groups=collect(settings["feeds"],history,now,quality,settings.get("briefs",False))
+    pairs=[g for g in groups if len(g)>=2]
+    official_reports=[g for g in groups if settings.get("briefs") and brief(g)]
     model=settings["model"]
-    # On a same-day retry, rotate to the next group rather than repeating the same three stories.
-    offset=(settings.get("retry",0)*3)%len(pairs)
+    # Move the starting point on every retry, including when there are exactly three groups.
+    retry=settings.get("retry",0)
+    offset=retry*(3 if len(pairs)>3 else 1)%max(1,len(pairs))
+    first=retry*(2 if len(official_reports)>2 else 1)%max(1,len(official_reports))
     candidates_to_try=(pairs[offset:]+pairs[:offset])[:8]
     checked=set()
     drafts_attempted=0
@@ -747,6 +862,21 @@ def research(settings,history):
             rejected.append(reason)
             log.event("Pulse candidate declined",level="warn",publishers=[x["name"] for x in group],
                       headlines=[x["title"][:180] for x in group],reason=reason)
+        for group in (official_reports[first:]+official_reports[:first])[:2]:
+            single=[dict(group[0])]
+            context=dict(publisher=single[0]["name"],headlines=[single[0]["title"]])
+            try:
+                enrich(single,quality)
+                log.stage("Writing and checking Pulse",model=model,**context)
+                log.event("Trying an attributed official brief",**context)
+                draft=editorial(model,single) if quality else write_story(model,single)
+                return draft,single
+            except (Skip,json.JSONDecodeError) as exc:
+                reason=str(exc) if isinstance(exc,Skip) else "The writer returned invalid review data."
+                rejected.append(reason)
+                log.event("Pulse official brief declined",level="warn",reason=reason,**context)
+        if not rejected:
+            raise Skip("No usable reports. Check the selected feeds.")
         reason=Counter(rejected).most_common(1)[0][0]
         count=len(rejected)
         noun="story" if count==1 else "stories"

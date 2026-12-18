@@ -89,7 +89,7 @@ class EditTests(unittest.TestCase):
                 "drawbox=color=blue:t=fill:enable='gte(t,2)'","-f","lavfi","-i",
                 "sine=frequency=550:duration=4,volume=0:enable='lt(t,2)'",
                 "-c:v","libx264","-c:a","aac",str(src)],check=True)
-            clip=dict(start=0,end=3,cuts=[(30,60)],title="Cut",style="close",words=[])
+            clip=dict(start=0,end=3,cuts=[(30,60)],title="Cut",style="close",words=[],fade="off",soundtrack="off")
             with patch("close.plan",return_value=([],[])):
                 render.render(src,out,clip,"Example",1)
             frames=subprocess.check_output(render.FF+["-i",str(out),"-vf",
@@ -112,6 +112,23 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(report["matched"],5)
         self.assertEqual(result[2],[13,13.3,"AI"])
         self.assertTrue(all(x[1]<=y[0] for x,y in zip(result,result[1:])))
+
+    def test_display_lead_is_frame_aligned_and_does_not_change_words(self):
+        visible=sync.display_words(self.words,12,90)
+        self.assertEqual(visible[0][0],12)
+        self.assertAlmostEqual(visible[1][0],12.30)
+        self.assertAlmostEqual(sync.display_words(self.words,12,0)[1][0],12.4)
+        self.assertEqual(self.words[1][0],12.4)
+        self.assertEqual([w[1:] for w in self.words],[w[1:] for w in visible])
+
+    def test_missing_word_between_touching_anchors(self):
+        self.heard.pop(2)
+        self.heard[1][1]=self.heard[2][0]
+        updated,report=sync.align(self.words,self.heard,12,15)
+        self.assertEqual(report["status"],"aligned")
+        self.assertEqual(updated[2][2],"AI")
+        self.assertTrue(all(x[1]<=y[0] for x,y in zip(updated,updated[1:])))
+        self.assertEqual(updated[3][0],13.4)
 
     def test_uncertain_input_retains_original(self):
         for heard in [[],self.heard[:3],[[a+2,b+2,w,p] for a,b,w,p in self.heard]]:
@@ -149,8 +166,10 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(focus.caption_face(clip,2,3)[0],"DejaVu Sans")
         for text in (render.overlay(clip,"TV",1),focus.overlay(clip,render.HEADER,render.stamp,render.headline)):
             self.assertIn(r"\fnDejaVu Serif",text)
-            self.assertIn("FFEA20",text)
-            self.assertIn("25CAFF",text)
+            # Neither a question nor a closing pronoun warrants an accent.
+            self.assertNotIn("FFEA20",text)
+            self.assertNotIn("25CAFF",text)
+            self.assertIn(r"\move(",text)
 
     def test_titles_are_contextual_and_can_stay_short(self):
         rows=["What happened?", "Why did you change the locks?", "I left."]

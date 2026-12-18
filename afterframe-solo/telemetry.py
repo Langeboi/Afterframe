@@ -125,7 +125,8 @@ def failure(message, exc, job=None, **context):
     elif info.get("errno") in (1,13,30):
         info["hint"]="Check the app account's permissions on the source, work and output mounts."
     elif info.get("error")=="NoClips":
-        info["hint"]="Check transcript language, dialogue gaps and the minimum score in System."
+        info["detail"]=str(exc)[:240]
+        info["hint"]="Review the transcript language, clip duration and minimum score in System."
     elif info.get("stage")=="Transcribing":
         info["hint"]="Check the first audio track, model download and available memory."
     elif info.get("stage") in ("Inspecting media","Extracting audio"):

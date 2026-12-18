@@ -149,6 +149,64 @@ class Illustrations(unittest.TestCase):
             self.assertEqual(images.illustrate("Title",plan["beats"]),{})
 
 class Research(unittest.TestCase):
+    def test_official_brief_requires_evidence_and_attribution(self):
+        text=" ".join(f"Google has released the new Acme computer for {subject}. "+ARTICLE
+                      for subject in ("students","teachers","schools","colleges","researchers","visitors"))
+        item=dict(name="Google",title="Google releases an Acme computer for students",
+                  text=text,url="https://blog.google/story",ts=NOW.timestamp(),brief=True)
+        self.assertTrue(news.brief([item]))
+        self.assertFalse(news.brief([dict(item,name="The Verge")]))
+        self.assertFalse(news.brief([dict(item,title="Google faces a lawsuit over the new release")]))
+        self.assertFalse(news.brief([dict(item,url="https://example.com/")]))
+        with self.assertRaises(news.Skip):
+            news.evidence_options([dict(item,brief=False)])
+        def answer(model,prompt,payload,schema):
+            if "beats" not in schema["required"]:
+                self.assertNotIn("same_event",schema["required"])
+                self.assertNotIn("explains_mechanism",schema["required"])
+                return dict.fromkeys(schema["required"],True)
+            plan=storyboard()
+            scenes={}
+            ids=schema["properties"]["beats"]["properties"]
+            for i,(name,beat) in enumerate(zip(news.SCENES,plan["beats"])):
+                beat.pop("source")
+                beat.pop("quote")
+                beat["line"]="Google says "+beat["line"]
+                choices=ids[name]["properties"]["passage"]["enum"]
+                beat["passage"]=choices[(i*3)%len(choices)]
+                scenes[name]=beat
+            return dict(plan,beats=scenes)
+        settings=dict(pulse.defaults(),model="local",quality=False)
+        with patch.object(news,"collect",return_value=[[item]]),patch.object(news,"load_model"),patch.object(
+                news,"ollama"),patch.object(news,"ask",side_effect=answer):
+            plan,selected=news.research(settings,[])
+            self.assertEqual(len(selected),1)
+            plan["beats"][0]["line"]=plan["beats"][0]["line"].replace("Google says ","")
+            with self.assertRaisesRegex(news.Skip,"official publisher"):
+                news.validate(plan,selected)
+            with self.assertRaises(news.Skip):
+                news.research(dict(settings,briefs=False),[])
+
+    def test_matching_product_and_cve_go_to_full_audit(self):
+        for titles in [("Try the new Google Finance app on iOS","Google Finance lands on iPhone with a dedicated iOS app"),
+                       ("Vendor fixes CVE-2026-12345","New update for CVE-2026-12345")]:
+            pair=[dict(x,title=name) for x,name in zip(PAIR,titles)]
+            self.assertTrue(news.related(*pair))
+            with patch.object(news,"ask",side_effect=AssertionError):
+                news.check_event("local",pair)
+            with patch.object(news,"ask",return_value=dict(same_event=False)),self.assertRaises(news.EventMismatch):
+                news.audit("local",news.review_material(pair),storyboard(),False)
+        self.assertFalse(news.related(dict(PAIR[0],title="Update for CVE-2026-12345"),
+                                      dict(PAIR[1],title="Update for CVE-2026-12346")))
+        self.assertFalse(news.related(dict(PAIR[0],title="2026 year in review"),dict(PAIR[1],title="2026 laptop review")))
+
+    def test_industry_and_security_do_not_require_engineering_breakthrough(self):
+        for headline in ["Acme faces antitrust lawsuit","Acme issues a security patch for a vulnerability"]:
+            pair=[dict(x,title=headline) for x in PAIR]
+            with patch.object(news,"ask",side_effect=[writer_output(),dict.fromkeys(news.REVIEW["required"],True)]) as ask:
+                news.write_story("local",pair,"Report the change.")
+                self.assertNotIn("explains_mechanism",ask.call_args.args[-1]["required"])
+
     def test_publisher_constraints_before_generation(self):
         # Reproduce a writer that always picks the first permitted ID.
         pair=[dict(PAIR[0],name=name) for name in
@@ -214,7 +272,7 @@ class Research(unittest.TestCase):
                 news.write_story("local",PAIR,"Explain how it works.")
 
     def test_activity_explains_rejection_and_retry_changes_candidates(self):
-        pairs=[[dict(x,title=f"Development {i}",text=x["text"]*30) for x in PAIR] for i in range(5)]
+        pairs=[[dict(x,title=f"Development {i}",text=("Memory bandwidth improved. "+x["text"])*30) for x in PAIR] for i in range(5)]
         def answer(model,prompt,payload,schema):
             if "beats" in schema["required"]:
                 return writer_output([dict(x,text=x["text"]*30) for x in PAIR])
@@ -394,6 +452,46 @@ class DailyQueue(unittest.TestCase):
         self.c.dispatch({})
         self.assertEqual(self.research.call_count,2)
         self.queue.assert_called_once()
+
+    def test_retry_backoff_until_success(self):
+        from datetime import timedelta
+        self.now=NOW
+        self.research.side_effect=news.Skip("Reports differ")
+        for i,delay in enumerate((5,15,30,60,60)):
+            self.assertTrue(pulse.tick(self.s,self.o))
+            info=pulse.status(self.s,self.o)
+            self.assertEqual(info["nextSearch"],self.now.timestamp()+delay*60)
+            self.assertEqual(self.research.call_args.args[0]["retry"],i)
+            self.now+=timedelta(minutes=delay,seconds=-1)
+            self.assertFalse(pulse.tick(self.s,self.o))
+            self.now+=timedelta(seconds=1)
+        pause=self.jobs/"processing.pause"
+        pause.touch()
+        self.assertFalse(pulse.tick(self.s,self.o))
+        pause.unlink()
+        self.research.side_effect=None
+        self.assertTrue(pulse.tick(self.s,self.o))
+        self.now+=timedelta(hours=1)
+        self.assertFalse(pulse.tick(self.s,self.o))
+        self.assertTrue(pulse.status(self.s,self.o)["done"])
+        self.assertIsNone(pulse.status(self.s,self.o)["nextSearch"])
+
+    def test_upgrade_retries_existing_skip_and_respects_custom_feeds(self):
+        self.now=NOW
+        old=pulse.defaults()
+        del old["briefs"],old["autoRetry"]
+        old["feeds"]=list(news.ORIGINAL_FEEDS)
+        write(self.s/"pulse-settings.json",old)
+        self.assertIn("SecurityWeek",pulse.config(self.s)["feeds"])
+        old["feeds"]=["Google","TechCrunch"]
+        write(self.s/"pulse-settings.json",old)
+        self.assertEqual(pulse.config(self.s)["feeds"],old["feeds"])
+        write(self.s/"pulse-status.json",dict(date=pulse.local_time(old).date().isoformat(),stage="Skipped"))
+        write(self.s/"pulse-settings.json",dict(old,autoRetry=False))
+        self.assertFalse(pulse.tick(self.s,self.o))
+        write(self.s/"pulse-settings.json",old)
+        self.assertTrue(pulse.tick(self.s,self.o))
+        self.assertEqual(self.research.call_count,1)
 
     def test_pause_skip_failure_and_manual_recovery(self):
         self.now=NOW
@@ -615,8 +713,9 @@ class TechnicalReporting(unittest.TestCase):
 
     def test_editor_rejects_generic_pitches(self):
         shallow=dict.fromkeys(news.REVIEW["required"],True)
+        pair=[dict(x,title="Acme changes the memory architecture") for x in PAIR]
         with patch.object(news,"ask",side_effect=[writer_output(),shallow]) as writer,self.assertRaises(news.Skip):
-            news.write_story("local",PAIR,"Lead with the result.")
+            news.write_story("local",pair,"Lead with the result.")
         self.assertIn("explains_mechanism",writer.call_args.args[-1]["required"])
 
     def test_math_examples(self):

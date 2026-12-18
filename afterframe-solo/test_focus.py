@@ -45,7 +45,7 @@ class Focus(unittest.TestCase):
         text=script()
         self.assertIn("0:00:05.20,Head",text)
         self.assertIn(r"WHO{\alpha&HFF&} KNOWS",text)
-        self.assertIn("0:00:00.26",text)
+        self.assertIn("0:00:00.16",text)
         self.assertIn("ANSWER?",text)
         clip.update(captions=False,brand=r"Studio{\pos(0,0)}")
         self.assertNotIn(",Voice,",script())
@@ -61,7 +61,7 @@ class Focus(unittest.TestCase):
                             "drawbox=x=320:y=0:w=320:h=320:c=blue:t=fill",
                             "-f","lavfi","-i","sine=duration=3","-c:v","libx264","-c:a","aac",str(src)],
                            check=True)
-            clip=dict(scene(),start=0,end=3,words=[],style="focus")
+            clip=dict(scene(),start=0,end=3,words=[],style="focus",fade="off")
             with patch("focus.plan",return_value=[(0,1,.25),(1,2,.75)]):
                 render.render(src,out,clip,"Test",1)
             pixels=subprocess.check_output(render.FF+["-i",str(out),"-vf",

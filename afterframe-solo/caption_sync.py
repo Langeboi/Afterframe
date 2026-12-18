@@ -11,6 +11,18 @@ import time
 import telemetry
 
 
+def display_words(words,start=0,lead_ms=90):
+    """Advance the visible words only. Preserve speech timings for audio, cuts and SRT."""
+    result=[]
+    for a,b,text in words:
+        # ASS rounds to centiseconds. Round down within the chosen video frame so
+        # libass paints it on that frame, never an extra frame later.
+        frame=max(0,round((a-start-lead_ms/1000)*30))
+        visible=start+(frame*100//30)/100
+        result.append([visible,b,text])
+    return result
+
+
 def align(words, heard, start, end):
     """Match runs of words in order. Never move a word onto an isolated sound-alike."""
     def tokens(rows):
@@ -35,6 +47,14 @@ def align(words, heard, start, end):
     left=start
     for i,(a,b) in [*anchors.items(),(len(words),(end,end))]:
         gap=words[prev+1:i]
+        # Whisper can attach an unmatched contraction to the end of the previous
+        # token. Preserve both reliable onsets and reclaim just the needed space.
+        if result and a-left<.04*len(gap):
+            available=a-result[-1][0]
+            if available<.025*(len(gap)+1):
+                return words,dict(report,reason="Overlapping speech")
+            space=min(available*len(gap)/(len(gap)+1),max(.04*len(gap),sum(v-u for u,v,_ in gap)))
+            left=result[-1][1]=a-space
         if a-left<.02*len(gap):
             return words,dict(report,reason="Overlapping speech")
         if gap:
@@ -52,7 +72,7 @@ def align(words, heard, start, end):
     if (peak>1.5 or any(not start<=a<b<=end for a,b,_ in result)
             or any(w[1]>v[0] for w,v in zip(result,result[1:]))):
         return words,dict(report,reason="Uncertain timing between matches")
-    report.update(shift_ms=round(peak*1000),status="aligned" if peak>=.065 else "checked")
+    report.update(shift_ms=round(peak*1000),status="aligned" if peak>=.033 else "checked")
     return (result if report["status"]=="aligned" else words),report
 
 
@@ -132,7 +152,8 @@ def recognize(path,model,pull,english,words,start,end):
             if count:
                 candidate=[[max(start,a+start),min(end,b+start),text] for a,b,text in refined]
                 peak=max(abs(a[0]-b[0]) for a,b in zip(candidate,words))
-                if .035<=peak<=1.5 and all(a<b for a,b,_ in candidate):
+                if (.033<=peak<=1.5 and all(a<b for a,b,_ in candidate)
+                        and all(x[1]<=y[0] for x,y in zip(candidate,candidate[1:]))):
                     aligned=candidate
                     report.update(status="aligned",shift_ms=round(peak*1000))
         except (ValueError,RuntimeError,IndexError,TypeError,AttributeError) as exc:

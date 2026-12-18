@@ -21,6 +21,22 @@ class SoloTests(unittest.TestCase):
             with self.assertRaises(worker.NoClips):
                 worker.rank(dialogue(),42)
 
+    def test_strong_dialogue_is_not_rejected_above_100(self):
+        rows=["Why did the officer touch the gun?!"]+[f"Where did witness number {n} go?!" for n in range(12)]
+        rows+=["Is the evidence safe?","Yes!"]
+        results=worker.lightweight(rows,[(0,len(rows)-1)],[.65])
+        self.assertEqual(results[0]["score"],100)
+
+    def test_rules_keep_looking_after_poor_pacing(self):
+        words=dialogue()+[[a+50,b+50,text] for a,b,text in dialogue()]
+        def ranked(rows,choices,*args):
+            def pick(i):
+                return dict(id=i,score=85,title="Example",description="Testing")
+            return [pick(0),pick(len(choices)-1)]
+        with patch.object(worker,"lightweight",side_effect=ranked),patch.object(worker,"pacing",side_effect=[None,4]):
+            result=worker.select(words,92,worker.lightweight)
+            self.assertGreater(result[0]["start"],40)
+
     def test_device_policy(self):
         tiny=resources.choose(2, 2000, 0)
         self.assertEqual((tiny["device"], tiny["speech"],tiny["llm"]), ("cpu","tiny",""))

@@ -48,11 +48,16 @@ function pipelineFields(d){
  '<small>With a usual maximum of 59s, the editor can extend a scene for essential setup or a late answer. Set the context limit to 59s or choose a shorter usual maximum to disable extensions.</small>'+
  pair(number('score','Minimum score',0,100),number('limit','Shorts per video, up to',1,10))+
  field('style','Editing style',d.style,{close:'Close · Cinematic framing and lower captions',focus:'Focus · Shot framing and live captions',poster:'Poster · Full scene and headline'})+
+ pair(field('fade','Ending fade',d.fade,{'1':'1 second','1.25':'1.25 seconds','1.5':'1.5 seconds',off:'Off'}),
+ field('soundtrack','Background music',d.soundtrack,{auto:'Automatic · scene mood',ambient:'Ambient',tension:'Tension',off:'Original audio only'}))+
+ '<small>The picture fades after the last line when possible. A quiet original score dips under dialogue. Turn it off for shows with a strong soundtrack.</small>'+
  field('stories','Look for a three-scene story across each TV episode',d.stories,'check')+
  field('vision','Episode frame analysis',d.vision,{auto:'Automatic · installed vision models only',off:'Dialogue only','moondream:latest':'Moondream · download if allowed'})+
  '<small>Qwen looks for related events. Vision samples a frame every eight seconds and can take longer. Dialogue rules skip both passes.</small>'+
  field('brand','On-screen label',d.brand,'text','required maxlength="24"')+
  field('captions','Burn in timed captions',d.captions,'check')+
+ number('captionLead','Show captions early (ms)',0,200)+
+ '<small>90 ms gives readers a short lead. Increase if words still feel late, or use 0 for speech timing. Exported SRT times stay tied to the audio.</small>'+
  '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>';
 }
 function connectionPanel(){

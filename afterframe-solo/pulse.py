@@ -21,14 +21,14 @@ import telemetry as log
 
 
 def defaults():
-    return dict(enabled=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,
+    return dict(enabled=True,autoRetry=True,briefs=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,
                 model="auto",feeds=list(news.FEEDS))
 
 
 def validate(data):
     if (not isinstance(data,dict) or data.keys()!=defaults().keys()
             or type(data["hour"])!=int or not 0<=data["hour"]<=23
-            or any(type(data[k])!=bool for k in ("enabled","music","detail","quality","cinematic"))
+            or any(type(data[k])!=bool for k in ("enabled","autoRetry","briefs","music","detail","quality","cinematic"))
             or type(data["pace"])!=int or not 90<=data["pace"]<=120
             or not isinstance(data["voice"],str) or data["voice"] not in video.VOICES
             or data["model"] not in ("auto","qwen2.5:3b","qwen2.5:7b")
@@ -51,7 +51,10 @@ def validate(data):
 def config(state):
     saved=preferences.stored(state/"pulse-settings.json",defaults())
     if isinstance(saved,dict):
-        for key in ("detail","zone","quality","cinematic","pace"):
+        if ("briefs" not in saved and isinstance(saved.get("feeds"),list)
+                and all(isinstance(x,str) for x in saved["feeds"]) and set(saved["feeds"])==news.ORIGINAL_FEEDS):
+            saved["feeds"]=list(news.FEEDS)
+        for key in ("detail","zone","quality","cinematic","pace","briefs","autoRetry"):
             saved.setdefault(key,defaults()[key])
     return validate(saved)
 
@@ -106,6 +109,13 @@ def release_media(state,out,target):
     log.event("Media queue override changed",target=target or "schedule",date=when.date().isoformat())
 
 
+def next_search(settings,last,when):
+    if (settings["enabled"] and settings["autoRetry"] and last.get("date")==when.date().isoformat()
+            and last.get("stage") in ("Skipped","Failed") and last.get("searchMiss",last["stage"]=="Skipped")):
+        # Legacy skipped editions have no retry timestamp and can start on the next scan.
+        return last.get("nextSearch",0)
+
+
 def hold_reason(state,out,now=None,*,include_release=True,key=None):
     settings=config(state)
     when=local_time(settings,now)
@@ -120,6 +130,8 @@ def hold_reason(state,out,now=None,*,include_release=True,key=None):
         return "Waiting for the requested Pulse draft"
     last=preferences.stored(state/"pulse-status.json",{})
     if last.get("date")==date and last.get("stage") in ("Skipped","Failed"):
+        if next_search(settings,last,when) is not None:
+            return "Waiting for the next Pulse search"
         return "Pulse needs a retry"
     if when.hour<settings["hour"]:
         return f'Waiting for Pulse at {settings["hour"]:02d}:00 {settings["zone"]}'
@@ -132,7 +144,7 @@ def status(state,out):
     date=when.date().isoformat()
     last=preferences.stored(state/"pulse-status.json",{})
     queued=(state/"pulse-request.json").is_file()
-    return dict(release=media_release(state,when),config=settings,publishers=list(news.FEEDS),voices=video.VOICES,
+    return dict(nextSearch=next_search(settings,last,when),release=media_release(state,when),config=settings,publishers=list(news.FEEDS),voices=video.VOICES,
                 queued=queued,last=last,done=completed(state,out,date),hold=hold_reason(state,out,when),
                 pulseOnly=os.getenv("PULSE_ONLY")=="1")
 
@@ -190,7 +202,8 @@ def publish_local(out,state,key,date,settings,story,sources,started):
         timings["illustrations"]=round(time.monotonic()-before,2)
         duration,words=video.render(folder,story["beats"],settings,model_root,stills,timings)
         elapsed=round(time.monotonic()-started,2)
-        description=story["description"]+"\n\nSources\n"+"\n".join(
+        credit=("Official source · "+sources[0]["name"]+"\n\n") if len(sources)==1 else ""
+        description=credit+story["description"]+"\n\nSources\n"+"\n".join(
             s["name"]+" · "+s["url"] for s in references)+"\n\nAI narration and illustrative graphics. #TechNews #Shorts"
         clip=dict(title=story["title"],description=description,file="pulse.mp4",start=0,end=duration,
                   kind="news",style="pulse",genre="Science & Technology",series=settings["brand"],
@@ -216,6 +229,7 @@ def tick(state,out,now=None):
     if (EXCHANGE/"processing.pause").exists():
         return False
     settings=config(state)
+    fixed_time=now is not None
     now=local_time(settings,now)
     date=now.date().isoformat()
     key=key_for(date)
@@ -228,22 +242,34 @@ def tick(state,out,now=None):
         pending.unlink(missing_ok=True)
         return False
     recovering=last.get("stage")=="Running" and last.get("date")==date
-    if not manual and not recovering and (not settings["enabled"] or now.hour<settings["hour"] or
-                                         last.get("date")==date):
-        return False
+    due=next_search(settings,last,now)
+    if not manual and not recovering:
+        if not settings["enabled"] or now.hour<settings["hour"]:
+            return False
+        if last.get("date")==date and (due is None or now.timestamp()<due):
+            return False
     if settings["model"]=="auto":
         settings["model"]="qwen2.5:7b" if resources.live().get("gpu_free",0)>=8000 else "qwen2.5:3b"
-    retry=last.get("retry",0)+int(manual and not recovering) if last.get("date")==date else 0
+    retry=last.get("retry",0)+int(not recovering) if last.get("date")==date else 0
     def record(stage,note,**extra):
         write(state/"pulse-status.json",dict(date=date,stage=stage,note=note,key=key,ts=time.time(),
                                               model=settings["model"],retry=retry,**extra))
+    def missed(stage,note):
+        delay=(5,15,30,60)[min(retry,3)]
+        finished=now if fixed_time else local_time(settings)
+        next_at=finished.timestamp()+delay*60
+        record(stage,note,searchMiss=True,nextSearch=next_at)
+        if settings["autoRetry"] and settings["enabled"]:
+            log.event("Pulse will search again",key,attempt=retry+1,delay_min=delay,nextSearch=next_at)
     started=time.monotonic()
     record("Running","Preparing today’s story.",quality=settings["quality"])
     log.event("Pulse production started",key,date=date,zone=settings["zone"],manual=manual,
               quality=settings["quality"],budget_s=14400 if settings["quality"] else None)
+    searching=True
     try:
         with production_window(14400 if settings["quality"] else 0):
             story,pair=news.research(dict(settings,retry=retry),history(out))
+            searching=False
             sources,timings=publish_local(out,state,key,date,settings,story,pair,started)
         check=[]
         for i,b in enumerate(story["beats"],1):
@@ -257,11 +283,14 @@ def tick(state,out,now=None):
         log.event("Pulse production budget exhausted",key,level="warn")
         record("Failed","The four-hour budget expired. Review Activity and retry.")
     except news.Skip as exc:
-        record("Skipped",str(exc))
+        missed("Skipped",str(exc))
         log.event("Pulse edition skipped",level="warn",reason=str(exc))
     except Exception as exc:
         log.failure("Pulse production failed",exc,key)
-        record("Failed","Check Activity for details. Correct the issue and run again.")
+        if searching and isinstance(exc,(OSError,ValueError,TypeError,KeyError)):
+            missed("Failed","The search or local writer was unavailable. Check Activity.")
+        else:
+            record("Failed","Check Activity for details. Correct the issue and run again.")
     finally:
         pending.unlink(missing_ok=True)
         log.stage("Idle")

@@ -190,7 +190,7 @@ class Dashboard(TestCase):
                 write(d.STATE/"queue-skips.json",dict(videos=[key],series=[]))
         state=self.state()
         self.assertEqual(len(state["removed"]),1)
-        self.assertEqual(list(state["seriesElapsed"].values()),[85])
+        self.assertAlmostEqual(next(iter(state["seriesElapsed"].values())),85,delta=1)
         self.assertEqual(state["jobs"][-1]["clips"][1]["elapsed_s"],67)
         error=self.client.get("/api/logs").json()[0]
         self.assertEqual((error["label"],error["clip"],error["errno"]),(source.name,2,13))

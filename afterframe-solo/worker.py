@@ -1,4 +1,5 @@
 """Sequential speech and ranking for one machine."""
+from bisect import bisect_left
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from common import clean, read, write
 from resources import PROFILE
 import telemetry as t
 import story_arc
+import accents
 
 SETTINGS = {}
 
@@ -49,8 +51,8 @@ GENRES = ["Comedy","Drama","Mystery","Thriller","Romance","Sci-Fi","Fantasy",
 PICKS = {
     "type": "object", "required": ["picks"],
     "properties": {"picks": {"type": "array", "maxItems": 2, "items": {
-        "type": "object", "required": ["id", "turn", "tone", "context", "score", "title", "description", "genre", "tags"],
-        "properties": {"id": {"type": "integer"}, "turn": {"type":"integer"}, "score": {"type": "integer"},
+        "type": "object", "required": ["id", "turn", "tone", "context", "score", "title", "description", "genre", "tags", "accents"],
+        "properties": {"accents": accents.SCHEMA, "id": {"type": "integer"}, "turn": {"type":"integer"}, "score": {"type": "integer"},
                        "tone":{"type":"string","enum":["quiet","urgent","reveal","neutral"]},
                        "context":{"type":"string","enum":["none","setup","answer"]},
                        "title": {"type": "string"}, "description": {"type": "string"},
@@ -78,12 +80,13 @@ Write the headline a viewer needs to understand the opening. Use a specific ques
 or a brief description of the situation. Usually use 4 to 11 words. Two words can work if they carry
 the scene on their own. Avoid generic labels, vague pronouns and revealing the payoff.
 Avoid credits, recaps, false claims, cliff cuts and spoilers in titles.
-Reply JSON {"picks":[{"id":0,"turn":4,"tone":"reveal","context":"none","score":85,"title":"Why is the door still locked?","description":"One accurate sentence","genre":"Mystery","tags":["missing key"]}]}.
+Reply JSON {"picks":[{"id":0,"turn":4,"tone":"reveal","context":"none","score":85,"title":"Why is the door still locked?","description":"One accurate sentence","genre":"Mystery","tags":["missing key"],"accents":[{"term":"key","kind":"object"}]}]}.
 Use candidate ID, score 0-100 for dramatic quality, titles up to 60 characters.
 Infer a genre from the scene. When uncertain use Entertainment. Add up to four relevant short tags without hashtags. Use the dialogue language for titles, descriptions and tags. Return empty picks for weak material.
 """
+    prompt+=accents.PROMPT
     payload = {"model": PROFILE.get("llm") or os.getenv("LLM_MODEL", "qwen2.5:7b"), "format": PICKS,
-               "stream": False, "options": {"temperature": 0.2, "num_ctx": 6144, "num_predict": 420, "num_thread": PROFILE.get("threads", 2)},
+               "stream": False, "options": {"temperature": 0.2, "num_ctx": 6144, "num_predict": 650, "num_thread": PROFILE.get("threads", 2)},
                "prompt": prompt + json.dumps({"lines": dict(enumerate(rows)),
                              "extended_ids":list(extended),"intervals_inclusive": dict(enumerate(candidates))}, ensure_ascii=False, separators=(",",":"))}
     if os.getenv("CPU_ONLY")=="1":
@@ -127,6 +130,8 @@ def select(words, duration, judge=None, arc=None, admitted=None):
     judge = judge or ask
     rows = sentences(words)
     picks = []
+    starts=[w[0] for w in words]
+    candidates=suggestions=slow=0
     low,normal=SETTINGS.get("minimum",30),SETTINGS.get("maximum",59)
     high=SETTINGS.get("contextMax",90) if normal==59 else normal
     # Keep the lookahead inside the same transcript budget even with longer scenes.
@@ -190,6 +195,7 @@ def select(words, duration, judge=None, arc=None, admitted=None):
                 by_opening.setdefault(pair[0],[]).append(pair)
             groups=list(by_opening.values())
             choices=[pair for i in range(36) for pair in groups[round(i*(len(groups)-1)/35)]]
+        candidates+=len(choices)
         t.event("Scoring dialogue", offset_s=offset, candidates=len(choices))
         before = time.monotonic()
         texts=[r[2] for r in block]
@@ -200,7 +206,9 @@ def select(words, duration, judge=None, arc=None, admitted=None):
             result=judge(texts,choices,extended)
         else:
             result=judge(texts,choices)
+        suggestions+=len(result)
         t.event("Window scored", offset_s=offset, suggestions=len(result), elapsed_s=round(time.monotonic()-before, 2))
+        accepted=[]
         for p in result:
             if not isinstance(p, dict) or type(p.get("id")) is not int or not 0 <= p["id"] < len(choices):
                 continue
@@ -217,7 +225,11 @@ def select(words, duration, judge=None, arc=None, admitted=None):
             a,b=intervals[i,j]
             edit=dict(turn=round(block[turn][0]-a,3),payoff=round(block[j][0]-a,3),
                       tail=round(b-block[j][1],3),editor="rules" if judge is lightweight else "model")
-            clip_words = [w for w in words if block[i][0] <= w[0] and w[1] <= block[j][1]]
+            if judge is lightweight and any(i<=last and j>=first for first,last in accepted):
+                continue
+            begin=bisect_left(starts,block[i][0])
+            finish=bisect_left(starts,block[j][1])
+            clip_words=[w for w in words[begin:finish] if w[1]<=block[j][1]]
             if p["id"] in extended:
                 if p.get("context") not in ("setup","answer"):
                     continue
@@ -226,12 +238,16 @@ def select(words, duration, judge=None, arc=None, admitted=None):
             edit["tone"]=p.get("tone") if p.get("tone") in ("quiet","urgent","reveal","neutral") else "neutral"
             pace=pacing(clip_words)
             if pace is None:
+                slow+=1
                 continue
+            accepted.append((i,j))
             genre=p.get("genre") if p.get("genre") in GENRES else "Entertainment"
             tags=p.get("tags",[])
             tags=[clean(x,40).replace(","," ").strip("# ") for x in tags[:4] if isinstance(x,str)] if isinstance(tags,list) else []
-            picks.append(dict(edit=edit,pace=pace,genre=genre,tags=tags,start=a, end=b, score=p["score"], title=opening_title([r[2] for r in block[i:j]],p["title"]),
+            picks.append(dict(edit=edit,accents=p.get("accents",[]),pace=pace,genre=genre,tags=tags,start=a, end=b, score=p["score"], title=opening_title([r[2] for r in block[i:j]],p["title"]),
                               description=clean(p["description"], 450), words=clip_words))
+            if judge is lightweight and len(accepted)>=2:
+                break
     selected = [arc] if arc else []
     used=list(arc["segments"]) if arc else []
     for p in sorted(picks, key=lambda p: -(p["score"]+p["pace"])):
@@ -242,10 +258,23 @@ def select(words, duration, judge=None, arc=None, admitted=None):
             selected.append(p)
             used.append((p["start"],p["end"]))
     if not selected:
-        t.event("No eligible scenes",level="warn",candidates=len(picks),words=len(words),
-                threshold=SETTINGS.get("score",int(os.getenv("MIN_SCORE","65"))),
-                best_score=max((p["score"] for p in picks),default=None))
-        raise NoClips("No qualifying dialogue clips")
+        threshold=SETTINGS.get("score",int(os.getenv("MIN_SCORE","65")))
+        best=max((p["score"] for p in picks),default=None)
+        if not words:
+            reason="No dialogue in the transcript."
+        elif not candidates:
+            reason="No complete dialogue exchange fits the configured duration. Check punctuation and language."
+        elif not suggestions:
+            reason="The model did not nominate any scenes."
+        elif picks:
+            reason=f"Best eligible scene scored {best}. The minimum is {threshold}."
+        elif slow:
+            reason="Dialogue is too sparse or pauses are too long in the proposed scenes."
+        else:
+            reason="Scene suggestions had invalid boundaries, context or metadata."
+        t.event("No eligible scenes",level="warn",candidates=candidates,words=len(words),
+                suggestions=suggestions,pacing_rejected=slow,threshold=threshold,best_score=best,reason=reason)
+        raise NoClips(reason)
     return selected
 
 
@@ -294,14 +323,12 @@ def lightweight(rows, choices, tails=None, extended=()):
         sentences_in_clip=re.split(r"(?<=[.!?])\s+",text)
         hook=opening_title(lines[:-1])
         results.append(dict(id=idx,context="answer" if idx in extended else "none",score=score,title=hook,description=sentences_in_clip[0][:350]))
-    kept=[]
-    for p in sorted(results,key=lambda p:-p["score"]):
-        i,j=choices[p["id"]]
-        if all(j<choices[q["id"]][0] or i>choices[q["id"]][1] for q in kept):
-            kept.append(p)
-        if len(kept)==2:
-            break
-    return kept
+    # The strongest exchanges can exceed 100 before normalization. Rank first, then
+    # clamp to the public score range. Only spend a slot after the pacing check.
+    results.sort(key=lambda p:-p["score"])
+    for p in results:
+        p["score"]=max(0,min(100,p["score"]))
+    return results
 
 
 def ollama_ready():

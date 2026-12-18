@@ -7,6 +7,7 @@ import urllib.request
 from common import clean
 from resources import PROFILE
 import telemetry as log
+import accents
 
 
 def schema(**fields):
@@ -18,7 +19,7 @@ STRING={"type":"string"}
 BOOL={"type":"boolean"}
 SCOUT=schema(events=dict(type="array",maxItems=3,items=schema(first=INTEGER,last=INTEGER,event=STRING)))
 PICK=schema(connected=BOOL,setup=INTEGER,setback=INTEGER,payoff=INTEGER,score=INTEGER)
-CHECK=schema(same_subject=BOOL,setup_returns=BOOL,clear_setback=BOOL,faithful=BOOL,
+CHECK=schema(accents=accents.SCHEMA,same_subject=BOOL,setup_returns=BOOL,clear_setback=BOOL,faithful=BOOL,
              title=STRING,description=STRING,tone=dict(type="string",enum=["quiet","urgent","reveal","neutral"]))
 
 
@@ -216,7 +217,7 @@ Do they follow the same subject and show an understandable setback? Is there a s
 of the opening detail at the end? Is the join faithful without invented connections, implied
 dialogue between different scenes, or missing essential context? Mark each criterion false if in doubt.
 Write an accurate hook of up to 60 characters and one sentence describing the situation without spoiling
-the payoff, in the dialogue language. Choose the tone of the payoff.""",actual,CHECK)
+the payoff, in the dialogue language. Choose the tone of the payoff. """+accents.PROMPT,actual,CHECK)
     if not all(check[k] is True for k in ("same_subject","setup_returns","clear_setback","faithful")):
         return
     title,description=clean(check["title"],60),clean(check["description"],400)
@@ -226,7 +227,7 @@ the payoff, in the dialogue language. Choose the tone of the payoff.""",actual,C
               turn_word=len(parts[0]["words"]),tail=length-timeline[-1][1],tone=check["tone"])
     if length>59:
         edit["context"]="setup"
-    return dict(start=0,end=length,segments=ranges,words=timeline,edit=edit,title=title,
+    return dict(start=0,end=length,segments=ranges,words=timeline,edit=edit,title=title,accents=check.get("accents",[]),
                 description=description,genre="Entertainment",score=pick["score"],tags=[])
 
 

@@ -164,6 +164,7 @@ function syncInfo(s){
  if(s.coverage!=null)parts.push(s.matched+'/'+s.count+' words matched ('+s.coverage+'%)');
  if(s.shift_ms!=null)parts.push('Largest shift '+s.shift_ms+' ms');
  if(s.refined!=null)parts.push(s.refined+' words cross-checked');
+ if(s.lead_ms!=null)parts.push('Caption lead '+s.lead_ms+' ms');
  if(s.audio_verified)parts.push('Final audio checked');
  if(s.reason)parts.push(s.reason);
  return '<small class="syncNote '+(['aligned','checked'].includes(s.status)?'':'warnSync')+'">'+esc(parts.join(' · '))+'</small>';
@@ -175,7 +176,8 @@ function editInfo(c){
  return '<div class="editBeats">'+jump('Opening',0)+jump(e.arc?'Setback':'Turn',e.turn)+jump(e.arc?'Payoff':'Closing line',e.payoff)+'</div>'+
  '<small class="syncNote">'+esc((e.editor==='rules'?'Dialogue rules':'Local model')+
  (e.arc?' · Three scenes':'')+(e.visual?' · Frames and dialogue':'')+(e.context?' · Extra context for '+e.context:'')+(e.reframes?' · '+e.reframes+' framing cuts':'')+
- ' · '+secondsLabel(e.tail)+' after closing line'+(e.cuts?' · '+e.cuts+' trims ('+secondsLabel(e.trim_s)+' removed)':''))+'</small>';
+ ' · '+secondsLabel(e.tail)+' after closing line'+(e.fade?' · '+esc(e.fade)+'s fade':'')+
+ (e.soundtrack&&e.soundtrack!=='off'?' · Music · '+esc(e.soundtrack):'')+(e.cuts?' · '+e.cuts+' trims ('+secondsLabel(e.trim_s)+' removed)':''))+'</small>';
 }
 function status(j){
  const style=j.active?'busy':j.stage==='Complete'?'good':['Failed','Source missing'].includes(j.stage)?'bad':'';
@@ -278,7 +280,7 @@ function eventDetail(e){
    e.window?'Window '+e.window+' / '+e.windows:'',e.reason||e.detail,e.hint,
    e.publisher,Array.isArray(e.publishers)?e.publishers.join(', '):'',
    Array.isArray(e.headlines)?e.headlines.join(' / '):'',e.model];
- for(const k of ['articles','words','candidates','suggestions','threshold','best_score','clips','exit','errno','http']){
+ for(const k of ['delay_min','attempt','official','articles','words','pacing_rejected','candidates','suggestions','threshold','best_score','clips','exit','errno','http']){
    if(e[k]!=null)parts.push(k.replace('_',' ')+' '+e[k]);
  }
  return parts.filter(Boolean).join(' · ');

@@ -33,6 +33,10 @@ function drawPulse(){
      pair(field('hour','Start hour',c.hour,'number','min="0" max="23" required'),
           field('zone','Time zone',c.zone,'text','required maxlength="64" list="pulseZones"'))+
      '<datalist id="pulseZones">'+[...new Set(['UTC',c.zone,Intl.DateTimeFormat().resolvedOptions().timeZone,'Europe/Copenhagen',...(Intl.supportedValuesOf?.('timeZone')||[])])].map(z=>'<option value="'+esc(z)+'"></option>').join('')+'</datalist>'+
+     field('autoRetry','Keep looking for a story after a missed search',c.autoRetry,'check')+
+     '<small>With daily scheduling on, retry after 5, 15 and 30 minutes, then hourly. A saved draft stops the search for the day.</small>'+
+     field('briefs','Allow a single official source if paired coverage fails',c.briefs,'check')+
+     '<small>Eligible announcements, research and advisories are labeled for review. Disputed claims still require two publishers.</small>'+
      field('quality','Quality mode · up to 4 hours',c.quality,'check')+
      '<small>Check the evidence, edit repetitive phrasing and review five takes per scene. Recheck acronyms at playback speed.</small>'+
      pair(field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'}),
@@ -43,8 +47,8 @@ function drawPulse(){
      field('cinematic','3D animation · moving parts and camera transitions',c.cinematic,'check')+
      field('detail','High-detail animation · smoother edges and shadows',c.detail,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
-     '</div>'+head('News sources')+'<div class="fields">'+
-     '<small>Choose at least two publishers. Google and Google Research count as one publisher, as do the two NVIDIA feeds.</small>'+
+     '</div>'+head('News sources','<button type="button" id="pulseAllFeeds">Select all</button>')+'<div class="fields">'+
+     '<small>Choose at least two publishers. Feeds from the same company count once. Include security, hardware and research feeds for a wider search.</small>'+
      '<div class="pulseFeeds">'+p.publishers.map((name,i)=>field('feed'+i,esc(name),c.feeds.includes(name),'check')).join('')+
      '</div></div><div class="save"><output role="status"></output><button class="primary">Save settings</button></div></form></div>';
    const form=$('pulseForm'),message=form.querySelector('output');
@@ -63,6 +67,10 @@ function drawPulse(){
    pace.oninput=sampleSpeed;
    sampleVoice();
    form.oninput=()=>{form.dataset.dirty='yes';notice(message,'Save changes before running.');$('runPulse').disabled=true};
+   $('pulseAllFeeds').onclick=()=>{
+     p.publishers.forEach((_,i)=>{form.elements['feed'+i].checked=true});
+     form.oninput();
+   };
    form.onsubmit=async ev=>{
      ev.preventDefault();
      const data=values(form);
@@ -78,12 +86,15 @@ function drawPulse(){
  }
  const s=p.last,running=s.stage==='Running',job=state.nodes.controller;
  const busy=running||p.queued;
- const label=running?(job.online?job.stage:'Waiting for controller'):p.queued?'Queued':s.stage||'Ready to start';
+ const retrying=p.nextSearch!=null&&!busy&&!p.done;
+ const label=running?(job.online?job.stage:'Waiting for controller'):p.queued?'Queued':retrying?'Looking for a story':s.stage||'Ready to start';
  const canRun=!busy&&!p.done&&!state.paused.processing&&!$('pulseForm').dataset.dirty;
  const schedule=c.enabled?'Daily at '+String(c.hour).padStart(2,'0')+':00 '+esc(c.zone):'On demand';
  $('edition').innerHTML='<div class="pulseBanner"><div>'+icon('pulse',29)+' '+esc(c.brand)+'</div><strong>'+esc(label)+'</strong><span>'+schedule+' · Manual publishing</span></div>'+
    '<div class="fields"><p>'+esc(s.note||'Create a narrated tech Short with six illustrated scenes. Each draft includes links to its sources.')+'</p>'+
-   (s.stage==='Skipped'?link('logs?job=Pulse','View Pulse activity'):'')+
+   (retrying?'<small>Search '+(Number(s.retry||0)+1)+' complete · '+(state.paused.processing?'Processing paused':p.nextSearch>state.now?'Next search after '+esc(new Date(p.nextSearch*1000).toLocaleTimeString()):'Next search due')+'</small>':'')+
+   (s.sources?.length===1?pill('Single official source · review attribution','wait'):'')+
+   (['Skipped','Failed'].includes(s.stage)?link('logs?job=Pulse','View Pulse activity'):'')+
    (running&&job.online&&job.percent!=null?meter(job):s.stage==='Ready'?meter({stage:'Ready',percent:100}):'')+
    (running&&job.take?'<small>Scene '+Number(job.scene)+' of 6 · Take '+Number(job.take)+' of '+Number(job.takes)+'</small>':'')+
    '<div class="between">'+pill(s.model||'Local AI',s.stage==='Failed'?'bad':'good')+

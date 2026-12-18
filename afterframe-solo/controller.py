@@ -219,7 +219,8 @@ def produce(source,key,item,admitted,job,final,started):
             t.event("Media held at clip boundary",key,completed=len(metadata))
             return
         c["kind"]=info.get("kind","tv")
-        c.update(style=settings["style"], brand=settings["brand"], captions=settings["captions"])
+        c.update(style=settings["style"], brand=settings["brand"], captions=settings["captions"],
+                 fade=settings["fade"],soundtrack=settings["soundtrack"],captionLead=settings["captionLead"])
         rendering=time.monotonic()
         t.stage("Rendering", key, clip=index, total=len(plan), start_s=c["start"], end_s=c["end"])
         slug = re.sub(r"[^\w]+", "-", c["title"]).strip("-")
@@ -251,6 +252,8 @@ def produce(source,key,item,admitted,job,final,started):
                 encode_clip(working,staging/name,c,series,index)
                 t.clip_progress(98,"Verifying audio")
                 caption_sync.verify(reference,staging/name,sync)
+        if c["captions"]:
+            sync["lead_ms"]=c["captionLead"]
         t.event("Caption timing checked",clip=index,level="info" if sync["status"] in ("aligned","checked") else "warn",**sync)
         captions.append(dict(start=c["start"],words=timed))
         t.clip_progress(99,"Saving Short")
@@ -262,7 +265,7 @@ def produce(source,key,item,admitted,job,final,started):
         metadata.append(dict(elapsed_s=elapsed,sync=sync,edit=c.get("edit"),style=settings["style"],kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
                              file=name,render_s=render_s, title=f"{c['title']} | {series}"[:96],
                              description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
-                             start=c["start"], end=c["end"]))
+                             start=c["start"], end=c["start"]+c["_output_length"] if "_output_length" in c else c["end"]))
         write(checkpoint,dict(plan=digest,settings=settings,total=len(plan),clips=metadata,captions=captions))
     if admitted and not admitted():
         return

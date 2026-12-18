@@ -46,7 +46,7 @@ class Close(unittest.TestCase):
     def test_caption_position(self):
         clip=dict(title="What?", start=8, end=45, words=[[8,9,"What?"]])
         cue = focus.overlay(clip,render.HEADER,render.stamp,render.headline,lower=True)
-        self.assertIn(r"\pos(510,1272)",cue)
+        self.assertIn(r"\move(510,1282,510,1272,0,140)",cue)
         self.assertIn("0:00:05.20,Head",cue)
         self.assertIn(r"\move(535,263",cue)
 
@@ -58,7 +58,7 @@ class Close(unittest.TestCase):
                             "drawbox=x=320:y=0:w=320:h=320:c=blue:t=fill",
                             "-f","lavfi","-i","sine=duration=2","-c:v","libx264","-c:a","aac",str(src)],
                            check=True)
-            clip=dict(start=0,end=2,words=[],title="Cut")
+            clip=dict(start=0,end=2,words=[],title="Cut",fade="off")
             self.assertEqual(close.analyze(src,clip,2), ([],[(0,2,.5)]))
             with patch.dict(os.environ, EDIT_STYLE="close"), patch("close.plan",
                     return_value=([(0,17/30,.25)],[(17/30,39/30,.625)])):

@@ -4,6 +4,9 @@ import re
 import telemetry
 import close
 import focus
+import accents
+import ambience
+from caption_sync import display_words
 import json
 from resources import PROFILE,encoder_args
 import os
@@ -75,18 +78,19 @@ def overlay(clip, series, index):
     line("Tag",r"\an9\pos(934,243)\fs28\c&HCEB4A3&",f"CUT   {index:02}")
     line("Tag",r"\an7\pos(80,242)\c&H91F7C2&\p1",
          "m 0 25 l 14 0 25 0 11 25 m 17 25 l 31 0 42 0 28 25 m 34 25 l 40 14 47 25")
+    marks=accents.highlights(clip)
     lines=headline(clip["title"])
     width=max(sum(.94 if c.isupper() else .65 for c in part) for part in lines)
     size=min(103,int(880/max(1,width)))
     for n,part in enumerate(lines):
         y=475+int((n-(len(lines)-1)/2)*size*1.07)-size//2
-        accent=r"\c&H91F7C2&" if len(lines)>1 and n==len(lines)-1 else ""
-        line("Head",rf"\move(76,{y+8},76,{y},0,140)\fs{size}{accent}",part)
+        text=accents.headline(part,clip["words"],marks)
+        line("Head",rf"\move(76,{y+8},76,{y},0,140)\fs{size}\c&HFFFFFF&",text)
     kind="FILM" if clip.get("kind")=="movie" else "TV"
     source=clean(series,38).upper()
     line("Tag",r"\pos(82,1540)\fs29\c&H6196FF&",kind)
     line("Tag",r"\pos(192,1540)\fs29\fsp1\c&HDAC5B3&",source)
-    words=clip["words"] if clip.get("captions",True) else []
+    words=display_words(clip["words"],clip["start"],clip.get("captionLead",90)) if clip.get("captions",True) else []
     i=0
     while i<len(words):
         j=i+1
@@ -98,15 +102,14 @@ def overlay(clip, series, index):
         if j<len(words) and j-i>=3 and words[j-1][2].casefold() in {"the","a","an","my","your","to"}:
             j-=1
         phrase=[clean(w[2],25) for w in words[i:j]]
-        face,color,slant,_=focus.caption_face(clip,i,j)
+        face,slant,_=focus.caption_face(clip,i,j)
         area=740 if face=="DejaVu Serif" else 820
         size=min(64,int(area/max(1,sum(.93 if c.isupper() else .63 for c in " ".join(phrase)))))
-        for k in range(i,j):
-            parts=phrase.copy()
-            parts[k-i]=r"{\c&H"+color+"&}"+parts[k-i]+r"{\c&HF3F7FA&}"
-            a=words[k][0]-clip["start"]
-            b=min(words[k][1]+.42,words[k+1][0] if k+1<len(words) else clip["end"])
-            line("Voice",rf"\an5\pos(505,1382)\fn{face}\i{int(slant)}\bord5\3c&H000000&\fs{size}"," ".join(parts),a,b-clip["start"])
+        a=words[i][0]-clip["start"]
+        b=min(words[j-1][1]+.42,words[j][0] if j<len(words) else clip["end"])-clip["start"]
+        position=accents.motion(505,1382,0,any(k in marks for k in range(i,j)))
+        line("Voice",rf"\an5{position}\fn{face}\i{int(slant)}\bord5\3c&H000000&\fs{size}",
+             accents.painted(phrase,i,marks),a,b)
         i=j
     return "".join(events)
 
@@ -165,13 +168,52 @@ def encode_progress(cmd,tmp,length,correcting):
             raise subprocess.CalledProcessError(proc.returncode,cmd,stderr=errors.read()[-2000:])
 
 
+def ending(clip):
+    # Keep the original dialogue timeline for Whisper. A retimed second pass must use
+    # precisely the same audio, score, fade and source out-point as the first pass.
+    length=clip["end"]-clip["start"]
+    if "_output_length" not in clip:
+        fade=clip.get("fade","1.25")
+        fade=0 if fade=="off" else min(float(fade),length)
+        tail=max(0,clip["end"]-clip["words"][-1][1]) if clip["words"] else length
+        clip["_output_length"]=min(120,max(length,length-tail+fade))
+        clip["_fade"]=fade
+        clip["_dry_fade"]=min(length,max(.04,min(tail,fade)))
+    return clip["_output_length"],clip["_fade"],clip["_dry_fade"]
+
+
+def mix(clip,tmp,audio,length,duration,fade,dry_fade):
+    # Cut the source audio before mixing so no dialogue from the next scene leaks in.
+    graph=(f"[0:a:0]{audio}atrim=duration={length},aformat=channel_layouts=stereo,"
+           "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.018,"
+           f"afade=t=out:st={length-dry_fade}:d={dry_fade},apad,atrim=duration={duration}")
+    style=ambience.mood(clip)
+    if style=="off":
+        return [],graph+"[audio]"
+    ambience.compose(Path(tmp)/"score.wav",clip,duration,style)
+    graph+=",asplit=2[original][side];[1:a]aresample=48000,aformat=channel_layouts=stereo,"
+    fade=fade or .08
+    graph+=(f"afade=t=out:st={duration-fade}:d={fade}[music];"
+            "[music][side]sidechaincompress=threshold=0.035:ratio=4:attack=15:release=350[bed];"
+            "[original][bed]amix=inputs=2:duration=first:normalize=0[audio]")
+    return ["-i","score.wav"],graph
+
+
 def render(source, dest, clip, series, index):
     length = clip["end"]-clip["start"]
+    duration,fade,dry_fade=ending(clip)
+    if clip.get("edit"):
+        clip["edit"].update(fade=fade,soundtrack=ambience.mood(clip))
+    telemetry.event("Finishing Short",clip=index,fade=fade,soundtrack=ambience.mood(clip),
+                    hold_s=round(duration-length,3),duration_s=round(duration,3))
     hw,encode=encoder_args(PROFILE.get("encoder","x264"),PROFILE.get("gpu_index",0))
     threads=str(PROFILE.get("threads",2))
     device=bool(hw)
     with tempfile.TemporaryDirectory() as tmp:
         style = clip.get("style", os.getenv("EDIT_STYLE", "close"))
+        output="format=nv12,hwupload" if device else "format=yuv420p"
+        if fade:
+            output=f"fade=out:st={duration-fade}:d={fade},"+output
         if style in ("close", "focus"):
             ratio = focus.aspect(probe(source))
             if "_framing" not in clip:
@@ -188,7 +230,7 @@ def render(source, dest, clip, series, index):
             crops,medium=clip["_framing"]
             script = focus.overlay(clip, HEADER, stamp, headline, crops, ratio, lower=style=="close")
             Path(tmp, "cue.ass").write_text(script)
-            filters = focus.graph(ratio,crops,medium)+("format=nv12,hwupload" if device else "format=yuv420p")+"[v]"
+            filters = focus.graph(ratio,crops,medium)+output+"[v]"
         else:
             Path(tmp, "cue.ass").write_text(overlay(clip, series, index))
             filters = (
@@ -201,24 +243,28 @@ def render(source, dest, clip, series, index):
                 "drawbox=x=82:y=1510:w=850:h=2:c=0x40606D:t=fill,"
                 "ass=cue.ass[base];"
                 "color=c=0xC2F791:s=1080x8:r=30[bar];"
-                f"[base][bar]overlay=x='-W+W*t/{length}':y=1258:shortest=1,"
-                + ("format=nv12,hwupload" if device else "format=yuv420p") + "[v]")
+                f"[base][bar]overlay=x='-W+W*t/{duration}':y=1258:shortest=1,"
+                + output + "[v]")
         audio=""
         if clip.get("cuts"):
             keep="not("+"+".join(f"between(n,{a},{b-1})" for a,b in clip["cuts"])+")"
             video=f"select='{keep}',setpts=N/(30*TB),"
             filters=filters.replace("ass=cue.ass",video+"ass=cue.ass")
             audio=f"aresample=48000,asetnsamples=n=1600:p=0,aselect='{keep}',asetpts=N/SR/TB,"
-        filters=filters.replace("ass=cue.ass","eq=contrast=1.045:saturation=1.09,ass=cue.ass")
+        # Extend only the last clean picture, before burning text. Never freeze the captions.
+        tail=f"trim=duration={length},"
+        if duration>length:
+            tail+=f"tpad=stop_mode=clone:stop_duration={duration-length+.04},"
+        filters=filters.replace("ass=cue.ass",tail+"eq=contrast=1.045:saturation=1.09,ass=cue.ass")
+        inputs,sound=mix(clip,tmp,audio,length,duration,fade,dry_fade)
         encode_progress(FF + hw + ["-progress","pipe:1","-nostats","-filter_complex_threads",threads,"-threads",threads,"-ss", str(clip["start"]), "-i", str(source.resolve()),
-                       "-filter_complex", filters, "-map", "[v]", "-map", "0:a:0",
-                       "-af", audio+f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.65,afade=t=in:d=0.018,afade=t=out:st={length-.08}:d=0.08", "-t", str(length),
+                       *inputs, "-filter_complex", filters+";"+sound, "-map", "[v]", "-map", "[audio]", "-t", str(duration),
                        *encode, "-threads",threads, "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
-                       "-movflags", "+faststart", str(dest.resolve())],tmp,length,clip.get("_correcting",False))
+                       "-movflags", "+faststart", str(dest.resolve())],tmp,duration,clip.get("_correcting",False))
     data = probe(dest)
     streams = {s["codec_type"]: s for s in data["streams"]}
     v = streams["video"]
     if ((v["width"], v["height"], v["codec_name"]) != (1080, 1920, "h264")
             or streams["audio"]["codec_name"] != "aac"
-            or any(abs(float(streams[k]["duration"])-length) > .3 for k in ("video", "audio"))):
+            or any(abs(float(streams[k]["duration"])-duration) > .3 for k in ("video", "audio"))):
         raise ValueError("Output failed format or duration check")
