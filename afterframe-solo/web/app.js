@@ -173,7 +173,9 @@ function editInfo(c){
  const e=c.edit;
  if(!e)return '';
  const jump=(label,n)=>'<button type="button" data-seek="'+Number(n)+'">'+label+' · '+secondsLabel(n)+'</button>';
+ const filters=[...(e.bleeps||[]).map(([a])=>jump('Bleep',a)),...(e.monochrome||[]).map(([a])=>jump('B&W',a))];
  return '<div class="editBeats">'+jump('Opening',0)+jump(e.arc?'Setback':'Turn',e.turn)+jump(e.arc?'Payoff':'Closing line',e.payoff)+'</div>'+
+ (filters.length?'<div class="editBeats">'+filters.join('')+'</div>':'')+
  '<small class="syncNote">'+esc((e.editor==='rules'?'Dialogue rules':'Local model')+
  (e.arc?' · Three scenes':'')+(e.visual?' · Frames and dialogue':'')+(e.context?' · Extra context for '+e.context:'')+(e.reframes?' · '+e.reframes+' framing cuts':'')+
  ' · '+secondsLabel(e.tail)+' after closing line'+(e.fade?' · '+esc(e.fade)+'s fade':'')+

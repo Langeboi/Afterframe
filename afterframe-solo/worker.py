@@ -450,7 +450,7 @@ def analyze(job,admitted=None,source=None):
     words=read(transcript)
     if not words:
         transcript.unlink()
-        raise ValueError("No speech found on the first audio stream")
+        raise ValueError("No speech found on the selected English audio stream")
     if admitted and not admitted():
         return False
     t.stage("Ranking scenes",job.name,words=len(words))

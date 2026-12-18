@@ -8,7 +8,7 @@ def transcribe(job, model, device, threads):
     from faster_whisper import WhisperModel
     engine = WhisperModel(model, device=device, cpu_threads=int(threads),
                           compute_type="int8_float16" if device=="cuda" else "int8")
-    segments,info = engine.transcribe(str(job/"speech.flac"), word_timestamps=True,
+    segments,info = engine.transcribe(str(job/"speech.flac"), word_timestamps=True,language="en",
         vad_filter=True,beam_size=3,condition_on_previous_text=False)
     words=[]
     last=0

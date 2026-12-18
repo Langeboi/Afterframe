@@ -24,6 +24,48 @@ def language(value):
     return LANG.get(code,code)
 
 
+def english_audio(source,probe,duration,pull):
+    """Return an audio-relative FFmpeg index, never a global stream index."""
+    matches=[]
+    unknown=[]
+    for i,stream in enumerate(s for s in probe["streams"] if s.get("codec_type")=="audio"):
+        tags={k.lower():v for k,v in stream.get("tags",{}).items()}
+        title=tags.get("title","")
+        flags=stream.get("disposition",{})
+        if any(flags.get(k) for k in ("comment","visual_impaired","descriptions","karaoke")) or re.search(
+                r"(?i)\b(commentary|audio description|descriptive audio|described video|isolated score|AD)\b",title):
+            continue
+        lang=language(tags.get("language","").strip().replace("_","-"))
+        rank=(not flags.get("default"),-stream.get("channels",0),i)
+        if lang=="en":
+            matches.append((0,*rank))
+        elif not lang and re.search(r"(?i)\b(english|eng)\b",title):
+            matches.append((1,*rank))
+        elif not lang:
+            unknown.append(rank)
+    if matches:
+        return min(matches)[-1],"metadata"
+    if unknown:
+        import numpy as np
+        from faster_whisper import WhisperModel
+        engine=WhisperModel("base",device="cpu",compute_type="int8",cpu_threads=4,local_files_only=not pull)
+        for _,_,i in sorted(unknown):
+            samples=[]
+            for fraction in (.18,.45,.72):
+                raw=subprocess.check_output(["ffmpeg","-v","error","-nostdin","-ss",str(duration*fraction),
+                    "-i",str(source),"-map",f"0:a:{i}","-t",str(min(16,duration*.25)),
+                    "-ac","1","-ar","16000","-f","f32le","pipe:1"],stderr=subprocess.PIPE,timeout=60)
+                samples.append(np.frombuffer(raw,dtype="<f4"))
+            try:
+                lang,confidence,_=engine.detect_language(audio=np.concatenate(samples),vad_filter=True)
+            except ValueError:
+                continue  # No speech in the sample.
+            t.event("Checked untagged audio",track=i+1,language=lang,confidence=round(confidence,3))
+            if lang=="en" and confidence>=.8:
+                return i,"Whisper"
+    return None,None
+
+
 def timestamp(value):
     h,m,s=value.replace(",",".").split(":")
     return int(h)*3600+int(m)*60+float(s)
@@ -117,10 +159,12 @@ def extract(source,track):
     return result.stdout.decode("utf-8-sig")
 
 
-def reuse(source,probe,duration,key):
+def reuse(source,probe,duration,key,english=False):
     preferred=os.getenv("SUBTITLE_LANGUAGE","auto").lower().strip() or "auto"
     if preferred=="off":
         return None,"Whisper"
+    if english:
+        preferred="en"
     started=time.monotonic()
     for _,track,_,lang in candidates(source,probe.get("streams",[]),preferred)[:6]:
         kind="Sidecar" if isinstance(track,Path) else "Embedded"

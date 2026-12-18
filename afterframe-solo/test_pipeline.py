@@ -56,14 +56,21 @@ class Pipeline(unittest.TestCase):
                 source = root/"The.Clock.S01E02.mp4"
                 subprocess.run(FF + ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=24",
                                      "-f", "lavfi", "-i", "sine=frequency=350",
+                                     "-f", "lavfi", "-i", "sine=frequency=600",
+                                     "-map","0:v","-map","1:a","-map","2:a",
                                      "-t", "42", "-c:v", "libx264", "-preset", "ultrafast",
+                                     "-metadata:s:a:0","language=dan","-metadata:s:a:1","language=eng",
                                      "-c:a", "aac", str(source)], check=True)
                 key = controller.identity(source)
                 job = controller.EXCHANGE/key
                 def simulate_speech(path):
                     self.assertEqual(probe(path/"speech.flac")["streams"][0]["sample_rate"], "16000")
+                    import numpy as np
+                    import caption_sync
+                    samples=caption_sync.samples(path/"speech.flac")
+                    self.assertEqual(np.argmax(abs(np.fft.rfft(samples[:16000]))),600)
                     write(path/"words.json",dialogue())
-                with patch.dict(worker.PROFILE,device="cpu",speech="tiny",encoder="x264"), patch.object(
+                with patch("screening.classifier",return_value=lambda frame:False),patch.dict(worker.PROFILE,device="cpu",speech="tiny",encoder="x264"), patch.object(
                         worker,"run_speech",side_effect=simulate_speech),patch.dict(os.environ,RANKING="lightweight"):
                     controller.process(source, key)
                     controller.process(source, key)

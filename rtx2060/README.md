@@ -35,7 +35,7 @@ docker compose logs --tail 60 controller
 sudo cat /srv/afterframe-solo/auth/password
 ```
 
-The controller checks for both SMB mounts, tests the encoder and prints detected resources. Confirm the GPU name and encoder in the logs or dashboard. NVENC is preferred and software encoding is the fallback. Speech uses matching subtitles first and chooses a Whisper model based on available memory. Qwen 2.5 3B downloads on the first ranking job. Ollama runs one request and one loaded model at a time. Only the controller and Ollama request GPU 0. To select a different card put GPU_ID in a local .env file. Use SUBTITLE_LANGUAGE=en or another language code to override automatic selection.
+The controller checks for both SMB mounts, tests the encoder and prints detected resources. Confirm the GPU name and encoder in the logs or dashboard. NVENC is preferred and software encoding is the fallback. Speech uses matching subtitles first and chooses a Whisper model based on available memory. Qwen 2.5 3B downloads on the first ranking job. Ollama runs one request and one loaded model at a time. Only the controller and Ollama request GPU 0. To select a different card put GPU_ID in a local .env file. Solo selects English dialogue and English subtitles. Set SUBTITLE_LANGUAGE=off to transcribe the English track instead.
 
 ## Dashboard
 

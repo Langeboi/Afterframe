@@ -131,6 +131,19 @@ class Media(unittest.TestCase):
             self.assertEqual(subtitles.reuse(source,{},45,"test"),(None,"Whisper"))
         self.assertEqual(subtitles.reuse(source,{},2700,"test"),(None,"Whisper"))
 
+    def test_english_subtitles_follow_selected_audio_even_if_first_track_is_danish(self):
+        src=self.movies/"Clock.mkv"
+        src.touch()
+        for code in ("da","en"):
+            src.with_suffix("."+code+".srt").write_text(lines())
+        data=dict(streams=[dict(codec_type="audio",tags=dict(language="dan")),
+                           dict(codec_type="audio",tags=dict(language="eng"))])
+        with patch.dict(os.environ,SUBTITLE_LANGUAGE="da"):
+            _,method=subtitles.reuse(src,data,45,"test",english=True)
+            self.assertEqual(method,"Sidecar · en")
+        with patch.dict(os.environ,SUBTITLE_LANGUAGE="off"):
+            self.assertEqual(subtitles.reuse(src,data,45,"test",english=True),(None,"Whisper"))
+
     def test_embedded(self):
         sub=self.tv/"unrelated.srt"
         sub.write_text(lines())
@@ -146,7 +159,7 @@ class Media(unittest.TestCase):
     def test_movie_subtitle_render(self):
         source=self.movies/"Clock (2025).mp4"
         subprocess.run(FF+["-f","lavfi","-i","color=size=480x270:rate=24:duration=45",
-             "-f","lavfi","-i","sine=frequency=300:duration=45","-c:v","libx264","-c:a","aac",str(source)],check=True)
+             "-f","lavfi","-i","sine=frequency=300:duration=45","-c:v","libx264","-c:a","aac","-metadata:s:a:0","language=eng",str(source)],check=True)
         source.with_suffix(".en.srt").write_text(lines())
         key=c.identity(source)
         job=c.EXCHANGE/key
@@ -170,6 +183,37 @@ class Media(unittest.TestCase):
         self.assertIn("Clock (2025)",manifest["clips"][0]["title"])
         self.assertIn("#MovieClips",manifest["clips"][0]["description"])
         self.assertTrue((job/"done.json").is_file())
+
+    def test_legacy_dub_replanned_and_partial_render_not_published(self):
+        src=self.movies/"Clock (2025).mkv"
+        src.touch()
+        key=c.identity(src)
+        job=c.EXCHANGE/key
+        job.mkdir()
+        staging=c.OUT/("."+key)
+        staging.mkdir()
+        old="01-Danish.mp4"
+        (staging/old).write_bytes(b"unfinished dub")
+        write(c.STATE/f"{key}.json",dict(duration=60,kind="movie",transcript="Sidecar · da"))
+        write(job/"render-progress.json",dict(clips=[dict(file=old)]))
+        write(job/"request.json",{})
+        write(job/"words.json",[[0,.5,"Danish"]])
+        write(job/"plan.json",[])
+        src.with_suffix(".en.srt").write_text(lines())
+        data=dict(streams=[dict(codec_type="audio",tags=dict(language="dan")),
+                           dict(codec_type="audio",tags=dict(language="eng"))])
+        def new_plan(folder,*args):
+            self.assertEqual(read(folder/"words.json")[0][2],"I")
+            write(folder/"plan.json",[dict(start=0,end=35,title="English",description="Test",
+                                            words=[[0,.25,"Hello"]])])
+        def encode(source,path,clip,*args):
+            self.assertEqual(clip["audio"],1)
+            path.write_bytes(b"english")
+        with patch.object(c,"probe",return_value=data),patch.object(worker,"analyze",side_effect=new_plan), \
+             patch.object(c.screening,"scan",return_value=[]),patch.object(c,"render",side_effect=encode), \
+             patch.object(c,"thumbnail"),patch.object(c.caption_sync,"review",return_value=([[0,.25,"Hello"]],dict(status="checked"))):
+            c.process(src,key)
+        self.assertEqual([x.name for x in (c.OUT/key).glob("*.mp4")],["01-English.mp4"])
 
     def test_bad_input_records_error_and_moves_on(self):
         bad=self.movies/"Broken (2026).mp4"

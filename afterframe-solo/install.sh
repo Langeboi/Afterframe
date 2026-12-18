@@ -61,7 +61,7 @@ pip_install=("$app/venv/bin/python" -m pip install --no-cache-dir)
 if nvidia-smi -L >/dev/null 2>&1; then
     "${pip_install[@]}" nvidia-cublas-cu12==12.6.4.1 nvidia-cudnn-cu12==9.5.1.17 || echo 'CUDA packages unavailable. CPU fallback enabled.' >&2
 fi
-install -m 644 ambience.py accents.py short_metadata.py story_arc.py caption_sync.py pulse.py pulse_benchmark.py pulse_explain.py pulse_parts.py pulse_images.py pulse_news.py pulse_video.py pulse_voice.py pulse_gl.py pulse_motion.py pulse_meshes.npz focus.py close.py yunet.onnx yunet-LICENSE media.py subtitles.py edition.py autopilot.py preferences.py delivery.py common.py telemetry.py preflight.py controller.py dashboard.py render.py youtube.py status.py worker.py resources.py speech.py "$app"
+install -m 644 screening.py ambience.py accents.py short_metadata.py story_arc.py caption_sync.py pulse.py pulse_benchmark.py pulse_explain.py pulse_parts.py pulse_images.py pulse_news.py pulse_video.py pulse_voice.py pulse_gl.py pulse_motion.py pulse_meshes.npz focus.py close.py yunet.onnx yunet-LICENSE media.py subtitles.py edition.py autopilot.py preferences.py delivery.py common.py telemetry.py preflight.py controller.py dashboard.py render.py youtube.py status.py worker.py resources.py speech.py "$app"
 install -m 644 web/*.mp3 web/pulse.js web/settings.js web/app.js web/index.html web/style.css "$app/web"
 install -m 755 native/launch "$app/launch"
 for service in controller dashboard; do

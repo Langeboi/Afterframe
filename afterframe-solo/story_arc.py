@@ -232,7 +232,7 @@ the setup without spoiling the payoff. Use the dialogue language. Choose the ton
                 description=description,genre="Entertainment",score=pick["score"],tags=[])
 
 
-def assemble(source,segments,destination):
+def assemble(source,segments,destination,audio=0):
     """Seek each excerpt separately. Match frame and sample counts at every join."""
     args=["ffmpeg","-v","error","-nostdin","-y","-filter_complex_threads","2"]
     graph=[]
@@ -243,7 +243,7 @@ def assemble(source,segments,destination):
         frames=round(total*30)-prev
         args+=["-threads","2","-ss",str(a),"-t",str(b-a),"-i",str(source)]
         graph.extend([f"[{i}:V:0]fps=30,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={frames},setpts=PTS-STARTPTS[v{i}]",
-                      f"[{i}:a:0]aresample=48000,apad=pad_dur=0.1,atrim=end_sample={frames*1600},asetpts=PTS-STARTPTS,"
+                      f"[{i}:a:{audio}]aresample=48000,apad=pad_dur=0.1,atrim=end_sample={frames*1600},asetpts=PTS-STARTPTS,"
                       f"afade=t=in:d=0.015,afade=t=out:st={frames/30-.025}:d=0.025[a{i}]"])
     graph.append("[v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[v][a]")
     subprocess.run(args+["-filter_complex",";".join(graph),"-map","[v]","-map","[a]","-c:v","libx264",

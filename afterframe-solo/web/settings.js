@@ -51,6 +51,10 @@ function pipelineFields(d){
  pair(field('fade','Ending fade',d.fade,{'1':'1 second','1.25':'1.25 seconds','1.5':'1.5 seconds',off:'Off'}),
  field('soundtrack','Background music',d.soundtrack,{auto:'Automatic · scene mood',ambient:'Ambient',tension:'Tension',off:'Original audio only'}))+
  '<small>The picture fades after the last line when possible. A quiet original score dips under dialogue. Turn it off for shows with a strong soundtrack.</small>'+
+ '<small>TV and movies use English audio only. Whisper checks untagged tracks. Files without a verified English track are held for review.</small>'+
+ field('profanity','Mask swear words and bleep speech',d.profanity,'check')+
+ field('blood','Switch to black and white when blood is detected',d.blood,'check')+
+ '<small>Local CLIP image checks use a one-time download of about 150 MB. Review the reported times before publishing. Both filters can miss content or flag harmless scenes.</small>'+
  field('stories','Look for a three-scene story across each TV episode',d.stories,'check')+
  field('vision','Episode frame analysis',d.vision,{auto:'Automatic · installed vision models only',off:'Dialogue only','moondream:latest':'Moondream · download if allowed'})+
  '<small>Qwen looks for related events. Vision samples a frame every eight seconds and can take longer. Dialogue rules skip both passes.</small>'+

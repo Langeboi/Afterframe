@@ -5,6 +5,7 @@ import telemetry
 import close
 import focus
 import accents
+import screening
 import ambience
 import json
 from resources import PROFILE,encoder_args
@@ -114,7 +115,7 @@ def tighten(source,clip,minimum):
         return
     try:
         log=subprocess.run(FF+["-v","info","-ss",str(start),"-i",str(source),"-t",str(clip["end"]-start),
-            "-map","0:a:0","-af","silencedetect=n=-33dB:d=0.32","-f","null","-"],
+            "-map",f"0:a:{clip.get('audio',0)}","-af","silencedetect=n=-33dB:d=0.32","-f","null","-"],
             check=True,stderr=subprocess.PIPE,timeout=20).stderr.decode(errors="replace")
     except (OSError,subprocess.SubprocessError):
         telemetry.event("Silence check unavailable, keeping pauses",level="warn")
@@ -170,7 +171,7 @@ def ending(clip):
 
 def mix(clip,tmp,audio,length,duration,fade,dry_fade):
     # Cut the source audio before mixing so no dialogue from the next scene leaks in.
-    graph=(f"[0:a:0]{audio}atrim=duration={length},aformat=channel_layouts=stereo,"
+    graph=(f"[0:a:{clip.get('audio',0)}]{audio}atrim=duration={length},aformat=channel_layouts=stereo,"
            "loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,afade=t=in:d=0.018,"
            f"afade=t=out:st={length-dry_fade}:d={dry_fade},apad,atrim=duration={duration}")
     style=ambience.mood(clip)
@@ -196,6 +197,7 @@ def render(source, dest, clip, series, index):
     threads=str(PROFILE.get("threads",2))
     device=bool(hw)
     with tempfile.TemporaryDirectory() as tmp:
+        display=dict(clip,words=screening.masked_words(clip["words"])) if clip.get("profanity") else clip
         style = clip.get("style", os.getenv("EDIT_STYLE", "close"))
         output="format=nv12,hwupload" if device else "format=yuv420p"
         if fade:
@@ -214,11 +216,11 @@ def render(source, dest, clip, series, index):
                     telemetry.event("Dialogue framing planned",reframes=changes)
                 clip["_framing"]=(crops,medium)
             crops,medium=clip["_framing"]
-            script = focus.overlay(clip, HEADER, stamp, headline, crops, ratio, lower=style=="close")
+            script = focus.overlay(display, HEADER, stamp, headline, crops, ratio, lower=style=="close")
             Path(tmp, "cue.ass").write_text(script)
             filters = focus.graph(ratio,crops,medium)+output+"[v]"
         else:
-            Path(tmp, "cue.ass").write_text(overlay(clip, series, index))
+            Path(tmp, "cue.ass").write_text(overlay(display, series, index))
             filters = (
                 "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1,scale=1080:608:force_original_aspect_ratio=decrease:"
                 "force_divisible_by=2,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,"
@@ -241,6 +243,9 @@ def render(source, dest, clip, series, index):
             audio=f"aresample=48000,asetnsamples=n=1600:p=0,aselect='{keep}',asetpts=N/SR/TB,"
         # Extend only the last clean picture, before burning text. Never freeze the captions.
         tail=f"trim=duration={length},"
+        if clip.get("monochrome"):
+            active="+".join(f"between(t,{a},{b})" for a,b in clip["monochrome"])
+            tail+=f"hue=s=0:enable='{active}',"
         if duration>length:
             tail+=f"tpad=stop_mode=clone:stop_duration={duration-length+.04},"
         filters=filters.replace("ass=cue.ass",tail+"eq=contrast=1.045:saturation=1.09,ass=cue.ass")
@@ -248,7 +253,7 @@ def render(source, dest, clip, series, index):
         encode_progress(FF + hw + ["-progress","pipe:1","-nostats","-filter_complex_threads",threads,"-threads",threads,"-ss", str(clip["start"]), "-i", str(source.resolve()),
                        *inputs, "-filter_complex", filters+";"+sound, "-map", "[v]", "-map", "[audio]", "-t", str(duration),
                        *encode, "-threads",threads, "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
-                       "-movflags", "+faststart", str(dest.resolve())],tmp,duration,clip.get("_correcting",False))
+                       "-metadata:s:a:0","language=eng","-movflags", "+faststart", str(dest.resolve())],tmp,duration,clip.get("_correcting",False))
     verify_output(probe(dest),duration)
 
 

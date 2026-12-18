@@ -145,7 +145,7 @@ def refine(engine,audio,language,words):
     return result,checked
 
 
-def recognize(path,model,pull,english,words,start,end):
+def recognize(path,model,pull,pulse,words,start,end):
     import numpy as np
     audio=samples(path)
     if not len(audio) or np.max(np.abs(audio))<.003:
@@ -153,11 +153,14 @@ def recognize(path,model,pull,english,words,start,end):
     from faster_whisper import WhisperModel
     engine=WhisperModel(model,device="cpu",compute_type="int8",cpu_threads=min(6,os.cpu_count() or 2),
                         local_files_only=not pull)
-    segments,info=engine.transcribe(audio,language="en" if english else None,
+    segments,info=engine.transcribe(audio,language="en",
                                  word_timestamps=True,beam_size=5,condition_on_previous_text=False)
     heard=[[float(w.start),float(w.end),w.word,float(w.probability)]
             for s in segments for w in s.words if w.end>w.start]
     aligned,report=align(words,heard,start,end)
+    if not pulse:
+        import screening
+        report["heard_profanity"]=[[a,b] for a,b,text,p in heard if p>=.45 and screening.SWEAR.search(text)]
     if report["status"] in ("aligned","checked"):
         local=[[a-start,b-start,text] for a,b,text in aligned]
         try:

@@ -572,7 +572,7 @@ class DailyQueue(unittest.TestCase):
         job=self.jobs/key
         job.mkdir()
         source=self.root/"Example.mp4"
-        write(self.s/(key+".json"),dict(duration=100,kind="tv"))
+        write(self.s/(key+".json"),dict(duration=100,kind="tv",englishAudio=0,audioSelection="metadata"))
         write(job/"request.json",{})
         write(job/"plan.json",[dict(start=i,end=i+35,title=str(i),description="A scene",
               words=[[i,i+1,"Example"]]) for i in [0,45]])
@@ -580,7 +580,7 @@ class DailyQueue(unittest.TestCase):
         def draw(source,path,clip,series,index):
             calls.append(index)
             path.write_bytes(b"video")
-        with patch.object(c,"render",side_effect=draw),patch.object(c,"identity",return_value=key),patch.object(
+        with patch.object(c.screening,"scan",return_value=[]),patch.object(c,"render",side_effect=draw),patch.object(c,"identity",return_value=key),patch.object(
                 c,"thumbnail"),patch.dict(c.worker.SETTINGS,clear=True):
             write(job/"runtime.json",dict(seconds=127,since=1))
             checks=iter([True,True,False])

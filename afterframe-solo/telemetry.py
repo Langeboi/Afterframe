@@ -40,7 +40,7 @@ def describe(exc):
             err=exc.stderr
             info["detail"]=(err.decode(errors="replace") if isinstance(err,bytes) else str(err))[-700:]
     elif frames and Path(frames[-1].filename).name in {
-            "controller.py", "worker.py", "render.py", "youtube.py", "common.py"}:
+            "controller.py", "worker.py", "screening.py", "render.py", "youtube.py", "common.py"}:
         if type(exc) in (ValueError, RuntimeError) and frames[-1].line.startswith("raise "):
             info["detail"] = str(exc)[:240]
     elif isinstance(exc, OSError) and exc.strerror:
@@ -130,11 +130,15 @@ def failure(message, exc, job=None, **context):
         info["detail"]=str(exc)[:240]
         info["hint"]="Review the transcript language, clip duration and minimum score in System."
     elif info.get("stage")=="Transcribing":
-        info["hint"]="Check the first audio track, model download and available memory."
+        info["hint"]="Check the selected English track, model download and available memory."
+    elif info.get("phase")=="Selecting English audio":
+        info["hint"]="Verify the English audio tags. Untagged tracks need the multilingual Whisper base model."
     elif info.get("stage") in ("Inspecting media","Extracting audio"):
         info["hint"]="Check the source mount and verify the file has readable audio and video."
     elif isinstance(exc, OutputCheckError):
         info["hint"]="Retry video keeps verified Shorts. If it repeats, download diagnostics from Activity logs."
+    elif info.get("phase")=="Checking frames for blood":
+        info["hint"]="Check CLIP model downloads, storage and video decoding. Review the blood filter in Editing."
     elif info.get("stage")=="Rendering":
         info["hint"]="Check storage and encoder errors. Retry reuses verified Shorts."
     event(message, job, "error", **info)

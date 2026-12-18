@@ -58,7 +58,7 @@ def plan(state, work, out):
         if staging:
             if entries and not (state/f"{key}.json").is_file() and not (work/key/"plan.json").is_file():
                 raise ValueError(f"Cannot identify staged job {folder}")
-            allowed = {p.name for p in entries if re.fullmatch(CLIP,p.name)} | {"episode.json"}
+            allowed = {p.name for p in entries if re.fullmatch(CLIP,p.name) or re.fullmatch(r"(?:0[1-9]|10)-[\w-]*\.bleep\.mp4",p.name)} | {"episode.json"}
         elif entries:
             if manifest.is_symlink() or not manifest.is_file():
                 raise ValueError(f"Missing Solo manifest in {folder}")
