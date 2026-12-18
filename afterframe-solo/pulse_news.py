@@ -403,12 +403,67 @@ def validate(plan,pair):
     return plan
 
 
+def repair_narration(model,plan,pair):
+    """Repair length without asking a small writer to regenerate the entire storyboard."""
+    beats=plan["beats"]
+    for attempt in range(2):
+        counts=[len(b["line"].split()) for b in beats]
+        total=sum(counts)
+        if 95<=total<=145 and min(counts)>=6:
+            break
+        grow=total<95 or min(counts)<6
+        targets=[i for i,n in enumerate(counts) if (n<19 if grow else n>21)]
+        payload={}
+        for i in targets:
+            b=beats[i]
+            payload[SCENES[i]]=dict(current=b["line"],words=counts[i],support=b["quote"],
+                                    headline=pair[b["source"]-1]["title"],steps=b.get("steps",[]))
+        # Two fields per scene make the second sentence explicit even on a small model.
+        output=schema(**{key:schema(point=STRING,detail=STRING) for key in payload})
+        log.event("Resizing Pulse narration",words=total,scenes=len(payload),attempt=attempt+1)
+        prompt="""Rewrite ONLY the supplied narration lines for spoken tech news.
+For each named scene return two distinct complete sentences. In point, explain the fact in
+10 to 12 words. In detail, use 9 to 11 more words to explain how it works, what it means,
+or a relevant constraint. Preserve the exact step phrases in order. Keep the two sentences
+together under 205 characters. Stay within that scene's supporting passage. Keep attribution
+and uncertainty. Avoid filler, duplication, unsupported implications and new numbers."""
+        append=attempt==1 and grow
+        if append:
+            output=schema(**{key:STRING for key in payload})
+            prompt="""The existing lines will be kept. For each scene supply just ONE additional
+spoken sentence of 8 to 12 words. Use its supporting passage to explain a mechanism, consequence
+or limitation missing from the current wording. Avoid repeating any point, new numbers, or
+unsupported claims. Leave the field empty when there is no further supported detail."""
+        revised=ask(model,prompt,payload,output)
+        for i in sorted(targets,key=lambda i:counts[i]):
+            change=revised[SCENES[i]]
+            if append:
+                if total>=110 and counts[i]>=6:
+                    continue
+                point=beats[i]["line"].strip()
+                detail=clean(change,206)
+                if point and not point.endswith((".","?","!")):
+                    point+="."
+            else:
+                point=clean(change["point"],206)
+                detail=clean(change["detail"],206)
+            line=point+" "+detail
+            if (not point or not detail or detail.casefold() in point.casefold() or len(line)>205
+                    or (not append and abs(20-len(line.split()))>=abs(20-counts[i]))
+                    or (append and total+len(detail.split())>145)):
+                continue
+            total+=len(line.split())-counts[i]
+            beats[i]["line"]=line
+        log.event("Pulse narration revised",words=sum(len(b["line"].split()) for b in beats),attempt=attempt+1)
+
+
 def write_story(model,pair,angle=""):
     material,options=evidence_options(pair)
     choices=citation_choices(pair,options)
     output=storyboard_schema(choices)
     prompt="""Cover a single shared news event. Create a short title, one-sentence description and six scenes.
-Write for one listener. Aim for 110–125 spoken words total. Vary scene lengths within 10–26 words.
+Write for one listener. Write TWO sentences for each narration line, about ten words each.
+Give each of the six scenes 18 to 22 spoken words. Count narration only. Vary the rhythm.
 Mix short sentences with longer explanations. Vary sentence openings and everyday verbs.
 Once a subject is clear, refer back with a pronoun, a natural synonym or a shorter description.
 Keep names, units and precise technical terms consistent. Avoid repeating a point in different words.
@@ -447,6 +502,7 @@ Other scenes may cite any supplied passage. Never invent support to satisfy a ci
     for attempt in range(2):
         try:
             plan=attach_evidence(ask(model,prompt,material,output),options,choices)
+            repair_narration(model,plan,pair)
             validate(plan,pair)
             break
         except (Skip,KeyError,ValueError,TypeError,AttributeError) as exc:

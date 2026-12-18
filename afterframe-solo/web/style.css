@@ -241,3 +241,9 @@ dialog.wide{width:min(980px,95vw)}
 dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .editBeats{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .editBeats button{font-size:12px;padding:7px 9px}
+.queueNav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:15px 0}
+.queueNav button:last-child{margin-left:auto}
+.folderIcon{display:grid;place-items:center;min-width:42px;height:40px;border-radius:10px;color:var(--blue);background:var(--active)}
+.folderAction{font-size:12px;padding:7px 10px}
+.danger{color:var(--rose)}
+@media(max-width:600px){.folderAction{font-size:11px;padding:7px 5px}.folderIcon{min-width:28px;height:30px}}

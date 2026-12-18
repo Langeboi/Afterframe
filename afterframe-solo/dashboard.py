@@ -76,7 +76,7 @@ def hosts():
     return {"controller":pulse}
 
 
-PROGRESS_FIELDS="percent started clip total clipPercent phase window windows speechPercent start_s end_s".split()
+PROGRESS_FIELDS="percent started clip total clipPercent phase window windows frame frames speechPercent start_s end_s".split()
 
 
 def episode(key, source, nodes, indexed=None, config=None):
@@ -102,6 +102,8 @@ def episode(key, source, nodes, indexed=None, config=None):
         if config is None:
             config=autopilot.configuration(STATE)
         for i, clip in enumerate(details["clips"], 1):
+            if media.deleted(STATE,key,i).is_file():
+                continue
             ledger = STATE/"uploads"/f"{key}-{i}"
             status = "Uploaded" if ledger.with_suffix(".sent").exists() else (
                 "Check Studio" if ledger.with_suffix(".pending").exists() else "Local")
@@ -148,10 +150,25 @@ def snapshot(request):
     entries=catalog["items"]
     keys.update({key:Path(row["relative"]).name for key,row in entries.items() if KEY.fullmatch(key)})
     config=autopilot.configuration(STATE)
-    jobs = [episode(k,v,nodes,entries.get(k),config) for k,v in keys.items()]
+    rules=media.exclusions(STATE)
+    jobs=[]
+    removed=[]
+    for k,v in keys.items():
+        info=entries.get(k)
+        item=episode(k,v,nodes,info,config)
+        if info:
+            show=media.series(info)
+            if show:
+                item["series"]=dict(show,skipped=show["id"] in rules["series"])
+            if item["stage"] not in ("Complete","Archived"):
+                item["skipped"]=media.skipped(k,info,rules)
+                if item["skipped"]:
+                    removed.append(item)
+                    continue
+        jobs.append(item)
     jobs.sort(key=media.dashboard_order)
     current=settings()
-    return JSONResponse(dict(nodes=nodes, jobs=jobs, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
+    return JSONResponse(dict(nodes=nodes, jobs=jobs, removed=removed, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
                              pending=any((STATE/"uploads").glob("*.pending")),
                              mode="autopilot" if current["autopilot"]["enabled"] else "manual", settings=current, now=time.time()))
 
@@ -207,6 +224,8 @@ def preview(request):
     root = STATE/"thumbnails"
     if not KEY.fullmatch(key) or not 0 <= n <= 10 or root.is_symlink():
         return Response(status_code=404)
+    if n and media.deleted(STATE,key,n).exists():
+        return Response(status_code=404)
     path = root/f"{key}-{n}.jpg"
     if not path.is_file() or path.is_symlink():
         return Response(status_code=404)
@@ -217,7 +236,7 @@ def clip_file(key,n):
     if not KEY.fullmatch(key) or not 1<=n<=10:
         return None
     folder=OUT/key
-    if folder.is_symlink():
+    if folder.is_symlink() or (folder/"episode.json").is_symlink() or media.deleted(STATE,key,n).exists():
         return None
     clips=load(folder/"episode.json",{}).get("clips",[])
     if n>len(clips):
@@ -255,12 +274,25 @@ def mutate(params,data):
     if not youtube.LOCK.acquire(blocking=False):
         return JSONResponse({"error":"A save or transfer is in progress."},409)
     try:
-        if op in ("draft","upload") and "key" in params:
+        if op in ("draft","upload","delete") and "key" in params:
             key,n=params["key"],params["n"]
             item=clip_file(key,n)
             if not item:
                 return Response(status_code=404)
             path,clip=item
+            if op=="delete":
+                if data!={"confirm":f"{key}/{n}"}:
+                    raise prefs.Invalid("Confirm the selected Short.")
+                if (STATE/"uploads"/f"{key}-{n}.pending").exists():
+                    raise prefs.Invalid("Check the pending transfer in YouTube Studio first.")
+                clips=read(OUT/key/"episode.json")["clips"]
+                if sum(c["file"]==path.name for c in clips)!=1:
+                    raise prefs.Invalid("A different Short uses the same file.")
+                st=path.stat()
+                write(STATE/f"purge-{key}-{n}.json",True)
+                write(media.deleted(STATE,key,n),dict(file=path.name,version=[st.st_size,st.st_mtime_ns]))
+                t.event("Local Short deletion requested",key,clip=n)
+                return JSONResponse({"queued":True},202)
             if op=="upload":
                 return JSONResponse(youtube.send_one(STATE,key,n,path,prefs.draft(STATE,key,n,clip),data))
             if any((STATE/"uploads"/f"{key}-{n}.{ext}").exists() for ext in ("pending","sent")):
@@ -275,12 +307,38 @@ def mutate(params,data):
             t.event("Pulse settings saved")
         elif op=="pulse-run":
             pulse.request(STATE,OUT)
+        elif op in ("skip","restore"):
+            key,scope=data.get("key"),data.get("scope")
+            if not isinstance(key,str) or not KEY.fullmatch(key) or scope not in ("video","series"):
+                raise prefs.Invalid("Select a video or series.")
+            entries=media.catalog(INBOX,STATE)["items"]
+            row=entries.get(key)
+            if not row:
+                raise prefs.Invalid("Video no longer in the library.")
+            show=media.series(row)
+            if scope=="series" and not show:
+                raise prefs.Invalid("Choose a TV series.")
+            if scope=="video" and ((OUT/key).exists() or (EXCHANGE/key/"done.json").exists()):
+                raise prefs.Invalid("This video is already finished.")
+            rules=media.exclusions(STATE)
+            selection=rules["series" if scope=="series" else "videos"]
+            value=show["id"] if scope=="series" else key
+            if op=="skip" and value not in selection:
+                selection.append(value)
+            if op=="restore" and value in selection:
+                selection.remove(value)
+            write(STATE/"queue-skips.json",rules)
+            target=pulse.media_release(STATE,pulse.local_time(pulse.config(STATE)))
+            if target in entries and media.skipped(target,entries[target],rules):
+                pulse.release_media(STATE,OUT,"")
+            t.event("Queue selection removed" if op=="skip" else "Queue selection restored",key,scope=scope)
         elif op=="media-run":
             target=data.get("target")
             if target not in ("all",""):
                 if not isinstance(target,str) or not KEY.fullmatch(target):
                     raise prefs.Invalid("Choose a video from the media queue.")
-                if (target not in media.catalog(INBOX,STATE)["items"] or (OUT/target).exists()
+                row=media.catalog(INBOX,STATE)["items"].get(target)
+                if (not row or media.skipped(target,row,media.exclusions(STATE)) or (OUT/target).exists()
                         or (EXCHANGE/target/"done.json").exists() or (STATE/f"{target}.error.json").exists()
                         or (EXCHANGE/target/"analysis-error.json").exists()):
                     raise prefs.Invalid("Choose an available, unfinished video. Retry failed videos first.")

@@ -5,6 +5,9 @@ import worker
 import media
 import subtitles
 import os
+import threading
+import tempfile
+import story_arc
 import hashlib
 from pathlib import Path
 import re
@@ -39,11 +42,23 @@ def validate(plan, duration):
     intervals = []
     for c in plan:
         a, b = number(c["start"]), number(c["end"])
-        if not (0 <= a < b <= duration and 30 <= b-a <= 59.9):
+        if not (0 <= a < b <= duration and 30 <= b-a <= 120.000001):
             raise ValueError("Invalid interval")
-        if any(a < end and b > start for start, end in intervals):
-            raise ValueError("Overlapping scenes")
-        intervals.append((a, b))
+        spans=c.get("segments",[[a,b]])
+        if "segments" in c and (a!=0 or not isinstance(spans,list) or len(spans)!=3):
+            raise ValueError("Invalid story")
+        previous=-1
+        length=0
+        for x,y in spans:
+            if not (0<=number(x)<number(y)<=duration and previous<x):
+                raise ValueError("Invalid story sequence")
+            if any(x<end and y>start for start,end in intervals):
+                raise ValueError("Overlapping scenes")
+            previous=y
+            length+=y-x
+            intervals.append((x,y))
+        if abs(length-(b-a))>.001:
+            raise ValueError("Invalid story length")
         if not isinstance(c["words"], list) or not 1 <= len(c["words"]) <= 600:
             raise ValueError("Missing or excessive captions")
         last = a
@@ -127,7 +142,7 @@ def process(source, key, item=None, admitted=None):
         elif field in resources.AUTOMATIC:
             resources.PROFILE[field]=resources.AUTOMATIC[field]
     t.event("Processing settings applied",key,style=settings["style"],ranking=settings["ranking"],limit=settings["limit"],
-            minimum=settings["minimum"],maximum=settings["maximum"],score=settings["score"])
+            minimum=settings["minimum"],maximum=settings["maximum"],contextMax=settings["contextMax"],score=settings["score"])
     local = STATE/f"{key}.json"
     probe_data=None
     if not local.exists():
@@ -167,7 +182,7 @@ def process(source, key, item=None, admitted=None):
     if not (job/"plan.json").exists():
         if admitted and not admitted():
             return
-        if worker.analyze(job,admitted) is False:
+        if worker.analyze(job,admitted,source) is False:
             return
     t.stage("Checking edit plan", key)
     plan = validate(read(job/"plan.json"), info["duration"])
@@ -197,31 +212,39 @@ def process(source, key, item=None, admitted=None):
             t.event("Reusing verified clip",key,clip=index)
             continue
         t.clip_progress(1,"Planning cuts")
-        c["_source"]=c.copy()
-        tighten(source,c,settings["minimum"])
-        t.clip_progress(4,"Framing shots")
-        encode_clip(source,staging/name,c,series,index)
-        t.clip_progress(62,"Checking speech")
-        timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
-        c["words"]=timed
-        if sync["status"]=="aligned" and c["captions"]:
-            t.clip_progress(74,"Correcting captions")
-            reference=caption_sync.samples(staging/name)
-            c["_correcting"]=True
-            encode_clip(source,staging/name,c,series,index)
-            t.clip_progress(98,"Verifying audio")
-            caption_sync.verify(reference,staging/name,sync)
+        with tempfile.TemporaryDirectory(dir=staging) as tmp:
+            working=source
+            if c.get("segments"):
+                t.clip_progress(2,"Joining three scenes")
+                working=Path(tmp)/"story.mkv"
+                story_arc.assemble(source,c["segments"],working)
+            c["_source"]=c.copy()
+            tighten(working,c,settings["minimum"])
+            t.clip_progress(4,"Framing shots")
+            encode_clip(working,staging/name,c,series,index)
+            t.clip_progress(62,"Checking speech")
+            timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
+            c["words"]=timed
+            if sync["status"]=="aligned" and c["captions"]:
+                t.clip_progress(74,"Correcting captions")
+                reference=caption_sync.samples(staging/name)
+                c["_correcting"]=True
+                encode_clip(working,staging/name,c,series,index)
+                t.clip_progress(98,"Verifying audio")
+                caption_sync.verify(reference,staging/name,sync)
         t.event("Caption timing checked",clip=index,level="info" if sync["status"] in ("aligned","checked") else "warn",**sync)
         captions.append(dict(start=c["start"],words=timed))
         t.clip_progress(99,"Saving Short")
         t.finished("Clip verified", clip=index, size_bytes=(staging/name).stat().st_size)
         render_s=round(time.monotonic()-rendering,2)
-        thumbnail(source, key, index, c["start"]+3)
+        thumbnail(source, key, index, (c["segments"][0][0] if c.get("segments") else c["start"])+3)
         metadata.append(dict(sync=sync,edit=c.get("edit"),style=settings["style"],kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
                              file=name,render_s=render_s, title=f"{c['title']} | {series}"[:96],
                              description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
                              start=c["start"], end=c["end"]))
         write(checkpoint,dict(plan=digest,settings=settings,total=len(plan),clips=metadata,captions=captions))
+    if admitted and not admitted():
+        return
     if identity(source) != key:
         raise ValueError("File changed during render")
     elapsed=round(time.monotonic()-started,2)
@@ -248,7 +271,11 @@ def tick(seen):
         try:
             if not media_allowed(key):
                 return
-            process(path,key,item,lambda:media_allowed(key))
+            def admitted():
+                return not media.skipped(key,item,media.exclusions(STATE)) and media_allowed(key)
+            if not admitted():
+                continue
+            process(path,key,item,admitted)
             if not media_allowed(key):
                 return
             if (OUT/key).exists():
@@ -266,9 +293,56 @@ def dispatch(seen):
         tick(seen)
 
 
+def purge_short(state,out,request):
+    # The dashboard has read-only access to output. Only unlink the exact requested file.
+    match=re.fullmatch(r"purge-([a-f0-9]{20})-([1-9]|10)\.json",request.name)
+    if not match or request.is_symlink():
+        raise ValueError("Invalid deletion request")
+    key,n=match[1],int(match[2])
+    marker=media.deleted(state,key,n)
+    folder=out/key
+    manifest=folder/"episode.json"
+    if marker.is_symlink() or folder.is_symlink() or manifest.is_symlink():
+        raise ValueError("Unexpected deletion link")
+    if not marker.is_file():
+        return
+    record=read(marker)
+    clips=read(manifest)["clips"]
+    name=clips[n-1]["file"]
+    path=folder/name
+    if (path.parent!=folder or path.suffix!=".mp4" or path.is_symlink()
+            or name!=record["file"] or sum(c["file"]==name for c in clips)!=1):
+        raise ValueError("Unexpected output file")
+    if path.exists():
+        st=path.stat()
+        if [st.st_size,st.st_mtime_ns]!=record["version"]:
+            raise ValueError("Short changed after deletion request")
+        path.unlink()
+    for base,suffix in (("thumbnails","jpg"),("drafts","json")):
+        if not (state/base).is_symlink():
+            (state/base/f"{key}-{n}.{suffix}").unlink(missing_ok=True)
+    request.unlink()
+    t.event("Local Short deleted",key,clip=n)
+
+
+def cleanup():
+    while True:
+        try:
+            for request in STATE.glob("purge-*.json"):
+                try:
+                    purge_short(STATE,OUT,request)
+                except Exception as exc:
+                    t.failure("Short deletion failed",exc)
+                    request.replace(request.with_suffix(".failed"))
+        except OSError as exc:
+            t.failure("Could not check pending deletions",exc)
+        time.sleep(3)
+
+
 if __name__ == "__main__":
     profile=resources.configure()
     t.start("controller")
+    threading.Thread(target=cleanup,daemon=True).start()
     t.event("Resource probe complete",**profile)
     t.event("Inbox watcher ready", settle_s=os.getenv("SETTLE_SECONDS","90"))
     seen = {}

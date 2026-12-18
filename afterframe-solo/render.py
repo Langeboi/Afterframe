@@ -112,20 +112,20 @@ def overlay(clip, series, index):
 
 
 def tighten(source,clip,minimum):
-    """Remove at most three quiet stretches. All offsets are on the 30 fps output grid."""
+    """Trim measured quiet stretches between lines. All offsets are on the 30 fps output grid."""
     start=clip["start"]
     budget=int((clip["end"]-start-minimum)*30)
     words=clip["words"]
     edit=clip.get("edit")
-    if not edit or budget<12:
+    if not edit or budget<7:
         return
-    gaps=[(w[1]-start+.42,v[0]-start-.30) for w,v in zip(words,words[1:])
-          if v[0]-w[1]>=1.35 and w[2].endswith((".","!")) and v[0]-start<edit["payoff"]-.1]
+    gaps=[(w[1]-start+.28,v[0]-start-.20) for w,v in zip(words,words[1:])
+          if v[0]-w[1]>=.78 and w[2].endswith((".","!",",")) and v[0]-start<edit["payoff"]-.1]
     if not gaps:
         return
     try:
         log=subprocess.run(FF+["-v","info","-ss",str(start),"-i",str(source),"-t",str(clip["end"]-start),
-            "-map","0:a:0","-af","silencedetect=n=-36dB:d=0.45","-f","null","-"],
+            "-map","0:a:0","-af","silencedetect=n=-33dB:d=0.32","-f","null","-"],
             check=True,stderr=subprocess.PIPE,timeout=20).stderr.decode(errors="replace")
     except (OSError,subprocess.SubprocessError):
         telemetry.event("Silence check unavailable, keeping pauses",level="warn")
@@ -136,7 +136,7 @@ def tighten(source,clip,minimum):
         for x,y in quiet:
             lo=math.ceil(max(a,float(x)+.10)*30)
             hi=min(math.floor(min(b,float(y)-.10)*30),lo+budget)
-            if hi-lo>=12 and len(cuts)<3:
+            if hi-lo>=7 and len(cuts)<10:
                 cuts.append((lo,hi))
                 budget-=hi-lo
                 break
@@ -178,20 +178,12 @@ def render(source, dest, clip, series, index):
                 original=clip.get("_source",clip)
                 if style == "close":
                     crops,medium=close.plan(source,original,ratio)
-                    # On a held single shot, reveal the close-up on a story beat.
-                    if ratio>1.5 and original.get("edit"):
-                        tight=[]
-                        for a,b,x in crops:
-                            for field in ("payoff","turn"):
-                                beat=original["edit"][field]
-                                if a+2.5<beat<b-1.0:
-                                    medium.append((a,beat,x))
-                                    a=beat
-                                    break
-                            tight.append((a,b,x))
-                        crops=tight
                 else:
                     crops,medium=focus.plan(source,original,ratio),[]
+                crops,medium,changes=focus.rhythm(original,ratio,crops,medium)
+                if clip.get("edit"):
+                    clip["edit"]["reframes"]=changes
+                    telemetry.event("Dialogue framing planned",reframes=changes)
                 clip["_framing"]=(crops,medium)
             crops,medium=clip["_framing"]
             script = focus.overlay(clip, HEADER, stamp, headline, crops, ratio, lower=style=="close")
@@ -217,7 +209,7 @@ def render(source, dest, clip, series, index):
             video=f"select='{keep}',setpts=N/(30*TB),"
             filters=filters.replace("ass=cue.ass",video+"ass=cue.ass")
             audio=f"aresample=48000,asetnsamples=n=1600:p=0,aselect='{keep}',asetpts=N/SR/TB,"
-        filters=filters.replace("ass=cue.ass","eq=contrast=1.045,ass=cue.ass")
+        filters=filters.replace("ass=cue.ass","eq=contrast=1.045:saturation=1.09,ass=cue.ass")
         encode_progress(FF + hw + ["-progress","pipe:1","-nostats","-filter_complex_threads",threads,"-threads",threads,"-ss", str(clip["start"]), "-i", str(source.resolve()),
                        "-filter_complex", filters, "-map", "[v]", "-map", "0:a:0",
                        "-af", audio+f"loudnorm=I=-16:TP=-1.5:LRA=11,apad=pad_dur=0.65,afade=t=in:d=0.018,afade=t=out:st={length-.08}:d=0.08", "-t", str(length),

@@ -20,22 +20,22 @@ class Invalid(ValueError):
 def options():
     return dict(ranking=os.getenv("RANKING","auto"), score=int(os.getenv("MIN_SCORE","65")),
                 speech=os.getenv("WHISPER_MODEL") or "auto", model=os.getenv("LLM_MODEL") or "auto",
-                pull=os.getenv("AUTO_PULL","1")=="1", limit=10, minimum=30, maximum=59,
+                pull=os.getenv("AUTO_PULL","1")=="1", limit=10, minimum=30, maximum=59, contextMax=90, stories=True, vision="auto",
                 brand="AF   /   AFTERFRAME", captions=True, style="close")
 
 
 def validate_pipeline(data):
     if not isinstance(data,dict) or data.keys()!=options().keys():
         raise Invalid("Incomplete processing settings.")
-    for key, values in (("style",("close","focus","poster")),("ranking",("auto","ollama","lightweight")),("speech",SPEECH),("model",MODELS)):
+    for key, values in (("vision",("auto","off","moondream:latest")),("style",("close","focus","poster")),("ranking",("auto","ollama","lightweight")),("speech",SPEECH),("model",MODELS)):
         if data[key] not in values:
             raise Invalid("Select a supported model and ranking method.")
-    for key,low,high in (("score",0,100),("minimum",30,58),("maximum",31,59),("limit",1,10)):
+    for key,low,high in (("score",0,100),("minimum",30,58),("maximum",31,59),("contextMax",59,120),("limit",1,10)):
         if type(data[key]) is not int or not low<=data[key]<=high:
             raise Invalid(f"Set {key} between {low} and {high}.")
     if data["minimum"]>=data["maximum"]:
         raise Invalid("The maximum duration must exceed the minimum.")
-    if any(type(data[k]) is not bool for k in ("pull","captions")):
+    if any(type(data[k]) is not bool for k in ("pull","captions","stories")):
         raise Invalid("Invalid switch value.")
     if not isinstance(data["brand"],str) or not re.fullmatch(r"[^{}\\<>\x00-\x1f]{1,24}",data["brand"]) or not data["brand"].strip():
         raise Invalid("Enter a label of 1–24 characters without markup.")

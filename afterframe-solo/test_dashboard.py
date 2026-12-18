@@ -184,6 +184,74 @@ class Dashboard(TestCase):
         self.assertEqual(stopped["percent"],68)
         self.assertEqual(stopped["stopped"],"Rendering")
 
+    def test_skip_rescan_restore_and_individual_override(self):
+        import media
+        tv=d.INBOX.parent/"TV-share"
+        for season in (1,15):
+            folder=tv/"Harbor"/f"Season {season}"
+            folder.mkdir(parents=True)
+            (folder/f"Harbor.S{season:02d}E01.mp4").touch()
+        other=d.INBOX/"Separate.S01E01.mp4"
+        other.touch()
+        with patch.dict("os.environ",TV_ROOT=str(tv),SETTLE_SECONDS="0",LIBRARY_SCAN_SECONDS="0"):
+            def queue():
+                return list(media.queue(d.INBOX,d.STATE,{},d.EXCHANGE))
+            self.assertEqual(len(queue()),3)
+            key=next(j["key"] for j in self.state()["jobs"] if j["series"]["label"]=="Harbor")
+            def change(op,scope):
+                self.assertEqual(self.client.post("/api/settings/"+op,json=dict(scope=scope,key=key)).status_code,200)
+            change("skip","video")
+            self.assertEqual(len(queue()),2)
+            change("skip","series")
+            (tv/"Harbor"/"Season 15"/"Harbor.S15E02.mp4").touch()
+            self.assertEqual([x[0] for x in queue()],[other])
+            self.assertEqual(len(self.state()["removed"]),3)
+            self.assertEqual(self.client.post("/api/settings/media-run",json={"target":key}).status_code,400)
+            change("restore","series")
+            self.assertEqual(len(queue()),3)
+            change("restore","video")
+            self.assertEqual(len(queue()),4)
+
+    def test_delete_is_local_and_preserves_numbers(self):
+        import controller,media
+        self.finished()
+        folder=d.OUT/self.key
+        data=d.read(folder/"episode.json")
+        data["clips"].append(dict(data["clips"][0],file="next.mp4"))
+        write(folder/"episode.json",data)
+        (folder/"next.mp4").write_bytes(b"second")
+        (d.STATE/"uploads").mkdir()
+        sent=d.STATE/"uploads"/f"{self.key}-1.sent"
+        sent.touch()
+        payload=dict(confirm=self.key+"/1")
+        self.assertEqual(self.post(self.base+"delete",json={}).status_code,400)
+        self.assertEqual(self.post(self.base+"delete",json=payload).status_code,202)
+        self.assertIsNone(d.clip_file(self.key,1))
+        self.assertEqual([c["index"] for c in self.state()["jobs"][0]["clips"]],[2])
+        controller.purge_short(d.STATE,d.OUT,next(d.STATE.glob("purge-*.json")))
+        self.assertFalse((folder/"test.mp4").exists())
+        self.assertTrue(sent.exists())
+        self.assertTrue(media.deleted(d.STATE,self.key,1).is_file())
+        self.assertEqual(self.client.get("/video/"+self.key+"/2").content,b"second")
+        self.assertEqual(self.client.get("/export/"+self.key+"/1").status_code,404)
+
+    def test_delete_rechecks_output_identity(self):
+        import controller
+        self.finished()
+        payload=dict(confirm=self.key+"/1")
+        (d.STATE/"uploads").mkdir()
+        pending=d.STATE/"uploads"/f"{self.key}-1.pending"
+        pending.touch()
+        self.assertEqual(self.post(self.base+"delete",json=payload).status_code,400)
+        pending.unlink()
+        self.assertEqual(self.post(self.base+"delete",json=payload).status_code,202)
+        path=d.OUT/self.key/"test.mp4"
+        path.unlink()
+        path.symlink_to(d.PASSWORD)
+        with self.assertRaises(ValueError):
+            controller.purge_short(d.STATE,d.OUT,next(d.STATE.glob("purge-*.json")))
+        self.assertTrue(d.PASSWORD.exists())
+
     def test_start_media_controls(self):
         endpoint="/api/settings/media-run"
         def send(target):

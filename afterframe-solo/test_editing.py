@@ -149,8 +149,8 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(focus.caption_face(clip,2,3)[0],"DejaVu Sans")
         for text in (render.overlay(clip,"TV",1),focus.overlay(clip,render.HEADER,render.stamp,render.headline)):
             self.assertIn(r"\fnDejaVu Serif",text)
-            self.assertIn("FFE868",text)
-            self.assertIn("70DAFF",text)
+            self.assertIn("FFEA20",text)
+            self.assertIn("25CAFF",text)
 
     def test_titles_are_contextual_and_can_stay_short(self):
         rows=["What happened?", "Why did you change the locks?", "I left."]

@@ -213,6 +213,7 @@ def queue(inbox,state,seen,exchange,first=""):
     index=observe(inbox,state,seen)
     now=time.monotonic()
     sources=roots(inbox)
+    rules=exclusions(state)
     for key in sorted(index,key=lambda k:(k==first,index[k]["priority"],k),reverse=True):
         if (exchange/"processing.pause").exists():
             return
@@ -221,7 +222,7 @@ def queue(inbox,state,seen,exchange,first=""):
         if (exchange/key/"done.json").exists() or (state/f"{key}.error.json").exists():
             continue
         info=index[key]
-        if info["origin"] not in sources:
+        if skipped(key,info,rules) or info["origin"] not in sources:
             continue
         root=sources[info["origin"]]
         path=root/info["relative"]
@@ -239,3 +240,41 @@ def dashboard_order(job):
     done=job["stage"] in ("Complete","Archived")
     priority=job.get("priority",[0,0,0,0])
     return (not job.get("active"),done,[-v for v in priority] if not done else [],-job["ts"])
+
+
+def series(info):
+    """Use a stable show directory across seasons, falling back to a flat library's filename."""
+    if info.get("kind")!="tv":
+        return None
+    path=Path(info["relative"])
+    parent=path.parent
+    for folder in path.parents:
+        if re.fullmatch(r"(?i)(?:season|series|s)[ ._-]*\d+|specials|\d{1,3}",folder.name):
+            parent=folder.parent
+            break
+    match=EP.search(path.stem)
+    title=path.stem[:match.start()].strip(" ._-") if match else ""
+    if parent.name:
+        title=parent.name
+    if not title:
+        return None
+    label=clean(re.sub(r"[._]+"," ",title),100)
+    identity=str(parent) if parent.name else label
+    key=hashlib.sha256((info["origin"]+"/"+identity.casefold()).encode()).hexdigest()[:20]
+    return dict(id=key,label=label)
+
+
+def exclusions(state):
+    path=state/"queue-skips.json"
+    return read(path) if path.is_file() else {"videos":[],"series":[]}
+
+
+def skipped(key,info,rules):
+    show=series(info) if rules["series"] else None
+    if show and show["id"] in rules["series"]:
+        return "series"
+    return "video" if key in rules["videos"] else ""
+
+
+def deleted(state,key,n):
+    return state/f"deleted-{key}-{n}.json"

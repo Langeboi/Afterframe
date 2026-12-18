@@ -94,6 +94,49 @@ def plan(source, clip, ratio):
     return crops
 
 
+def rhythm(clip,ratio,tight,medium):
+    """Cut between a detected crop and a wider view on speech beats within long holds."""
+    if not clip.get("edit") or ratio<=1.51:
+        return tight,medium,0
+    edit=clip["edit"]
+    start=clip["start"]
+    length=clip["end"]-start
+    marks=[(word[0]-start,1 if prev[2].endswith((".","!","?")) or word[0]-prev[1]>.22 else 0)
+           for prev,word in zip(clip["words"],clip["words"][1:]) if prev[2].endswith(BREAKS) or word[0]-prev[1]>.14]
+    marks.extend((edit[k],2) for k in ("turn","payoff") if k in edit)
+    # No extra cut immediately before or after a source shot change.
+    spans=sorted([(a,b,x,2) for a,b,x in tight]+[(a,b,x,1) for a,b,x in medium])
+    segments=[]
+    cursor=0
+    for a,b,x,level in spans+[(length,length,.5,0)]:
+        if a-cursor>6:
+            segments.append((cursor,a,.5,0))
+        if a<b:
+            segments.append((a,b,x,level))
+        cursor=b
+    result={0:[],1:[],2:[]}
+    cuts=0
+    for a,b,x,level in segments:
+        other=max(0,level-1) if level else 1
+        view=other if level==2 and b-a>=6 else level
+        while b-a>=5.6:
+            options=[(abs(t-a-3.8)-weight,t) for t,weight in marks if a+2.35<=t<=min(a+5.6,b-1.6)]
+            if not options:
+                options=[(abs(w[0]-start-a-4.5),w[0]-start) for w in clip["words"]
+                         if a+3<=w[0]-start<=min(a+5.6,b-1.6)]
+            if not options:
+                break
+            boundary=round(min(options)[1]*30)/30
+            result[view].append((a,boundary,x))
+            a=boundary
+            view=other if view==level else level
+            cuts+=1
+        result[view].append((a,b,x))
+    if len(result[1])+len(result[2])>95:
+        return tight,medium,0
+    return result[2],result[1],cuts
+
+
 def graph(ratio, crops, medium=()):
     """Make a low-resolution blurred extension behind the uncropped fallback."""
     base = "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1"
@@ -118,12 +161,12 @@ def graph(ratio, crops, medium=()):
 
 # Constant, renderer-owned typefaces and RGB colors. Transcript text is never a font name.
 INK = {
-    "speech":   ("DejaVu Sans",      "C2FF9F", False),
-    "question": ("DejaVu Sans",      "68E8FF", True),
-    "urgent":   ("DejaVu Sans",      "FF8979", True),
-    "reveal":   ("DejaVu Serif",     "FFDA70", False),
-    "quiet":    ("DejaVu Serif",     "E7C6FF", False),
-    "figure":   ("DejaVu Sans Mono", "ACEBFF", False),
+    "speech":   ("DejaVu Sans",      "7FFF77", False),
+    "question": ("DejaVu Sans",      "20EAFF", True),
+    "urgent":   ("DejaVu Sans",      "FF5948", True),
+    "reveal":   ("DejaVu Serif",     "FFCA25", False),
+    "quiet":    ("DejaVu Serif",     "D795FF", False),
+    "figure":   ("DejaVu Sans Mono", "57CFFF", False),
 }
 
 
@@ -151,6 +194,13 @@ def caption_face(clip,i,j):
         beat="turn"
     kind=impact(" ".join(w[2] for w in words[i:j]),beat,edit.get("tone"))
     face,rgb,slant=INK[kind]
+    # Keep one typeface through a phrase and repeat the same design on every render.
+    if kind=="speech" and i and words[i-1][2].endswith((".","?","!")):
+        variation=(sum(map(ord,clip.get("title","")))+i)%7
+        if variation==0:
+            face="DejaVu Serif"
+        elif variation==1:
+            slant=True
     return face,rgb[4:]+rgb[2:4]+rgb[:2],slant,kind
 
 

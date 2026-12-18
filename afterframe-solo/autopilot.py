@@ -86,6 +86,8 @@ def eligible(state,config,key,manifest,n):
         return False
     if prefs.stored(state/f"{key}.json",{}).get("session") != session:
         return False
+    if media.deleted(state,key,n).exists():
+        return False
     ledger=state/"uploads"
     return not any(path.exists() for path in (
         ledger/f"{key}-{n}.pending", ledger/f"{key}-{n}.sent", prefs.draft_path(state,key,n)))

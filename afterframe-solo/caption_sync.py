@@ -59,22 +59,85 @@ def align(words, heard, start, end):
 def samples(path):
     import numpy as np
     raw=subprocess.check_output(["ffmpeg","-v","error","-nostdin","-i",str(path),"-map","0:a:0",
-        "-t","61","-ar","16000","-ac","1","-f","f32le","pipe:1"],stderr=subprocess.PIPE,timeout=12)
+        "-t","121","-ar","16000","-ac","1","-f","f32le","pipe:1"],stderr=subprocess.PIPE,timeout=20)
     return np.frombuffer(raw,dtype="<f4")
 
 
-def recognize(path,model,pull,english):
+def refine(engine,audio,language,words):
+    """Time the known text in overlapping local windows after independent transcription."""
+    from faster_whisper.audio import pad_or_trim
+    from faster_whisper.tokenizer import Tokenizer
+    tokenizer=Tokenizer(engine.hf_tokenizer,engine.model.is_multilingual,task="transcribe",language=language)
+    result=[w.copy() for w in words]
+    checked=0
+    for offset in range(0,len(audio),16*16000):
+        base=offset/16000
+        indices=[i for i,(a,b,_) in enumerate(words) if base-2<=a<base+18]
+        if len(indices)<3:
+            continue
+        lo=max(0,int((words[indices[0]][0]-.20)*16000))
+        hi=min(len(audio),int((words[indices[-1]][1]+.20)*16000))
+        if hi<=lo or hi-lo>28*16000:
+            continue
+        token_ids=[tokenizer.encode(" "+words[i][2]) for i in indices]
+        flat=[t for group in token_ids for t in group]
+        if not flat or len(flat)>420:
+            continue
+        features=engine.feature_extractor(audio[lo:hi])
+        encoded=engine.encode(pad_or_trim(features))
+        rows=engine.find_alignment(tokenizer,[flat],encoded,(hi-lo)//160)[0]
+        # Map token spans back onto the original spelling, including punctuation.
+        boundaries={}
+        pos=0
+        for row in rows:
+            boundaries[pos]=(lo/16000+float(row["start"]),float(row["probability"]))
+            pos+=len(row["tokens"])
+        pos=0
+        for i,group in zip(indices,token_ids):
+            match=boundaries.get(pos)
+            pos+=len(group)
+            a,b,_=words[i]
+            if not match or not base<=a<base+16 or i==indices[0]:
+                continue
+            onset,confidence=match
+            # Forced alignment cannot supply missing words or override uncertain dialogue.
+            if confidence<.45 or abs(onset-a)>.20:
+                continue
+            refined=round((a+onset)/2,4)
+            if result[i-1][0]+.04<=refined<=b-.04:
+                result[i-1][1]=min(result[i-1][1],refined)
+                result[i][0]=refined
+                checked+=1
+    return result,checked
+
+
+def recognize(path,model,pull,english,words,start,end):
     import numpy as np
     audio=samples(path)
     if not len(audio) or np.max(np.abs(audio))<.003:
-        return []
+        return align(words,[],start,end)
     from faster_whisper import WhisperModel
     engine=WhisperModel(model,device="cpu",compute_type="int8",cpu_threads=min(6,os.cpu_count() or 2),
                         local_files_only=not pull)
-    segments,_=engine.transcribe(audio,language="en" if english else None,
-                                 word_timestamps=True,beam_size=3,condition_on_previous_text=False)
-    return [[float(w.start),float(w.end),w.word,float(w.probability)]
+    segments,info=engine.transcribe(audio,language="en" if english else None,
+                                 word_timestamps=True,beam_size=5,condition_on_previous_text=False)
+    heard=[[float(w.start),float(w.end),w.word,float(w.probability)]
             for s in segments for w in s.words if w.end>w.start]
+    aligned,report=align(words,heard,start,end)
+    if report["status"] in ("aligned","checked"):
+        local=[[a-start,b-start,text] for a,b,text in aligned]
+        try:
+            refined,count=refine(engine,audio,info.language,local)
+            report["refined"]=count
+            if count:
+                candidate=[[max(start,a+start),min(end,b+start),text] for a,b,text in refined]
+                peak=max(abs(a[0]-b[0]) for a,b in zip(candidate,words))
+                if .035<=peak<=1.5 and all(a<b for a,b,_ in candidate):
+                    aligned=candidate
+                    report.update(status="aligned",shift_ms=round(peak*1000))
+        except (ValueError,RuntimeError,IndexError,TypeError,AttributeError) as exc:
+            report["refinement_error"]=type(exc).__name__
+    return aligned,report
 
 
 def review(path,words,start,end,pulse=False,pull=True):
@@ -83,8 +146,9 @@ def review(path,words,start,end,pulse=False,pull=True):
     try:
         # Keep the model's RAM lifetime and download/recognition time bounded per Short.
         proc=subprocess.run([sys.executable,str(Path(__file__).resolve()),str(path),model,
-                             str(int(pull)),str(int(pulse))],capture_output=True,check=True,timeout=105)
-        words,report=align(words,json.loads(proc.stdout),start,end)
+                             str(int(pull)),str(int(pulse))],input=json.dumps([words,start,end]).encode(),
+                            capture_output=True,check=True,timeout=180+int(end-start))
+        words,report=json.loads(proc.stdout)
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         report=dict(status="unavailable",reason="Speech check timed out" if isinstance(exc,subprocess.TimeoutExpired)
                     else "Check the local Whisper model and audio stream")
@@ -104,7 +168,7 @@ def verify(reference,output,report):
         size=min(len(a),len(b))
         if abs(len(a)-len(b))>8 or size<100:
             raise ValueError
-        for part in np.array_split(np.arange(size),3):
+        for part in np.array_split(np.arange(size),max(3,size//500)):
             x,y=a[part],b[part]
             if np.std(x)>.3 and (np.std(y)<.01 or np.corrcoef(x,y)[0,1]<.85):
                 raise ValueError
@@ -114,4 +178,4 @@ def verify(reference,output,report):
 
 
 if __name__=="__main__":
-    print(json.dumps(recognize(sys.argv[1],sys.argv[2],sys.argv[3]=="1",sys.argv[4]=="1")))
+    print(json.dumps(recognize(sys.argv[1],sys.argv[2],sys.argv[3]=="1",sys.argv[4]=="1",*json.load(sys.stdin))))

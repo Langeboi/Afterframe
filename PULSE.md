@@ -36,6 +36,10 @@ The default **Quality mode** allows up to four hours per attempt including first
 - The review desk flags scenes with a lower transcript match or an unrecognized technical term. Pulse gives priority to takes that retain terms such as AI, GPU and API. Numbers and acronyms may produce false alarms. Check these by ear. A transcription match cannot establish naturalness or factual accuracy.
 - Activity shows progress and take scores. The Studio ZIP records the selected reading for each scene in `pulse.json`. Disable Quality mode for the faster single-reading workflow. High-detail animation is controlled separately.
 
+### Script length recovery
+
+Pulse requests six scenes with two sentences per scene. When a draft misses the 95–145 word validation range, the controller counts each scene and asks for targeted rewrites using the existing supporting passages. A second expansion can add a supported sentence to short scenes. Look for **Resizing Pulse narration** and **Pulse narration revised** in Activity. The writer still has to pass the word count, citation, numerical and editorial checks. The final voice recording must fit the Pulse duration limit. After updating, use **Retry Pulse** for a previously skipped draft.
+
 ### Narrator and wording
 
 New installations use **Michael**, a male US English Kokoro voice. Saved choices survive an upgrade. Go to **Pulse → Production → Narrator** to switch between Michael, Fenrir, Onyx, Puck, Heart and Bella. Play the same short sample at the selected speed before saving. Samples are bundled with the dashboard and play locally. The browser approximates the tempo adjustment. Final takes can have different pauses.

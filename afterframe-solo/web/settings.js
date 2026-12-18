@@ -33,11 +33,16 @@ function pipelineFields(d){
  field('speech','Whisper transcription',d.speech,s.speech)+
  pair(field('ranking','Scene selection',d.ranking,{auto:'Automatic',ollama:'Ollama required',lightweight:'Dialogue rules'}),
  field('model','Qwen model',d.model,s.models))+
- field('pull','Download missing Qwen models',d.pull,'check')+'</div>'+
+ field('pull','Download missing local models',d.pull,'check')+'</div>'+
  head('Editing')+'<div class="fields">'+
- pair(number('minimum','Minimum seconds',30,58),number('maximum','Maximum seconds',31,59))+
+ pair(number('minimum','Minimum seconds',30,58),number('maximum','Usual maximum (seconds)',31,59))+
+ number('contextMax','Extra context limit (seconds)',59,120)+
+ '<small>With a usual maximum of 59s, the editor can extend a scene for essential setup or a late answer. Set the context limit to 59s or choose a shorter usual maximum to disable extensions.</small>'+
  pair(number('score','Minimum score',0,100),number('limit','Shorts per video, up to',1,10))+
  field('style','Editing style',d.style,{close:'Close · Cinematic framing and lower captions',focus:'Focus · Shot framing and live captions',poster:'Poster · Full scene and headline'})+
+ field('stories','Look for a three-scene story across each TV episode',d.stories,'check')+
+ field('vision','Episode frame analysis',d.vision,{auto:'Automatic · installed vision models only',off:'Dialogue only','moondream:latest':'Moondream · download if allowed'})+
+ '<small>Qwen looks for related events. Vision samples a frame every eight seconds and can take longer. Dialogue rules skip both passes.</small>'+
  field('brand','On-screen label',d.brand,'text','required maxlength="24"')+
  field('captions','Burn in timed captions',d.captions,'check')+
  '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>';
@@ -141,11 +146,17 @@ function showEditor(j,c,buttons){
  '<a class="button" id="bundle" download href="/export/'+target+'">'+icon('download',16)+'Studio ZIP</a></div>'+
  '<output role="status"></output></form>';
  dialog(nameOf(j)+' · Short '+n,'<div class="player"><div><video src="/video/'+target+'" controls playsinline preload="metadata"></video>'+
- '<div class="line">'+buttons+'</div>'+info+'</div><div>'+formHtml+
+ '<div class="line">'+buttons+'<button class="danger" id="deleteLocal" '+(c.status==='Check Studio'?'disabled':'')+'>Delete Short</button></div>'+info+'</div><div>'+formHtml+
  (local&&channel.id?'<button id="review">'+icon('youtube')+'Review upload</button>':local?link('youtube','YouTube settings'):'')+'</div></div>');
  $('modal').classList.add('wide');
  const form=$('draftForm'),out=form.querySelector('output'),review=$('review'),bundle=$('bundle');
  const base='clip/'+target+'/';
+ $('deleteLocal').onclick=()=>{
+    if(!window.confirm('Delete local Short '+n+' “'+c.title+'” from '+nameOf(j)+'? This permanently removes its video, preview and local draft. The source and any YouTube upload stay intact.'))return;
+    $('deleteLocal').disabled=true;
+    post(base+'delete',{confirm:target}).then(async()=>{$('modal').close();await update()})
+      .catch(err=>{notice(out,err.message,true);$('deleteLocal').disabled=false});
+ };
  function dirty(flag){
     if(review)review.disabled=flag;
     if(flag)bundle.removeAttribute('href');else bundle.href='/export/'+target;
