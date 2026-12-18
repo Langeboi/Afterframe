@@ -43,6 +43,30 @@ class Deployment(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stderr)
         return result
 
+    def test_reset_requires_explicit_deletion_and_stops_writers_first(self):
+        self.assertIn("reset --delete-shorts",self.deploy("reset",False).stderr)
+        from unittest.mock import patch
+        for fail in (True,False):
+            calls=[]
+            def run(args,**kwargs):
+                calls.append(args[1:])
+                if fail and "reset_queue.py" in args:
+                    raise subprocess.CalledProcessError(1,args)
+            with patch.object(deploy,"HERE",self.repo),patch.object(deploy.os,"chdir"), \
+                    patch.object(deploy.Path,"is_file",return_value=True), \
+                    patch.object(deploy,"compose_command",return_value=["compose"]), \
+                    patch.object(deploy,"settings",return_value=()),patch.object(deploy,"prepare"), \
+                    patch.object(subprocess,"run",side_effect=run), \
+                    patch.object(sys,"argv",["deploy.py","reset","--delete-shorts"]):
+                if fail:
+                    with self.assertRaises(subprocess.CalledProcessError),patch.object(sys,"stderr"):
+                        deploy.main()
+                else:
+                    deploy.main()
+            self.assertEqual(calls[3],["stop","dashboard","controller"])
+            self.assertEqual(calls[4],["run","--rm","--no-deps","controller","python","reset_queue.py","--delete-shorts"])
+            self.assertEqual(calls[5:],[] if fail else [["up","-d","--no-build"],["ps"]])
+
     def test_prepare_twice(self):
         self.deploy("check")
         self.assertFalse(self.data.exists())

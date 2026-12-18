@@ -319,7 +319,9 @@ def settings():
 
 def mutate(params,data):
     op=params["op"]
-    if not youtube.LOCK.acquire(blocking=False):
+    # A stop waits for a transfer already in flight, then disarms the next slot.
+    stopping=op=="autopilot" and data.get("enabled") is False
+    if not youtube.LOCK.acquire(blocking=stopping):
         return JSONResponse({"error":"A save or transfer is in progress."},409)
     try:
         if op in ("draft","upload","delete") and "key" in params:

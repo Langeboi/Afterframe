@@ -1,6 +1,6 @@
 # Afterframe Pulse · English tech Shorts
 
-Afterframe Solo creates a 30–60 second information video first, then processes TV and movie Shorts on the same host. YouTube publishing still requires manual confirmation.
+Afterframe Solo creates a 30–60 second information video first, then processes TV and movie Shorts on the same host. Future editions can use the same channel if you explicitly include Pulse when turning on [YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload).
 
 ## Daily order on one server
 

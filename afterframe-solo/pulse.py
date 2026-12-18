@@ -13,6 +13,7 @@ import time
 
 from common import read, write, EXCHANGE
 import preferences
+import autopilot
 import pulse_news as news
 import pulse_images
 import pulse_video as video
@@ -190,7 +191,7 @@ def history(out):
     return prior
 
 
-def publish_local(out,state,key,date,settings,story,sources,started):
+def publish_local(out,state,key,date,settings,story,sources,started,session=None):
     model_root=Path(os.getenv("HF_HOME","/models"))/"pulse"
     references=[{k:s[k] for k in ("name","title","url","ts")} for s in sources]
     with tempfile.TemporaryDirectory(dir=out,prefix=".pulse-") as tmp:
@@ -213,7 +214,7 @@ def publish_local(out,state,key,date,settings,story,sources,started):
         write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],
               voice=settings["voice"],quality=settings["quality"],pace=settings["pace"],cinematic=settings["cinematic"],
               detail=settings["detail"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
-        write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip]))
+        write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip],session=session))
         job=EXCHANGE/key
         job.mkdir(exist_ok=True)
         write(job/"plan.json",[dict(clip,words=words)])
@@ -262,6 +263,8 @@ def tick(state,out,now=None):
         if settings["autoRetry"] and settings["enabled"]:
             log.event("Pulse will search again",key,attempt=retry+1,delay_min=delay,nextSearch=next_at)
     started=time.monotonic()
+    publishing=autopilot.configuration(state)
+    session=publishing.get("session") if publishing.get("includePulse") else None
     record("Running","Preparing today’s story.",quality=settings["quality"])
     log.event("Pulse production started",key,date=date,zone=settings["zone"],manual=manual,
               quality=settings["quality"],budget_s=14400 if settings["quality"] else None)
@@ -270,7 +273,7 @@ def tick(state,out,now=None):
         with production_window(14400 if settings["quality"] else 0):
             story,pair=news.research(dict(settings,retry=retry),history(out))
             searching=False
-            sources,timings=publish_local(out,state,key,date,settings,story,pair,started)
+            sources,timings=publish_local(out,state,key,date,settings,story,pair,started,session)
         check=[]
         for i,b in enumerate(story["beats"],1):
             reading=b.get("reading",{})

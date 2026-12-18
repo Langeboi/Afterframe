@@ -104,13 +104,22 @@ class Finishing(unittest.TestCase):
                 "sine=frequency=550:duration=8:sample_rate=48000","-ac","6",
                 "-c:v","libx264","-c:a","eac3",str(src)],check=True)
             clip=dict(start=1.5,end=4.5,cuts=[(15,30),(60,75)],title="Last line",style="close",
-                      words=[[4,4.45,"Look!"]],fade="1.25",soundtrack="ambient")
+                      words=[[3.54,3.7,"Who"],[3.7,3.93,"knows"],[3.93,4.1,"the"],[4.1,4.45,"answer?"]],
+                      fade="1.25",soundtrack="ambient")
             with patch("close.plan",return_value=([],[])):
                 render.render(src,out,clip,"Example",1)
             for stream in render.probe(out)["streams"]:
                 self.assertAlmostEqual(float(stream["duration"]),4.2,delta=1/30)
             frames=subprocess.check_output(render.FF+["-i",str(out),"-vf",
                 "crop=8:8:416:944,scale=1:1,format=rgb24","-f","rawvideo","pipe:1"])
+            # Both rows are readable together near the first spoken word at 2.04 s.
+            import numpy as np
+            letters=subprocess.check_output(render.FF+["-i",str(out),"-vf",
+                "crop=600:132:210:1210,scale=150:32,format=rgb24","-f","rawvideo","pipe:1"])
+            green=np.frombuffer(letters,np.uint8).reshape((-1,32,150,3))[:,:,:,1]
+            for row in (green[:,:16],green[:,16:]):
+                first=np.flatnonzero((row>150).sum(axis=(1,2))>20)[0]
+                self.assertEqual(first,round((2.04-.09)*30))
             self.assertEqual(len(frames),126*3)
             self.assertTrue(65<frames[107*3]<180)
             self.assertLess(max(frames[90*3+2::3]),30)

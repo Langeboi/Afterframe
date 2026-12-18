@@ -57,7 +57,7 @@ function pipelineFields(d){
  field('brand','On-screen label',d.brand,'text','required maxlength="24"')+
  field('captions','Burn in timed captions',d.captions,'check')+
  number('captionLead','Show captions early (ms)',0,200)+
- '<small>90 ms gives readers a short lead. Increase if words still feel late, or use 0 for speech timing. Exported SRT times stay tied to the audio.</small>'+
+ '<small>Each phrase appears together, up to six words at a time. The default lead is 90 ms. Exported SRT times stay tied to the audio.</small>'+
  '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>';
 }
 function connectionPanel(){
@@ -122,6 +122,7 @@ function buildSettings(){
         return reviewMode();
      }
      try{
+       notice($('modeStatus'),'Stopping after any current transfer…');
        state.settings=await post('settings/autopilot',{enabled:false});
        refreshMode();
        await update();
@@ -222,25 +223,29 @@ function refreshMode(){
  const a=state.settings.autopilot;
  const ready=!!state.settings.connection.channel.id&&!!state.settings.youtube.audience;
  const when=a.next_at>state.now?'Next slot · '+new Date(a.next_at*1000).toLocaleString():'Waiting for an eligible short';
- const info=!a.available?'Testing is locked to manual uploads. You can review automatic titles, tags and categories before sending each short.':
- a.enabled?'New videos only. One upload every '+a.interval+' minutes. Saving a draft removes that short from the schedule.':
- 'Each upload needs your confirmation. Autopilot can publish new videos automatically once enabled.';
- const action=!a.available?'':a.enabled?'<small>'+esc(when)+'</small><button data-account="autopilot">Stop Autopilot</button>':
- ready?'<button data-account="autopilot">Set up Autopilot</button>':'<small>Verify your channel and save the audience to set up Autopilot.</small>';
- const html=head('Publishing mode',pill(a.enabled?'Autopilot':a.available?'Manual':'Manual · Test build',a.enabled?'wait':'good'))+
- '<div class="fields"><p>'+info+'</p>'+action+'<output id="modeStatus" role="status"></output></div>';
+ const scope=a.includeQueue?'New files and waiting jobs':'New files only';
+ const info=!a.available?'This installation only supports manual uploads.':
+ a.enabled?scope+(a.includePulse?' plus future Pulse editions':'')+' · '+esc(state.settings.youtube.privacy)+' · One upload every '+a.interval+' min. Save a draft to hold a Short.':
+ ready?'Review the channel, visibility and eligible sources before turning this on. Finished Shorts stay manual.':
+ 'Connect a channel and save the audience under Video defaults to enable auto-upload.';
+ const action='<button type="button" class="uploadSwitch" data-account="autopilot" role="switch" aria-label="YouTube auto-upload" aria-checked="'+a.enabled+'" '+
+ ((!a.available||!ready)&&!a.enabled?'disabled':'')+'><span aria-hidden="true"></span>'+(a.enabled?'On':'Off')+'</button>';
+ const html=head('Auto-upload',action)+'<div class="fields"><p>'+info+'</p>'+
+ (a.enabled?'<small>'+esc(when)+'</small>':'')+'<output id="modeStatus" role="status"></output></div>';
  if(panel._mode!==html){panel.innerHTML=html;panel._mode=html}
 }
 function reviewMode(){
  const ch=state.settings.connection.channel,defaults=state.settings.youtube;
- dialog('Enable Autopilot?', '<p>'+esc(ch.name)+' · '+esc(ch.id)+'</p>'+
- '<p>Solo will upload every eligible short from newly added videos without asking again. This includes new movies and episodes on all configured shares. The first upload starts as soon as a short is ready.</p>'+
+ dialog('Turn on auto-upload?', '<p>'+esc(ch.name)+' · '+esc(ch.id)+'</p>'+
+ '<p>New movies and episodes added to your shares or inbox will upload automatically. The first verified Short can go live immediately. Finished and in-progress jobs stay manual.</p>'+
  '<p>Visibility · <b>'+esc(defaults.privacy)+'</b><br>Audience · '+(defaults.audience==='kids'?'Made for kids':'Not made for kids')+
  '<br>Notify subscribers · '+(defaults.notify?'Yes':'No')+'</p>'+
  '<form id="activate"><div class="fields">'+field('interval','Minutes between uploads',300,'number','min="1" max="10080" required')+
- field('rights','I have permission to publish every new video I add.',false,'check','required')+
+ field('includeQueue','Also include waiting files already in the media queue ('+fmt(state.jobs.filter(j=>!j.active&&j.stage==='Waiting').length)+' waiting).',false,'check')+
+ field('includePulse','Also publish future Pulse editions to this channel.',false,'check')+
+ field('rights','I have permission to publish all selected material.',false,'check','required')+
  field('confirm','Allow automatic '+esc(defaults.privacy)+' uploads to this channel.',false,'check','required')+
- '<button class="primary">Enable Autopilot</button><output role="status"></output></div></form>');
+ '<button class="primary">Turn on auto-upload</button><output role="status"></output></div></form>');
  const form=$('activate');
  form.onsubmit=async ev=>{
     ev.preventDefault();

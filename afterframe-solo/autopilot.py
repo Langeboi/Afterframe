@@ -18,13 +18,16 @@ SAMPLES = {430432:"e45b447f67bc5384c69277537b7ca57244e1c5c833ba413a56665c5bfa00d
 def configuration(state):
     if not edition.RELEASE:
         return {}
-    return prefs.stored(state/"autopilot.json", {})
+    config = prefs.stored(state/"autopilot.json", {})
+    # Require explicit activation in this version. Never revive a pre-switch session.
+    return config if not config.get("session") or config.get("policy")==1 else {}
 
 
 def status(state):
     config = configuration(state)
     return dict(available=edition.RELEASE, enabled=bool(config.get("session")),
                 interval=config.get("interval",300), next_at=config.get("next_at",0),
+                includeQueue=config.get("includeQueue",False), includePulse=config.get("includePulse",False),
                 stopped=config.get("stopped",""))
 
 
@@ -50,15 +53,23 @@ def enable(state, inbox, data):
         raise prefs.Invalid("Confirm the saved visibility, audience, channel and publishing rights.")
     if any((state/"uploads").glob("*.pending")):
         raise prefs.Invalid("Check unfinished uploads in YouTube Studio first.")
+    include_queue=data.get("includeQueue",False)
+    include_pulse=data.get("includePulse",False)
+    if type(include_queue) is not bool or type(include_pulse) is not bool:
+        raise prefs.Invalid("Choose which sources to publish.")
     youtube.verify(state,channel)
     # Snapshot names too, so a partially copied file cannot become eligible as its size changes.
-    index=media.discover(inbox,strict=True)
-    excluded = [row["origin"]+"/"+row["relative"] for row in index["items"].values()]
+    excluded = []
+    if not include_queue:
+        index=media.discover(inbox,strict=True)
+        excluded = [row["origin"]+"/"+row["relative"] for row in index["items"].values()]
     roots={name:str(path) for name,path in media.roots(inbox).items()}
-    config = dict(session=secrets.token_hex(16), channel=channel, defaults=defaults,
+    config = dict(policy=1, includeQueue=include_queue, includePulse=include_pulse,
+                  session=secrets.token_hex(16), channel=channel, defaults=defaults,
                   interval=interval, next_at=0, excluded=excluded, roots=roots, started=time.time_ns())
     write(state/"autopilot.json",config)
-    t.event("Autopilot enabled for new episodes",visibility=defaults["privacy"],interval=interval)
+    t.event("Autopilot enabled for new episodes",visibility=defaults["privacy"],interval=interval,
+            includeQueue=include_queue,includePulse=include_pulse)
 
 
 def admission(state,source,inbox=None):
@@ -73,7 +84,7 @@ def admission(state,source,inbox=None):
     if origin+"/"+relative in config["excluded"]:
         return None
     stat = source.stat()
-    if stat.st_ctime_ns <= config["started"]:
+    if not config["includeQueue"] and stat.st_ctime_ns <= config["started"]:
         return None
     if stat.st_size in SAMPLES and hashlib.sha256(source.read_bytes()).hexdigest() == SAMPLES[stat.st_size]:
         return None
@@ -84,7 +95,10 @@ def eligible(state,config,key,manifest,n):
     session=config.get("session")
     if not edition.RELEASE or not session or manifest.get("session") != session:
         return False
-    if prefs.stored(state/f"{key}.json",{}).get("session") != session:
+    if manifest.get("media",{}).get("origin")=="pulse":
+        if not config.get("includePulse"):
+            return False
+    elif prefs.stored(state/f"{key}.json",{}).get("session") != session:
         return False
     if media.deleted(state,key,n).exists():
         return False

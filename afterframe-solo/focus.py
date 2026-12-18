@@ -213,20 +213,45 @@ BREAKS = (".","!","?",",",":","…")
 JOIN = {"a","an","as","at","by","for","in","my","of","on","the","to","your"}
 
 
-def phrases(words):
-    i = 0
-    while i < len(words):
-        j = i+1
-        while j < len(words) and j-i < 6:
-            if (words[j-1][2].endswith(BREAKS) or words[j][0]-words[j-1][1] > .36
-                    or words[j][1]-words[i][0] > 1.85
-                    or len(" ".join(w[2] for w in words[i:j+1])) > 29):
+def phrases(words, max_chars=30):
+    """Choose readable groups without leaving a one-word flash at the next break."""
+    cost = [0.] * (len(words)+1)
+    stop = {}
+    for i in reversed(range(len(words))):
+        choices = []
+        for j in range(i+1,min(len(words),i+6)+1):
+            width = len(" ".join(w[2] for w in words[i:j]))
+            span = words[j-1][1]-words[i][0]
+            if j>i+1 and (width>max_chars or span>2.05 or words[j-1][0]-words[j-2][1]>.36):
                 break
-            j += 1
-        if j < len(words) and j-i >= 3 and words[j-1][2].casefold() in JOIN:
-            j -= 1
-        yield i,j
-        i = j
+            last = words[j-1][2]
+            penalty = 1 + .15*abs(4-(j-i)) + max(0,.72-span)*4
+            if j<len(words):
+                if last.casefold() in JOIN:
+                    penalty += 1.2
+                if last.endswith(BREAKS):
+                    penalty -= .7
+            choices.append((penalty+cost[j],j))
+            if last.endswith((".","!","?","…")):
+                break
+        cost[i],stop[i] = min(choices)
+    i = 0
+    while i<len(words):
+        yield i,stop[i]
+        i = stop[i]
+
+
+def caption_windows(clip, max_chars=30):
+    if not clip.get("captions",True):
+        return
+    offset = clip["start"]
+    words = clip["words"]
+    visible = display_words(words,offset,clip.get("captionLead",90))
+    for i,j in phrases(words,max_chars):
+        begin = visible[i][0]
+        limit = visible[j][0] if j<len(words) else clip["end"]
+        finish = min(limit,clip["end"],words[j-1][1]+.38)
+        yield i,j,begin-offset,finish-offset
 
 
 def fontsize(text, limit, area=820):
@@ -260,20 +285,17 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
         add(2,"Head",0,end,rf"\an5\move(535,{y},535,{y-36},{until-300},{until})\fad(0,250)\fs{size}"
             r"\bord3\blur1\shad2\c&HFFFFFF&\fscx94\fscy94\t(0,170,\fscx100\fscy100)",text)
 
-    words = display_words(clip["words"],offset,clip.get("captionLead",90)) if clip.get("captions",True) else []
-    for i,j in phrases(words):
-        tokens = [clean(w[2],32).upper() for w in words[i:j]]
-        begin = words[i][0]-offset
-        finish = min(duration,words[j-1][1]-offset+.35,
-                     words[j][0]-offset if j<len(words) else duration)
+    for i,j,begin,finish in caption_windows(clip):
+        tokens = [clean(w[2],32).upper() for w in clip["words"][i:j]]
         tight = ratio < 1.35 or any(a<=begin<b for a,b,_ in crops)
         y = 1272 if lower else (1060 if tight else 1120)
         face,slant,kind = caption_face(clip,i,j)
-        # Anchor the full phrase, including invisible future words, to prevent horizontal jitter.
+        # Both rows enter together on the first word, even during rapid dialogue.
         split = len(tokens)
         if len(" ".join(tokens))>15 or len(tokens)>=5:
             split = min(range(1,len(tokens)),default=1,key=lambda k:
-                        abs(len(" ".join(tokens[:k]))-len(" ".join(tokens[k:]))-3))
+                        abs(len(" ".join(tokens[:k]))-len(" ".join(tokens[k:]))-3)
+                        + (6 if tokens[k-1].casefold() in JOIN else 0))
         rows = [(0,split,y if split==len(tokens) else y-34,False)]
         if split < len(tokens):
             rows.append((split,len(tokens),y+32,True))
@@ -282,19 +304,8 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
             size = fontsize(text, 78 if accent else 70 if kind in ("urgent","reveal") else 66,
                             740 if face=="DejaVu Serif" else 820)
             fx = rf"\an5\fs{size}\fn{face}\fsp1\i{int(slant or (accent and kind=="speech"))}"
-            # The right and left edges stay anchored as each new word is revealed.
             emphasis=any(i+n in marks for n in range(first,last))
-            for k in range(first,last):
-                a = words[i+k][0]-offset
-                b = words[i+k+1][0]-offset if k+1<last else finish
-                shown = accents.painted(tokens[first:k+1],i+first,marks)
-                hidden = (r"{\alpha&HFF&} "+" ".join(tokens[k+1:last])) if k+1<last else ""
-                position=accents.motion(510,cy,words[i+k][0]-words[i+first][0],emphasis)
-                # A soft timed halo only on the emphasized token. Keep the rest neutral.
-                if i+k in marks:
-                    color=accents.COLORS[marks[i+k]]
-                    before=(r"{\alpha&HFF&}"+" ".join(tokens[first:k])+" ") if k>first else ""
-                    glow=before+rf"{{\alpha&HA8&\t(0,200,\alpha&HFF&)}}"+tokens[k]+hidden
-                    add(2,"Voice",a,b,fx+position+rf"\bord7\blur12\3c&H{color}&",glow)
-                add(3,"Voice",a,b,fx+position+r"\bord5\3c&H000000&\shad2\4a&H60&\c&HFFFFFF&",shown+hidden)
+            position=accents.motion(510,cy,0,emphasis)
+            shown=accents.painted(tokens[first:last],i+first,marks)
+            add(3,"Voice",begin,finish,fx+position+r"\bord5\3c&H000000&\shad2\4a&H60&\c&HFFFFFF&",shown)
     return "".join(events)

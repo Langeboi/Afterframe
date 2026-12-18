@@ -38,14 +38,17 @@ class Focus(unittest.TestCase):
         words.append([18,18.3,"Really?"])
         self.assertEqual(list(focus.phrases(words)),[(0,4),(4,6),(6,7)])
 
-    def test_reveal_and_title(self):
+    def test_phrase_and_title(self):
         clip=scene()
         def script():
             return focus.overlay(clip,render.HEADER,render.stamp,render.headline)
         text=script()
         self.assertIn("0:00:05.20,Head",text)
-        self.assertIn(r"WHO{\alpha&HFF&} KNOWS",text)
-        self.assertIn("0:00:00.16",text)
+        rows = [line for line in text.splitlines() if ",Voice," in line]
+        self.assertIn("WHO KNOWS",rows[0])
+        self.assertIn("THE ANSWER?",rows[1])
+        self.assertEqual(rows[0].split(",")[1:3],rows[1].split(",")[1:3])
+        self.assertNotIn(r"\alpha&HFF&",text)
         self.assertIn("ANSWER?",text)
         clip.update(captions=False,brand=r"Studio{\pos(0,0)}")
         self.assertNotIn(",Voice,",script())
@@ -72,3 +75,26 @@ class Focus(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class FastDialogue(unittest.TestCase):
+    def test_rapid_phrases_do_not_overlap_or_leave_single_word_tail(self):
+        words=[[i*.14,i*.14+.12,w] for i,w in enumerate("we need to get out of here".split())]
+        clip=dict(start=0,end=2,words=words)
+        windows=list(focus.caption_windows(clip))
+        self.assertEqual(len(windows),2)
+        self.assertEqual(windows[0][3],windows[1][2])
+        self.assertTrue(all(3<=j-i<=4 and a<b for i,j,a,b in windows))
+        self.assertEqual(windows[-1][1],len(words))
+
+    def test_large_consistent_offset_requires_evidence(self):
+        from caption_sync import align
+        text="We need to get out of here before the next train arrives".split()
+        words=[[3+i*.2,3.18+i*.2,w] for i,w in enumerate(text)]
+        heard=[[a-2,b-2,w,.94] for a,b,w in words]
+        result,report=align(words,heard,0,9)
+        self.assertEqual(report["status"],"aligned")
+        self.assertEqual(report["offset_ms"],-2000)
+        self.assertEqual(result[0][0],1)
+        self.assertEqual([w[2] for w in result],text)
+        self.assertEqual(align(words,heard[:8],0,9)[1]["status"],"review")

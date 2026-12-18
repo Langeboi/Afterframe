@@ -1,8 +1,8 @@
 # Afterframe
 
-[Afterframe Pulse](PULSE.md) runs first at **01:00 Europe/Copenhagen** on new Solo installations. TV and movie Shorts normally wait for a successful daily draft. During a hold, select a video in **Media queue** or choose **Start all for today**. A missed story search retries automatically. Use **Retry Pulse** for an immediate attempt. Uploads remain manual.
+[Afterframe Pulse](PULSE.md) runs first at **01:00 Europe/Copenhagen** on new Solo installations. TV and movie Shorts normally wait for a successful daily draft. During a hold, select a video in **Media queue** or choose **Start all for today**. A missed story search retries automatically. Use **Retry Pulse** for an immediate attempt. YouTube auto-upload starts off.
 
-Afterframe turns TV episodes and films into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. The Solo test build requires individual approval for every YouTube upload. Cluster starts with uploading off. No Google account is needed to test.
+Afterframe turns TV episodes and films into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. Solo supports manual publishing and [optional YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload). Cluster starts with uploading off. No Google account is needed to test.
 
 | Deployment | Entry point |
 | --- | --- |
@@ -83,6 +83,18 @@ python3 deploy.py update
 ```
 
 This uses a fast-forward pull and reruns the installer. Your ignored .env, dashboard password, model caches, settings, job history and renders persist. Docker caches the dependencies separately from the editor and web UI. For ZIP installs, extract the new version into a fresh directory, copy the existing .env there, and run `python3 deploy.py up`. Keep the same ROOT and project name. Use `docker compose stop` to stop the stack. Avoid removing the Ollama volume.
+
+## Start over on Solo
+
+To permanently delete **all local Solo Shorts** and restart from your original media, wait for any active YouTube transfer to finish. Check that the shares and output location in `.env` are mounted. Run this once in your existing checkout.
+
+```sh
+git pull --ff-only origin main && python3 deploy.py reset --delete-shorts
+```
+
+This builds and checks the updated image, stops both writers, rescans the inbox and shares, then restarts the stack. It removes finished and partial TV, film and Pulse renders from the configured output, clears local drafts, thumbnails, plans, progress, failures, skips and pauses, and turns auto-upload off. Previously skipped shows return. Pulse follows the saved schedule and can remake today's edition. Use **Start all for today** to release TV and film work during a Pulse hold.
+
+Sources, settings, channel credentials, model downloads, activity logs, upload receipts and videos on YouTube stay intact. If an unknown file blocks cleanup, move it outside the generated job directory and rerun the reset. A failed reset leaves the services stopped. Use `python3 deploy.py update` for routine upgrades that preserve the queue and Shorts.
 
 ## Editing
 

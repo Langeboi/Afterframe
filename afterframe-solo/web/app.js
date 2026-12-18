@@ -340,7 +340,7 @@ function draw(){
        if(html!==detail._body){detail.innerHTML=html;detail._body=html}
     }
  }
- $('alert').textContent=[(state.sources||[]).some(r=>r.errors)?'A media source reported read errors. Check the mounts in System.':'',state.settings.autopilot.stopped||'',state.mode==='autopilot'?'Autopilot is on · '+state.settings.youtube.privacy+' uploads for new videos.':'',failed?'Connection lost. Showing the last known state.':'',state.pending?'Transfer started or unconfirmed. Check YouTube Studio if it was interrupted.':'',state.paused.processing?'Processing paused. Active stages will finish.':''].filter(Boolean).join(' ');
+ $('alert').textContent=[(state.sources||[]).some(r=>r.errors)?'A media source reported read errors. Check the mounts in System.':'',state.settings.autopilot.stopped||'',state.mode==='autopilot'?'Autopilot is on · '+state.settings.youtube.privacy+' uploads for eligible Shorts.':'',failed?'Connection lost. Showing the last known state.':'',state.pending?'Transfer started or unconfirmed. Check YouTube Studio if it was interrupted.':'',state.paused.processing?'Processing paused. Active stages will finish.':''].filter(Boolean).join(' ');
  const h=state.nodes.controller;
  $('errors').classList.toggle('has-errors',events.some(e=>e.level==='error'));
  $('space').innerHTML=h.disk_total&&h.online?'<div class="left">'+icon('system',15)+'Output storage</div><progress aria-label="Output storage" max="'+Number(h.disk_total)+'" value="'+(h.disk_total-h.free)+'"></progress><small>'+bytes(h.free)+' available</small>':'';

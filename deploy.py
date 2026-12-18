@@ -109,8 +109,11 @@ def prepare(root, uid, gid):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check", "prepare", "up", "update"], nargs="?", default="up")
+    parser.add_argument("action", choices=["check", "prepare", "up", "update", "reset"], nargs="?", default="up")
+    parser.add_argument("--delete-shorts", action="store_true", help="Reset only. Delete Solo renders and restart the entire queue.")
     args = parser.parse_args()
+    if (args.action == "reset") != args.delete_shorts:
+        parser.error("Use reset --delete-shorts together to start over and delete all local Shorts.")
     os.chdir(HERE)
     if args.action == "update":
         update()
@@ -126,6 +129,15 @@ def main():
     subprocess.run(["nvidia-smi", "-L"], check=True)
     subprocess.run([*compose, "build", "controller"], check=True)
     subprocess.run([*compose, "run", "--rm", "--no-deps", "controller", "python", "preflight.py"], check=True)
+    if args.action == "reset":
+        subprocess.run([*compose, "stop", "dashboard", "controller"], check=True)
+        try:
+            subprocess.run([*compose, "run", "--rm", "--no-deps", "controller", "python",
+                            "reset_queue.py", "--delete-shorts"], check=True)
+        except subprocess.CalledProcessError:
+            print("Reset did not finish. Services left stopped to protect the queue. "
+                  "Resolve the error and rerun reset --delete-shorts.", file=sys.stderr)
+            raise
     subprocess.run([*compose, "up", "-d", "--no-build"], check=True)
     subprocess.run([*compose, "ps"], check=True)
 

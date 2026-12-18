@@ -167,3 +167,38 @@ class Publishing(unittest.TestCase):
             self.assertIsNone(ap.admission(self.state,existing,self.inbox))
             (movies/"New (2025).mp4").touch()
             self.assertEqual(ap.admission(self.state,movies/"New (2025).mp4",self.inbox),cfg["session"])
+
+    def test_switch_and_existing_queue_opt_in(self):
+        old=self.inbox/"existing.mp4"
+        old.touch()
+        self.finish("a"*20)
+        policy=dict(self.policy,includeQueue=True,includePulse=False)
+        self.assertEqual(d.mutate({"op":"autopilot"},policy).status_code,200)
+        self.assertTrue(ap.status(self.state)["includeQueue"])
+        self.assertTrue(ap.admission(self.state,old))
+        self.run_scheduler()
+        self.send.assert_not_called()
+        self.finish(count=2)
+        self.run_scheduler()
+        self.send.assert_called_once()
+        self.assertEqual(d.mutate({"op":"autopilot"},{"enabled":False}).status_code,200)
+        self.assertFalse(ap.status(self.state)["enabled"])
+        self.run_scheduler()
+        self.send.assert_called_once()
+
+    def test_pulse_requires_opt_in_and_matching_session(self):
+        key="f"*20
+        self.enable()
+        cfg=ap.configuration(self.state)
+        manifest=dict(session=cfg["session"],media={"origin":"pulse"})
+        self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
+        ap.disable(self.state)
+        ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True))
+        cfg=ap.configuration(self.state)
+        self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
+        manifest["session"]=cfg["session"]
+        self.assertTrue(ap.eligible(self.state,cfg,key,manifest,1))
+
+    def test_legacy_activation_stays_off(self):
+        write(self.state/"autopilot.json",dict(session="old"))
+        self.assertFalse(ap.status(self.state)["enabled"])

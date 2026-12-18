@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from statistics import median
 import sys
 import time
 
@@ -35,13 +36,26 @@ def align(words, heard, start, end):
         for k in range(n):
             a,b,_,confidence=heard[j+k]
             old=words[i+k][0]
-            if (original[i+k] and confidence>=.45 and abs(a+start-old)<=1.5
+            if (original[i+k] and confidence>=.45 and abs(a+start-old)<=4
                     and 0<=a<b<=end-start+.05 and .025<=b-a<=1.8):
                 anchors[i+k]=(start+a,min(end,start+b))
+    # Recover a consistently early or late subtitle track. Isolated distant
+    # matches still cannot pull dialogue onto a different line or speaker.
+    shifts = [a-words[i][0] for i,(a,_) in anchors.items()]
+    center = median(shifts) if shifts else 0
+    consistent = sum(abs(s-center)<=.4 for s in shifts)
+    extended = (abs(center)>1.1 and consistent>=max(10,.7*len(words))
+                and len({original[i] for i in anchors})>=6)
+    if extended:
+        anchors={i:v for i,v in anchors.items() if abs(v[0]-words[i][0]-center)<=.65}
+    else:
+        anchors={i:v for i,v in anchors.items() if abs(v[0]-words[i][0])<=1.5}
     report=dict(status="review",matched=len(anchors),count=len(words),
                 coverage=round(100*len(anchors)/max(1,len(words))))
     if len(anchors)<max(4,.6*len(words)):
         return words,dict(report,reason="Too few matching words")
+    if extended:
+        report["offset_ms"]=round(center*1000)
     result=[]
     prev=-1
     left=start
@@ -69,7 +83,7 @@ def align(words, heard, start, end):
         prev,left=i,b
     result=[[max(start,round(a,4)),min(end,round(b,4)),text] for a,b,text in result]
     peak=max(abs(new[0]-old[0]) for old,new in zip(words,result))
-    if (peak>1.5 or any(not start<=a<b<=end for a,b,_ in result)
+    if (peak>(4 if extended else 1.5) or any(not start<=a<b<=end for a,b,_ in result)
             or any(w[1]>v[0] for w,v in zip(result,result[1:]))):
         return words,dict(report,reason="Uncertain timing between matches")
     report.update(shift_ms=round(peak*1000),status="aligned" if peak>=.033 else "checked")
@@ -152,7 +166,7 @@ def recognize(path,model,pull,english,words,start,end):
             if count:
                 candidate=[[max(start,a+start),min(end,b+start),text] for a,b,text in refined]
                 peak=max(abs(a[0]-b[0]) for a,b in zip(candidate,words))
-                if (.033<=peak<=1.5 and all(a<b for a,b,_ in candidate)
+                if (.033<=peak<=(4 if "offset_ms" in report else 1.5) and all(a<b for a,b,_ in candidate)
                         and all(x[1]<=y[0] for x,y in zip(candidate,candidate[1:]))):
                     aligned=candidate
                     report.update(status="aligned",shift_ms=round(peak*1000))

@@ -256,3 +256,8 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 #toast small{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-weight:400}
 #toast span{color:var(--blue)}
 @media(max-width:720px){#toast:not([hidden]){bottom:calc(80px + env(safe-area-inset-bottom))}}
+.uploadSwitch{padding:5px 8px;gap:8px;background:transparent;border-color:transparent;min-width:88px}
+.uploadSwitch span{display:inline-flex;align-items:center;width:39px;height:23px;border-radius:20px;background:var(--quiet);padding:3px}
+.uploadSwitch span:before{content:"";width:17px;height:17px;border-radius:50%;background:white;box-shadow:0 1px 3px #0004;transition:transform .16s ease}
+.uploadSwitch[aria-checked=true] span{background:var(--accent)}
+.uploadSwitch[aria-checked=true] span:before{transform:translateX(16px)}

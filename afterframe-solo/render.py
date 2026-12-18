@@ -6,7 +6,6 @@ import close
 import focus
 import accents
 import ambience
-from caption_sync import display_words
 import json
 from resources import PROFILE,encoder_args
 import os
@@ -90,27 +89,14 @@ def overlay(clip, series, index):
     source=clean(series,38).upper()
     line("Tag",r"\pos(82,1540)\fs29\c&H6196FF&",kind)
     line("Tag",r"\pos(192,1540)\fs29\fsp1\c&HDAC5B3&",source)
-    words=display_words(clip["words"],clip["start"],clip.get("captionLead",90)) if clip.get("captions",True) else []
-    i=0
-    while i<len(words):
-        j=i+1
-        while (j<min(i+4,len(words)) and words[j][0]-words[j-1][1]<.42
-               and words[j][1]-words[i][0]<=1.75
-               and not words[j-1][2].endswith((".","!","?",",",":","…"))
-               and len(" ".join(w[2] for w in words[i:j+1]))<=19):
-            j+=1
-        if j<len(words) and j-i>=3 and words[j-1][2].casefold() in {"the","a","an","my","your","to"}:
-            j-=1
-        phrase=[clean(w[2],25) for w in words[i:j]]
+    for i,j,a,b in focus.caption_windows(clip,max_chars=20):
+        phrase=[clean(w[2],25) for w in clip["words"][i:j]]
         face,slant,_=focus.caption_face(clip,i,j)
         area=740 if face=="DejaVu Serif" else 820
         size=min(64,int(area/max(1,sum(.93 if c.isupper() else .63 for c in " ".join(phrase)))))
-        a=words[i][0]-clip["start"]
-        b=min(words[j-1][1]+.42,words[j][0] if j<len(words) else clip["end"])-clip["start"]
         position=accents.motion(505,1382,0,any(k in marks for k in range(i,j)))
         line("Voice",rf"\an5{position}\fn{face}\i{int(slant)}\bord5\3c&H000000&\fs{size}",
              accents.painted(phrase,i,marks),a,b)
-        i=j
     return "".join(events)
 
 
