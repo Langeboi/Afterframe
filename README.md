@@ -72,11 +72,11 @@ install -m 644 afterframe-solo/sample/Clockwork.S01E01.mp4 /srv/afterframe-solo/
 docker compose logs -f --tail 100 controller dashboard
 ```
 
-After the 90-second settle period look for **Subtitles reused** in the log, then one clip in the library. Finished videos and metadata are in `ROOT/finished`. Return scene selection to automatic for Qwen. Try two or three representative sources before connecting a large collection. [System settings and diagnostics](afterframe-solo/README.md#diagnostics) explain the logs and offline export.
+After the 90-second settle period look for **Subtitles reused** in the log, then one clip in the library. Finished videos and metadata default to `ROOT/finished`. See [choosing a NAS output folder](LIBRARIES.md#solo-output-folder) to change this later. Return scene selection to automatic for Qwen. Try two or three representative sources before connecting a large collection. [System settings and diagnostics](afterframe-solo/README.md#diagnostics) explain the logs and offline export.
 
 ## Update
 
-Wait for the current job to finish. Back up ROOT, including state and credentials. From a clean Git checkout on main run the following.
+Wait for the current job to finish. Back up ROOT, including state and credentials, and any separate FINISHED_DIR. From a clean Git checkout on main run the following.
 
 ```sh
 python3 deploy.py update

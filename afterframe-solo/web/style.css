@@ -247,3 +247,12 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .folderAction{font-size:12px;padding:7px 10px}
 .danger{color:var(--rose)}
 @media(max-width:600px){.folderAction{font-size:11px;padding:7px 5px}.folderIcon{min-width:28px;height:30px}}
+
+.episode .seriesTime,.queueNav .seriesTime{color:var(--blue);font-variant-numeric:tabular-nums}
+.outputPath{overflow-wrap:anywhere}
+#toast:not([hidden]){position:fixed;z-index:90;right:20px;bottom:22px;display:flex;align-items:flex-start;width:min(380px,calc(100vw - 40px));border-radius:14px;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--rose);box-shadow:0 12px 45px #0005;padding:8px}
+#toast .toastBody{flex:1;min-width:0;background:transparent;border:0;text-align:left;display:grid;gap:6px;white-space:normal;height:auto;padding:8px;overflow-wrap:anywhere}
+#toast b{font-size:14px}
+#toast small{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-weight:400}
+#toast span{color:var(--blue)}
+@media(max-width:720px){#toast:not([hidden]){bottom:calc(80px + env(safe-area-inset-bottom))}}

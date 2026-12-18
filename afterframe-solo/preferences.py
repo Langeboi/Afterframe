@@ -18,7 +18,7 @@ class Invalid(ValueError):
 
 
 def options():
-    return dict(ranking=os.getenv("RANKING","auto"), score=int(os.getenv("MIN_SCORE","65")),
+    return dict(episodeOrder="chronological", ranking=os.getenv("RANKING","auto"), score=int(os.getenv("MIN_SCORE","65")),
                 speech=os.getenv("WHISPER_MODEL") or "auto", model=os.getenv("LLM_MODEL") or "auto",
                 pull=os.getenv("AUTO_PULL","1")=="1", limit=10, minimum=30, maximum=59, contextMax=90, stories=True, vision="auto",
                 brand="AF   /   AFTERFRAME", captions=True, style="close")
@@ -27,7 +27,7 @@ def options():
 def validate_pipeline(data):
     if not isinstance(data,dict) or data.keys()!=options().keys():
         raise Invalid("Incomplete processing settings.")
-    for key, values in (("vision",("auto","off","moondream:latest")),("style",("close","focus","poster")),("ranking",("auto","ollama","lightweight")),("speech",SPEECH),("model",MODELS)):
+    for key, values in (("episodeOrder",("chronological","newest")),("vision",("auto","off","moondream:latest")),("style",("close","focus","poster")),("ranking",("auto","ollama","lightweight")),("speech",SPEECH),("model",MODELS)):
         if data[key] not in values:
             raise Invalid("Select a supported model and ranking method.")
     for key,low,high in (("score",0,100),("minimum",30,58),("maximum",31,59),("contextMax",59,120),("limit",1,10)):

@@ -1,6 +1,13 @@
 'use strict';
 function secondsLabel(n){
+ if(n>=3600)return Math.floor(n/3600)+'h '+Math.floor(n%3600/60)+'m '+Math.floor(n%60)+'s';
  return n<60?n.toFixed(1)+'s':Math.floor(n/60)+'m '+Math.floor(n%60)+'s';
+}
+function clipTime(c,detail=false){
+ const parts=[];
+ if(c.elapsed_s!=null)parts.push('Ready after '+secondsLabel(c.elapsed_s));
+ if(c.render_s!=null&&(detail||!parts.length))parts.push('Rendered in '+secondsLabel(c.render_s));
+ return parts.length?'<small title="Time from the start of source processing through this Short">'+parts.join(' · ')+'</small>':'';
 }
 function timing(j){
  if(!j.elapsed_s||!j.clips.length)return '';
@@ -35,6 +42,7 @@ function pipelineFields(d){
  field('model','Qwen model',d.model,s.models))+
  field('pull','Download missing local models',d.pull,'check')+'</div>'+
  head('Editing')+'<div class="fields">'+
+ field('episodeOrder','TV episode order',d.episodeOrder,{chronological:'Pilot first · season and episode',newest:'Newest first'})+
  pair(number('minimum','Minimum seconds',30,58),number('maximum','Usual maximum (seconds)',31,59))+
  number('contextMax','Extra context limit (seconds)',59,120)+
  '<small>With a usual maximum of 59s, the editor can extend a scene for essential setup or a late answer. Set the context limit to 59s or choose a shorter usual maximum to disable extensions.</small>'+
@@ -137,7 +145,7 @@ function showEditor(j,c,buttons){
  const channel=state.settings.connection.channel;
  const info='<div class="line">'+pill(c.status,local?'':'wait')+
  (c.genre?pill(c.genre):'')+
- (c.render_s?'<small>Rendered in '+secondsLabel(c.render_s)+'</small>':'')+jobLink(key)+'</div>'+editInfo(c)+syncInfo(c.sync);
+ clipTime(c,true)+jobLink(key)+'</div>'+editInfo(c)+syncInfo(c.sync);
  const formHtml=(c.status==='Scheduled'?'<p class="wait">Scheduled for Autopilot. Save a draft to switch this short to manual review.</p>':'')+'<form id="draftForm"><fieldset class="fields" '+(local?'':'disabled')+'>'+
  field('title','Video title',c.title,'text','maxlength="100" required')+
  field('description','Description',c.description,'textarea')+ytFields(c)+'</fieldset>'+

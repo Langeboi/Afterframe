@@ -65,15 +65,23 @@ def settings(compose):
         if not folder.is_dir() or not os.access(folder, os.R_OK | os.X_OK):
             sys.exit(f"Missing or inaccessible media directory: {folder}")
     paths = [root, HERE, *(folder.resolve() for folder in libraries)]
+    finished = mounts["/finished"]
+    if finished != Path(service["environment"]["AF_FINISHED_DIR"]) or not finished.is_absolute():
+        sys.exit("Set FINISHED_DIR to an absolute path on the Docker host.")
+    if finished != root / "finished":
+        if finished.is_symlink() or not finished.is_dir():
+            sys.exit(f"Mount or create the output directory first: {finished}")
+        paths.append(finished.resolve())
     for i, folder in enumerate(paths):
         for other in paths[:i]:
             if folder == other or folder in other.parents or other in folder.parents:
-                sys.exit(f"Use separate folders for the checkout, data and libraries: {folder}, {other}")
+                sys.exit(f"Use separate folders for the checkout, data, custom output and libraries: {folder}, {other}")
     env = service["environment"]
     if int(env["LIBRARY_SCAN_SECONDS"]) < 1 or int(env["SETTLE_SECONDS"]) < 0:
         sys.exit("Use a positive scan interval and a nonnegative settle time.")
     print("Data", root, "  App user", service["user"])
     print("TV", libraries[0], "  Movies", libraries[1])
+    print("Finished Shorts", finished)
     return root, uid, gid
 
 

@@ -131,8 +131,27 @@ def process(source, key, item=None, admitted=None):
     job.mkdir(exist_ok=True)
     if (job/"done.json").exists():
         return  # the owner moved a completed folder
-    started=time.monotonic()
+    # Keep one active-time clock per source. Carry work across holds and retries,
+    # never the idle interval between attempts. Verified clips survive a hard restart.
+    timer=job/"runtime.json"
+    previous=read(timer)["seconds"] if timer.is_file() else 0
+    checkpoint=job/"render-progress.json"
+    if checkpoint.is_file():
+        saved=read(checkpoint).get("clips",[])
+        if saved:
+            previous=max(previous,saved[-1].get("elapsed_s",0))
+    write(timer,dict(seconds=previous,since=time.time()))
+    started=time.monotonic()-previous
+    try:
+        produce(source,key,item,admitted,job,final,started)
+    finally:
+        if not (job/"done.json").exists():
+            write(timer,dict(seconds=round(time.monotonic()-started,2)))
+
+
+def produce(source,key,item,admitted,job,final,started):
     settings=preferences.pipeline(STATE)
+    settings.pop("episodeOrder",None)  # Queue order does not invalidate verified clips.
     worker.SETTINGS.update(settings)
     for name in ("model","speech"):
         field="llm" if name=="model" else name
@@ -235,10 +254,12 @@ def process(source, key, item=None, admitted=None):
         t.event("Caption timing checked",clip=index,level="info" if sync["status"] in ("aligned","checked") else "warn",**sync)
         captions.append(dict(start=c["start"],words=timed))
         t.clip_progress(99,"Saving Short")
-        t.finished("Clip verified", clip=index, size_bytes=(staging/name).stat().st_size)
         render_s=round(time.monotonic()-rendering,2)
         thumbnail(source, key, index, (c["segments"][0][0] if c.get("segments") else c["start"])+3)
-        metadata.append(dict(sync=sync,edit=c.get("edit"),style=settings["style"],kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
+        elapsed=round(time.monotonic()-started,2)
+        t.event("Clip verified",key,clip=index,total=len(plan),render_s=render_s,
+                elapsed_s=elapsed,size_bytes=(staging/name).stat().st_size)
+        metadata.append(dict(elapsed_s=elapsed,sync=sync,edit=c.get("edit"),style=settings["style"],kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
                              file=name,render_s=render_s, title=f"{c['title']} | {series}"[:96],
                              description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
                              start=c["start"], end=c["end"]))
@@ -253,7 +274,7 @@ def process(source, key, item=None, admitted=None):
     write(staging/"episode.json", dict(source=source.name, media={k:info[k] for k in ("kind","label","origin","priority","date","basis","transcript") if k in info}, session=info.get("session"), clips=metadata,elapsed_s=elapsed))
     staging.rename(final)
     checkpoint.unlink(missing_ok=True)
-    write(job/"done.json", {"clips": len(plan)})
+    write(job/"done.json", {"clips": len(plan), "elapsed_s":elapsed})
     (job/"speech.flac").unlink(missing_ok=True)
     t.event("Media complete", key, clips=len(plan),elapsed_s=elapsed)
 
@@ -281,7 +302,9 @@ def tick(seen):
             if (OUT/key).exists():
                 break
         except Exception as exc:
-            write(STATE/f"{key}.error.json", dict(source=path.name, progress=t.current if t.current.get("job")==key else {}, reason=t.failure("Media processing failed", exc, key)))
+            progress=t.current if t.current.get("job")==key else {}
+            reason=t.failure("Media processing failed",exc,key,label=item.get("label",path.name))
+            write(STATE/f"{key}.error.json",dict(source=path.name,progress=progress,reason=reason))
         finally:
             if t.current.get("job"):
                 t.stage("Idle")

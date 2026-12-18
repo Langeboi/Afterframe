@@ -35,7 +35,8 @@ def describe(exc):
     if isinstance(exc, subprocess.CalledProcessError):
         info["exit"] = exc.returncode
         if exc.stderr:
-            info["detail"] = exc.stderr.decode(errors="replace")[-700:]
+            err=exc.stderr
+            info["detail"]=(err.decode(errors="replace") if isinstance(err,bytes) else str(err))[-700:]
     elif frames and Path(frames[-1].filename).name in {
             "controller.py", "worker.py", "render.py", "youtube.py", "common.py"}:
         if type(exc) in (ValueError, RuntimeError) and frames[-1].line.startswith("raise "):
@@ -69,7 +70,7 @@ def event(message, job=None, level="info", **data):
 # Percentages weight stages, not wall-clock time. 100 is reserved for published manifests.
 STAGES = {"Inspecting media":2,"Checking subtitles":4,"Extracting audio":6,
           "Transcribing":8,"Ranking scenes":32,"Checking edit plan":49,
-          "Reading Pulse feeds":2,"Downloading Pulse writer":6,"Writing and checking Pulse":12,
+          "Reading Pulse feeds":2,"Downloading Pulse writer":6,"Comparing Pulse sources":10,"Writing and checking Pulse":12,
           "Comparing Pulse scripts":21,"Editing repeated Pulse wording":23,
           "Illustrating Pulse":25,"Downloading Pulse voice":28,"Narrating Pulse":30,
           "Loading Pulse speech reviewer":31,"Aligning Pulse captions":50,
@@ -110,9 +111,28 @@ def finished(message, **data):
     event(message, elapsed_s=round(time.time()-current.get("since", time.time()), 2), **data)
 
 
-def failure(message, exc, job=None):
-    info = describe(exc)
-    event(message, job, "error", stage=current.get("stage"), **info)
+def failure(message, exc, job=None, **context):
+    info=describe(exc)
+    if not job or current.get("job")==job or "Pulse" in current.get("stage",""):
+        for field in ("stage","phase","percent","clip","total","clipPercent","window","windows","model","device"):
+            if field in current:
+                info[field]=current[field]
+        if current.get("started"):
+            info["elapsed_s"]=round(max(0,time.time()-current["started"]),2)
+    info.update(context)
+    if info.get("errno") in (28,122):
+        info["hint"]="Check space and quotas on the work and output volumes."
+    elif info.get("errno") in (1,13,30):
+        info["hint"]="Check the app account's permissions on the source, work and output mounts."
+    elif info.get("error")=="NoClips":
+        info["hint"]="Check transcript language, dialogue gaps and the minimum score in System."
+    elif info.get("stage")=="Transcribing":
+        info["hint"]="Check the first audio track, model download and available memory."
+    elif info.get("stage") in ("Inspecting media","Extracting audio"):
+        info["hint"]="Check the source mount and verify the file has readable audio and video."
+    elif info.get("stage")=="Rendering":
+        info["hint"]="Check storage and encoder errors. Retry reuses verified Shorts."
+    event(message, job, "error", **info)
     return json.dumps(info)
 
 

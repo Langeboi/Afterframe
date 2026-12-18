@@ -185,7 +185,25 @@ class Media(unittest.TestCase):
         os.utime(latest,(1234,1234))
         (self.tv/"Show.S01E03.mkv").touch()
         queued=list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE))
-        self.assertEqual(queued[0][0],latest)
+        self.assertEqual(queued[0][0].name,"Show.S01E03.mkv")
+        write(c.STATE/"processing.json",dict(episodeOrder="newest"))
+        self.assertEqual(next(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE))[0],latest)
+
+    def test_pilot_before_recent_episode_and_specials(self):
+        for season,episode in [(1,10),(0,1),(2,1),(1,1),(1,2)]:
+            folder=self.tv/"Show"/f"Season {season}"
+            folder.mkdir(parents=True,exist_ok=True)
+            file=folder/f"S{season:02d}E{episode:02d}.mp4"
+            file.touch()
+            file.with_suffix(".nfo").write_text(f"<aired>202{season}-01-01</aired>")
+        def order(first=""):
+            return list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE,first))
+        jobs=order()
+        self.assertEqual([p.stem for p,_,_ in jobs],["S01E01","S01E02","S01E10","S02E01","S00E01"])
+        self.assertEqual(order(jobs[2][1])[0][0],jobs[2][0])
+        (c.EXCHANGE/jobs[0][1]).mkdir()
+        write(c.EXCHANGE/jobs[0][1]/"done.json",dict(clips=2))
+        self.assertEqual(order()[0][0],jobs[1][0])
 
     def test_pacing_rules(self):
         dense=dialogue()

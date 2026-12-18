@@ -38,6 +38,10 @@ class Skip(Exception):
     """Only operator-safe, predefined explanations belong here."""
 
 
+class EventMismatch(Skip):
+    """Changing the angle cannot repair unrelated sources."""
+
+
 class Text(HTMLParser):
     def __init__(self, article=False):
         super().__init__()
@@ -195,6 +199,16 @@ def passage(text,limit):
     return text[i:i+limit]
 
 
+def affinity(a,b):
+    # A product/version in both headlines is stronger evidence than a company name.
+    left,right=(terms(x["title"])-GENERIC for x in (a,b))
+    shared=left & right
+    leads=[terms(x["text"][:600])-GENERIC for x in (a,b)]
+    return (len(shared)/max(1,len(left|right)) + .15*len(shared)
+            + .25*any(re.search(r"\d",word) for word in shared)
+            + .04*min(10,len(leads[0]&leads[1])))
+
+
 def candidates(entries,history,now,quality=False):
     ranked=[]
     for item in entries:
@@ -207,15 +221,14 @@ def candidates(entries,history,now,quality=False):
             partners=[p for p in partners if specific & terms(p["title"])]
         if not partners:
             continue
-        partners.sort(key=lambda p:(quality and p["name"] in PRIMARY,
-                      len(terms(p["title"])&terms(item["title"]))),reverse=True)
+        partners.sort(key=lambda p:affinity(item,p),reverse=True)
         sources=[item]
         for other in partners:
             if publisher(other["name"]) not in {publisher(x["name"]) for x in sources}:
                 sources.append(other)
             if len(sources)>=(7 if quality else 2):
                 break
-        score=(36-(now-item["ts"])/7200+min(20,5*len(partners))
+        score=(36+15*affinity(item,partners[0])-(now-item["ts"])/7200+min(20,5*len(partners))
                +min(10 if quality else 30,10*len(TOPIC.findall(item["title"])))+min(14,len(item["text"])/100))
         if quality:
             score+=5*len(sources)+8*any(x["name"] in PRIMARY for x in sources)
@@ -518,7 +531,8 @@ Other scenes may cite any supplied passage. Never invent support to satisfy a ci
 
 
 def review_material(pair):
-    return [dict(id=i,headline=x["title"],article=x["text"]) for i,x in enumerate(pair,1)]
+    return [dict(id=i,headline=x["title"],article=x["text"],
+                 **({"lead":x["lead"]} if x.get("lead") else {})) for i,x in enumerate(pair,1)]
 
 
 def audit(model,material,plan,quality,original=None):
@@ -538,7 +552,9 @@ Metaphors are acceptable only if clearly illustrative and consistent with the fa
         criteria+=""" Compare the new narration to original_lines. Require the same meaning, attribution,
 qualifiers and technical distinctions in each scene, and a more natural reading with less repetition.
 Reject ambiguous pronouns and strained synonyms."""
-    verdict=ask(model,"""Audit independently. Reject different events even if companies overlap.
+    verdict=ask(model,"""Audit independently. same_event means both reports cover the same specific announcement,
+result or incident. Different details, angles and background are fine. Reject different events
+even if companies overlap. Use headlines and leads for event identity.
 Check each scene against its cited passage and article. Check narration, headings, title, description and
 the meaning of any explanatory diagrams and steps against the articles. Reject unsupported claims,
 contradictions, speculative details stated as facts, or misleading use of numbers."""+criteria,
@@ -555,6 +571,8 @@ contradictions, speculative details stated as facts, or misleading use of number
         if not isinstance(verdict,dict) or type(verdict.get(key))!=bool:
             raise Skip("The local writer returned an incomplete editorial review.")
         if not verdict[key]:
+            if key=="same_event":
+                raise EventMismatch(reasons[key])
             raise Skip(reasons[key])
     return plan
 
@@ -620,7 +638,11 @@ technical terms even when repeated. Keep each scene's step phrases in order. Kee
 
 def editorial(model,sources):
     # Bound total evidence so the writer and critic see the same material.
-    articles=[dict(x,text=passage(x["text"],5600//len(sources))) for x in sources]
+    articles=[]
+    for source in sources:
+        excerpt=passage(source["text"],5600//len(sources))
+        lead="" if source["text"].startswith(excerpt) else source["text"][:400]
+        articles.append(dict(source,text=excerpt,lead=lead))
     drafts=[]
     rejected=[]
     for angle in ("Lead with the engineering bottleneck.", "Explain how the design differs from the earlier approach.",
@@ -629,6 +651,10 @@ def editorial(model,sources):
         try:
             feedback=" Address the previous review. "+rejected[-1] if rejected else ""
             draft=write_story(model,articles,angle+feedback)
+        except EventMismatch:
+            if drafts:
+                break
+            raise
         except (Skip,ValueError,TypeError,AttributeError,KeyError) as exc:
             reason=str(exc) if isinstance(exc,Skip) else "The local writer returned invalid review data."
             rejected.append(reason)
@@ -656,6 +682,26 @@ def editorial(model,sources):
     return polish(model,articles,drafts[choice-1])
 
 
+def source_pairs(group):
+    # A and C may each resemble B, yet cover unrelated events. Compare pairs directly.
+    pairs=[(a,b) for i,a in enumerate(group) for b in group[i+1:]
+           if publisher(a["name"])!=publisher(b["name"]) and a["url"]!=b["url"] and (a["title"]==b["title"] or related(a,b))]
+    return sorted(pairs,key=lambda p:affinity(*p),reverse=True)
+
+
+def check_event(model,pair):
+    if pair[0]["title"].casefold()==pair[1]["title"].casefold():
+        return  # The independent script audit still checks both articles.
+    material=[dict(headline=x["title"],lead=x["text"][:750]) for x in pair]
+    answer=ask(model,"""Do both reports describe the same specific announcement, result or incident?
+Different perspectives on that event are fine. A company or topic in common alone is insufficient.
+If uncertain return false.""",material,schema(same_event={"type":"boolean"}))
+    if not isinstance(answer,dict) or type(answer.get("same_event"))!=bool:
+        raise Skip("The local writer returned an incomplete source comparison.")
+    if not answer["same_event"]:
+        raise EventMismatch("The articles describe different events.")
+
+
 def research(settings,history):
     now=time.time()
     log.stage("Reading Pulse feeds")
@@ -664,21 +710,43 @@ def research(settings,history):
     model=settings["model"]
     # On a same-day retry, rotate to the next group rather than repeating the same three stories.
     offset=(settings.get("retry",0)*3)%len(pairs)
-    candidates_to_try=(pairs[offset:]+pairs[:offset])[:3]
+    candidates_to_try=(pairs[offset:]+pairs[:offset])[:8]
+    checked=set()
+    drafts_attempted=0
     rejected=[]
     load_model(model)
     try:
         for group in candidates_to_try:
-            pair=[dict(item) for item in group]
-            publishers=[item["name"] for item in pair]
+            if drafts_attempted>=3:
+                break
+            articles=[dict(item) for item in group]
+            reason="No distinct publisher pair shared enough headline detail."
             try:
-                enrich(pair,quality)
-                log.stage("Writing and checking Pulse",model=model)
-                return (editorial(model,pair) if quality else write_story(model,pair)),pair
+                enrich(articles,quality)
+                for pair in source_pairs(articles)[:3]:
+                    identity=frozenset((x["url"],x["title"]) for x in pair)
+                    if identity in checked:
+                        continue
+                    checked.add(identity)
+                    context=dict(publishers=[x["name"] for x in pair],
+                                 headlines=[x["title"][:180] for x in pair])
+                    log.stage("Comparing Pulse sources",model=model,**context)
+                    try:
+                        check_event(model,pair)
+                        drafts_attempted+=1
+                        log.stage("Writing and checking Pulse",model=model,**context)
+                        draft=editorial(model,pair) if quality else write_story(model,pair)
+                        return draft,list(pair)
+                    except EventMismatch as exc:
+                        reason=str(exc)
+                        log.event("Pulse sources did not match",level="warn",reason=reason,**context)
+                        if drafts_attempted>=3:
+                            break
             except (Skip,json.JSONDecodeError) as exc:
                 reason=str(exc) if isinstance(exc,Skip) else "The local writer returned invalid review data."
-                rejected.append(reason)
-                log.event("Pulse candidate declined",level="warn",publishers=publishers,reason=reason)
+            rejected.append(reason)
+            log.event("Pulse candidate declined",level="warn",publishers=[x["name"] for x in group],
+                      headlines=[x["title"][:180] for x in group],reason=reason)
         reason=Counter(rejected).most_common(1)[0][0]
         count=len(rejected)
         noun="story" if count==1 else "stories"

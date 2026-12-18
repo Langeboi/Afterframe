@@ -12,6 +12,15 @@ import telemetry as t
 
 
 class SoloTests(unittest.TestCase):
+    def test_no_model_picks_respects_ranking_mode(self):
+        with patch.dict(worker.PROFILE,llm="example"),patch.object(worker,"ollama_ready",return_value=True),\
+             patch.object(worker,"ask",return_value=[]),patch.object(worker.urllib.request,"urlopen"),\
+             patch.dict(worker.SETTINGS,ranking="auto",score=65):
+            self.assertEqual(worker.rank(dialogue(),42)[0]["edit"]["editor"],"rules")
+            worker.SETTINGS["ranking"]="ollama"
+            with self.assertRaises(worker.NoClips):
+                worker.rank(dialogue(),42)
+
     def test_device_policy(self):
         tiny=resources.choose(2, 2000, 0)
         self.assertEqual((tiny["device"], tiny["speech"],tiny["llm"]), ("cpu","tiny",""))

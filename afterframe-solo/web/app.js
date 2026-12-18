@@ -100,7 +100,7 @@ function card({j,c}){
  const art=c.poster?'<img loading="lazy" src="/preview/'+j.key+'/'+c.index+'" alt="">':poster(j);
  return '<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="cover">'+art+
  '<span class="play">'+icon('play',22)+'</span><span class="duration">'+Math.floor(c.seconds/60)+':'+String(Math.floor(c.seconds%60)).padStart(2,'0')+'</span></div>'+
- '<div class="caption"><b>'+esc(c.title.split(' | ')[0])+'</b><small>'+esc(nameOf(j))+'</small>'+
+ '<div class="caption"><b>'+esc(c.title.split(' | ')[0])+'</b><small>'+esc(nameOf(j))+'</small>'+clipTime(c)+
  (page==='shorts'?pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait'):'')+'</div></button>';
 }
 function shelf(){
@@ -152,7 +152,7 @@ function meter(j){
  if(j.saved)parts.push(j.saved+' of '+j.total+' Shorts saved');
  if(j.frames)parts.push(fmt(j.frame)+' of '+fmt(j.frames)+' frames');
  if(j.stopped)parts.push('Stopped during '+(j.phase||j.stopped).toLowerCase());
- if(j.started&&!j.stopped)parts.push(secondsLabel(Math.max(0,state.now-j.started))+' elapsed');
+ if(j.elapsed_s!=null||j.started&&!j.stopped)parts.push(secondsLabel(j.elapsed_s??Math.max(0,state.now-j.started))+' elapsed');
  return '<div class="jobMeter"><div class="between"><b>'+esc(j.stopped?'Failed':j.phase||j.stage)+'</b><strong>'+n+'%</strong></div>'+
  '<progress aria-label="Estimated progress" max="100" value="'+n+'"></progress><small>'+
  esc(parts.concat(n===100?[]:['Estimated progress']).join(' · '))+'</small></div>';
@@ -179,7 +179,7 @@ function editInfo(c){
 }
 function status(j){
  const style=j.active?'busy':j.stage==='Complete'?'good':['Failed','Source missing'].includes(j.stage)?'bad':'';
- if(j.skipped)return pill('Removed');
+ if(j.skipped)return pill('Removed')+(j.stage==='Failed'?pill('Failed','bad'):'');
  if(j.active||j.percent>0&&j.percent<100)return '<div class="jobCompact"><b>'+esc(j.stage==='Failed'?j.stage:j.phase||j.stage)+' · '+Number(j.percent)+'%</b><progress aria-label="Estimated progress" max="100" value="'+Number(j.percent)+'"></progress></div>';
  return pill(j.stage+(j.percent===100?' · 100%':''),style);
 }
@@ -211,25 +211,37 @@ function queueRows(jobs){
     }
     const group=folders.get(id);
     group.episodes++;
+    if(j.stage==='Failed')group.failures=(group.failures||0)+1;
     if(j.priority?.[1])group.seasons.add(j.priority[1]);
     if(!['Complete','Archived'].includes(j.stage))group.waiting++;
     group.clips.push(...j.clips);
  }
  return rows;
 }
+function seriesTime(id){
+ const elapsed=state.seriesElapsed?.[id]||0;
+ const running=state.jobs[0]?.active&&state.jobs[0].series?.id===id;
+ const clock=running?' data-clock="'+Number(elapsed)+'"':'';
+ return '<small class="seriesTime" title="Total processing time across episodes, excluding idle time">Series time · <span'+clock+'>'+secondsLabel(elapsed)+'</span></small>';
+}
+function chronological(a,b){
+ const [day,s,e,m]=a.priority||[0,0,0,0], [day2,s2,e2,m2]=b.priority||[0,0,0,0];
+ return Number(!s)-Number(!s2)||s-s2||e-e2||day-day2||m-m2||a.key.localeCompare(b.key);
+}
 function folderRow(j){
  const count=j.seasons.size;
  const sub=j.episodes+' episode'+(j.episodes===1?'':'s')+(count?' · '+count+' season'+(count===1?'':'s'):'')+(j.waiting&& !j.series.skipped?' · '+j.waiting+' unfinished':'');
  const mode=j.series.skipped?'Restore':'Skip';
  const action=(page!=='queue'||!showRemoved||j.series.skipped)?'<button class="folderAction" data-group="'+j.key+'">'+mode+' series</button>':'';
- return '<tr><td><button class="episode" data-folder="'+j.series.id+'"><i class="folderIcon">'+icon('folder',24)+'</i><span><b>'+esc(j.label)+'</b><small>'+sub+'</small></span></button></td>'+
- '<td>'+action+(j.active?status(j):'')+'</td><td>'+j.clips.length+'</td><td><button class="icon" aria-label="Open series" data-folder="'+j.series.id+'">'+icon('next')+'</button></td></tr>';
+ return '<tr><td><button class="episode" data-folder="'+j.series.id+'"><i class="folderIcon">'+icon('folder',24)+'</i><span><b>'+esc(j.label)+'</b><small>'+sub+'</small>'+seriesTime(j.series.id)+'</span></button></td>'+
+ '<td>'+action+(j.failures?pill(j.failures+' failed','bad'):'')+(j.active?status(j):'')+'</td><td>'+j.clips.length+'</td><td><button class="icon" aria-label="Open series" data-folder="'+j.series.id+'">'+icon('next')+'</button></td></tr>';
 }
 function queueTable(){
  const source=showRemoved?(state.removed||[]):state.jobs;
  const selected=folderId&&source.find(j=>j.series?.id===folderId);
  if(!selected)folderId='';
  const matches=source.filter(j=>(!folderId||j.series?.id===folderId)&&typeMatch(j)&&matching(j));
+ if(folderId&&state.settings.processing.episodeOrder==='chronological')matches.sort(chronological);
  const list=folderId?matches:queueRows(matches);
  const pages=Math.ceil(list.length/queueSize);
  queuePage=Math.max(0,Math.min(queuePage,pages-1));
@@ -238,7 +250,7 @@ function queueTable(){
    '<button class="icon" data-queue-page="'+(queuePage-1)+'" aria-label="Previous page" '+(queuePage?'':'disabled')+'>'+icon('next',16)+'</button>'+
    '<small>'+(queuePage+1)+' / '+pages+'</small>'+
    '<button class="icon" data-queue-page="'+(queuePage+1)+'" aria-label="Next page" '+(queuePage+1<pages?'':'disabled')+'>'+icon('next',16)+'</button></div>';
- const nav='<div class="queueNav">'+(selected?'<button data-folder="">‹ All titles</button><b>'+esc(selected.series.label)+'</b>'+
+ const nav='<div class="queueNav">'+(selected?'<button data-folder="">‹ All titles</button><b>'+esc(selected.series.label)+'</b>'+seriesTime(folderId)+
    (!showRemoved||selected.skipped==='series'?'<button data-group="'+selected.key+'">'+(selected.series.skipped?'Restore':'Skip')+' series</button>':''):'')+
    '<button data-removed="1">'+(showRemoved?'Back to queue':'Removed ('+(state.removed||[]).length+')')+'</button></div>';
  return nav+table(list.slice(start,start+queueSize),false,list.length,controls);
@@ -255,16 +267,54 @@ function matching(obj){
  const q=$('query').value.toLowerCase().trim();
  return !q||JSON.stringify(obj).toLowerCase().includes(q);
 }
+let clockSync=0;
+setInterval(()=>{
+ for(const el of document.querySelectorAll('[data-clock]')){
+   el.textContent=secondsLabel(Number(el.dataset.clock)+(performance.now()-clockSync)/1000);
+ }
+},1000);
+function eventDetail(e){
+ const parts=[e.label,e.stage,e.phase,e.percent!=null?e.percent+'%':'',
+   e.window?'Window '+e.window+' / '+e.windows:'',e.reason||e.detail,e.hint,
+   e.publisher,Array.isArray(e.publishers)?e.publishers.join(', '):'',
+   Array.isArray(e.headlines)?e.headlines.join(' / '):'',e.model];
+ for(const k of ['articles','words','candidates','suggestions','threshold','best_score','clips','exit','errno','http']){
+   if(e[k]!=null)parts.push(k.replace('_',' ')+' '+e[k]);
+ }
+ return parts.filter(Boolean).join(' · ');
+}
+function eventDialog(e){
+ dialog(e.message,'<p>'+esc(new Date(e.ts*1000).toLocaleString())+'</p><p>'+esc(eventDetail(e))+'</p><pre>'+esc(JSON.stringify(e,null,2))+'</pre>'+(/^[a-f0-9]{20}$/.test(e.job)?jobLink(e.job):''));
+}
+let knownErrors;
+function notifyErrors(rows){
+ const errors=rows.filter(e=>e.level==='error'||['Pulse edition skipped','Pulse production budget exhausted'].includes(e.message));
+ const key=e=>[e.role,e.ts,e.job,e.message].join('|');
+ const fresh=knownErrors?errors.filter(e=>!knownErrors.has(key(e))):[];
+ knownErrors=new Set(errors.map(key));
+ if(!fresh.length)return;
+ const e=fresh[0],toast=$('toast');
+ toast.innerHTML='<button class="toastBody"><b>'+esc(e.message)+(fresh.length>1?' +'+(fresh.length-1):'')+'</b><small>'+esc([e.error,eventDetail(e)].filter(Boolean).join(' · ')||e.role)+'</small><span>View details ›</span></button>'+
+   '<button class="icon" aria-label="Dismiss error">'+icon('close',18)+'</button>';
+ toast.hidden=false;
+ toast.querySelector('.toastBody').onclick=()=>{toast.hidden=true;eventDialog(e)};
+ toast.querySelector('.icon').onclick=()=>{toast.hidden=true};
+ clearTimeout(toast.timer);
+ toast.timer=setTimeout(()=>{toast.hidden=true},14000);
+}
 function journal(summary){
  const rows=events.map((e,i)=>({e,i})).filter(({e})=>summary||((!$('level').value||e.level===$('level').value)&&(!$('service').value||e.role===$('service').value)&&matching(e)));
  return '<section class="panel">'+head(summary?'Recent activity':fmt(rows.length)+(rows.length===1?' event':' events'),summary?link('logs','View logs'):'')+'<div class="events">'+
- (rows.length?rows.slice(0,summary?5:500).map(({e,i})=>'<button class="event" data-event="'+i+'"><time>'+time(e.ts)+'</time><span class="level '+esc(e.level)+'">'+esc(e.level)+'</span><span class="muted">'+esc(e.role)+'</span><span class="ellipsis'+(e.reason?' hasReason':'')+'">'+esc(e.message)+(e.clip?' · '+esc(e.clip)+(e.total?' / '+esc(e.total):''):'')+(e.error?' · '+esc(e.error):'')+(e.elapsed_s!=null?' · '+esc(e.elapsed_s)+'s':'')+(e.reason?'<small>'+esc(e.reason)+'</small>':'')+'</span><code>'+esc(e.job?.slice(0,8)||'—')+'</code></button>').join(''):empty('logs','No events here','New matching events will appear automatically.'))+'</div>'+(rows.length>500?'<div class="head">Showing the latest 500 matches. Narrow your search to see older events.</div>':'')+'</section>';
+ (rows.length?rows.slice(0,summary?5:500).map(({e,i})=>'<button class="event" data-event="'+i+'"><time>'+time(e.ts)+'</time><span class="level '+esc(e.level)+'">'+esc(e.level)+'</span><span class="muted">'+esc(e.role)+'</span><span class="ellipsis'+(eventDetail(e)?' hasReason':'')+'">'+esc(e.message)+(e.clip?' · '+esc(e.clip)+(e.total?' / '+esc(e.total):''):'')+(e.error?' · '+esc(e.error):'')+(e.elapsed_s!=null?' · '+esc(e.elapsed_s)+'s':'')+(eventDetail(e)?'<small>'+esc(eventDetail(e))+'</small>':'')+'</span><code>'+esc(e.job?.slice(0,8)||'—')+'</code></button>').join(''):empty('logs','No events here','New matching events will appear automatically.'))+'</div>'+(rows.length>500?'<div class="head">Showing the latest 500 matches. Narrow your search to see older events.</div>':'')+'</section>';
 }
 function clips(j,items){
- return items.map(c=>'<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="tile">'+icon('play')+'</div><div><b>'+esc(c.title)+'</b><small>Cut '+c.index+' · '+Math.round(c.seconds)+'s</small>'+syncInfo(c.sync)+'</div>'+pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait')+'</button>').join('');
+ return items.map(c=>'<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="tile">'+icon('play')+'</div><div><b>'+esc(c.title)+'</b><small>Cut '+c.index+' · '+Math.round(c.seconds)+'s</small>'+clipTime(c,true)+syncInfo(c.sync)+'</div>'+pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait')+'</button>').join('');
 }
 function system(){
- return '<div class="settings">'+sources()+nodes(false)+'<div class="panel">'+head('Controls')+
+ return '<div class="settings">'+sources()+nodes(false)+
+ '<section class="panel">'+head('Finished Shorts')+'<div class="fields"><code class="outputPath">'+esc(state.settings.finishedDir)+'</code>'+
+ (state.settings.pulse.pulseOnly?'':'<small>To change the folder in Docker, set FINISHED_DIR in .env to an existing writable host folder and run python3 deploy.py up. Copy previous outputs first to keep them in the library.</small>')+
+ '</div></section><div class="panel">'+head('Controls')+
  '<div class="between"><div><h3>Video processing</h3><p>Active work finishes before a pause.</p></div>'+toggle('processing')+'</div></div></div>';
 }
 function episodeBody(j){
@@ -291,7 +341,7 @@ function draw(){
  $('alert').textContent=[(state.sources||[]).some(r=>r.errors)?'A media source reported read errors. Check the mounts in System.':'',state.settings.autopilot.stopped||'',state.mode==='autopilot'?'Autopilot is on · '+state.settings.youtube.privacy+' uploads for new videos.':'',failed?'Connection lost. Showing the last known state.':'',state.pending?'Transfer started or unconfirmed. Check YouTube Studio if it was interrupted.':'',state.paused.processing?'Processing paused. Active stages will finish.':''].filter(Boolean).join(' ');
  const h=state.nodes.controller;
  $('errors').classList.toggle('has-errors',events.some(e=>e.level==='error'));
- $('space').innerHTML=h.disk_total&&h.online?'<div class="left">'+icon('system',15)+'Local storage</div><progress aria-label="Local storage" max="'+Number(h.disk_total)+'" value="'+(h.disk_total-h.free)+'"></progress><small>'+bytes(h.free)+' available</small>':'';
+ $('space').innerHTML=h.disk_total&&h.online?'<div class="left">'+icon('system',15)+'Output storage</div><progress aria-label="Output storage" max="'+Number(h.disk_total)+'" value="'+(h.disk_total-h.free)+'"></progress><small>'+bytes(h.free)+' available</small>':'';
  $('actions').innerHTML=page==='logs'||page==='system'?'<a href="/diagnostics" class="button">'+icon('download',16)+'Download diagnostics</a>':page==='youtube'?pill(state.mode==='autopilot'?'Autopilot on':'Manual only',state.mode==='autopilot'?'wait':'good'):page==='shorts'?link('youtube','YouTube settings'):toggle('processing');
  if(page==='pulse'){drawPulse();return;}
  if(page==='youtube'||page==='system'){
@@ -349,7 +399,9 @@ async function update(){
  try{
    const [s,e]=await Promise.all([request('/api/state'),request('/api/logs')]);
    state=s;
+   clockSync=performance.now();
    if(!frozen)events=e;
+   notifyErrors(e);
    failed=false;
    $('connection').innerHTML='<span class="online"><i class="dot"></i>Live</span><time>'+time(s.now)+'</time>';
    draw();
@@ -418,8 +470,7 @@ document.addEventListener('click',async ev=>{
     dialog(nameOf(j),'<div id="mediaProgress" data-key="'+j.key+'">'+episodeBody(j)+'</div>');
  }
  if(d.event){
-    const e=events[+d.event];
-    dialog(e.message,'<p>'+esc(new Date(e.ts*1000).toLocaleString())+'</p><pre>'+esc(JSON.stringify(e,null,2))+'</pre>'+(/^[a-f0-9]{20}$/.test(e.job)?jobLink(e.job):''));
+    eventDialog(events[+d.event]);
  }
  if(d.clip){
     const [key,n]=d.clip.split(':');

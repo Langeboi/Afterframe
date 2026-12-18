@@ -9,6 +9,7 @@ x-shared: &shared
   environment: &paths
     INBOX: /inbox
     OUTPUT: /finished
+    AF_FINISHED_DIR: "${FINISHED_DIR:-${ROOT:?Set an absolute data directory}/finished}"
     EXCHANGE: /work
     STATE: /state
     OLLAMA_URL: http://ollama:11434
@@ -32,7 +33,11 @@ services:
       - ollama
     volumes:
       - ${ROOT:?Set an absolute data directory}/inbox:/inbox:ro
-      - ${ROOT:?Set an absolute data directory}/finished:/finished
+      - &finished
+        type: bind
+        source: "${FINISHED_DIR:-${ROOT:?Set an absolute data directory}/finished}"
+        target: /finished
+        bind: {create_host_path: false}
       - ${ROOT:?Set an absolute data directory}/work:/work
       - ${ROOT:?Set an absolute data directory}/models:/models
       - ${ROOT:?Set an absolute data directory}/state:/state
@@ -45,7 +50,8 @@ services:
       - "${DASHBOARD_BIND:-127.0.0.1}:${DASHBOARD_PORT:-8787}:8787"
     volumes:
       - ${ROOT:?Set an absolute data directory}/inbox:/inbox:ro
-      - ${ROOT:?Set an absolute data directory}/finished:/finished:ro
+      - <<: *finished
+        read_only: true
       - ${ROOT:?Set an absolute data directory}/state:/state
       - ${ROOT:?Set an absolute data directory}/work:/work
       - ${ROOT:?Set an absolute data directory}/auth:/auth:ro

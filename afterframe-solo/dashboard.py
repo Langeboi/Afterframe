@@ -79,7 +79,17 @@ def hosts():
 PROGRESS_FIELDS="percent started clip total clipPercent phase window windows frame frames speechPercent start_s end_s".split()
 
 
-def episode(key, source, nodes, indexed=None, config=None):
+def failure_details(value):
+    reason=value.get("reason") if isinstance(value,dict) else value
+    if isinstance(reason,str):
+        try:
+            reason=json.loads(reason)
+        except ValueError:
+            pass
+    return reason if isinstance(reason,dict) else {"detail":str(reason)[:800]}
+
+
+def episode(key, source, nodes, indexed=None, config=None, manifests=None):
     job = EXCHANGE/key
     local = STATE/f"{key}.json"
     failure = STATE/f"{key}.error.json"
@@ -93,7 +103,8 @@ def episode(key, source, nodes, indexed=None, config=None):
     if indexed and not info:
         item["ts"]=indexed["modified"]
     active = next((h for h in nodes.values() if h["online"] and h.get("job")==key), None)
-    if manifest.is_file():
+    # Avoid a network stat for every waiting title when output lives on a NAS.
+    if (key in manifests if manifests is not None else manifest.is_file()):
         details = load(manifest)
         if not details:
             return dict(item, stage="Failed", reason="Unreadable episode manifest")
@@ -110,11 +121,13 @@ def episode(key, source, nodes, indexed=None, config=None):
             if status=="Local" and autopilot.eligible(STATE,config,key,details,i):
                 status="Scheduled"
             item["clips"].append(dict(index=i,sync=clip.get("sync"),edit=clip.get("edit"),genre=clip.get("genre"), poster=(STATE/"thumbnails"/f"{key}-{i}.jpg").is_file(), **prefs.draft(STATE,key,i,clip),
-                                      render_s=clip.get("render_s"),seconds=clip["end"]-clip["start"], status=status))
+                                      render_s=clip.get("render_s"),elapsed_s=clip.get("elapsed_s"),seconds=clip["end"]-clip["start"], status=status))
     elif failure.exists() or (job/"analysis-error.json").exists():
         issue = failure if failure.exists() else job/"analysis-error.json"
         value = load(issue, "See service logs")
-        item.update(stage="Failed", reason=str(value.get("reason") if isinstance(value,dict) else value)[:800],
+        fields=failure_details(value)
+        reason=" · ".join(str(fields[k]) for k in ("error","detail","hint") if fields.get(k))
+        item.update(stage="Failed", reason=reason[:1200] or "See Activity logs",
                     ts=modified(issue), retry=bool(source))
         if isinstance(value,dict) and value.get("progress"):
             stopped=value["progress"]
@@ -124,7 +137,7 @@ def episode(key, source, nodes, indexed=None, config=None):
         item.update(stage=active["stage"], ts=active["since"], active=True)
         item.update({k:active[k] for k in PROGRESS_FIELDS if k in active})
     elif (job/"done.json").exists():
-        item.update(stage="Archived",percent=100)
+        item.update(stage="Archived",percent=100,elapsed_s=load(job/"done.json",{}).get("elapsed_s"))
     elif not source:
         item.update(stage="Source missing")
     else:
@@ -139,13 +152,20 @@ def episode(key, source, nodes, indexed=None, config=None):
                         count=len(saved.get("clips",[]))
                         item.update(percent=50+int(48*count/saved["total"]),saved=count,total=saved["total"])
                 break
+    if item["stage"] not in ("Waiting","Complete","Archived","Source missing"):
+        runtime=load(job/"runtime.json",{})
+        elapsed=runtime.get("seconds",0)
+        if active and item.get("active"):
+            elapsed+=max(0,time.time()-runtime.get("since",active.get("started",active["since"])))
+        item["elapsed_s"]=round(elapsed,2)
     return item
 
 
 def snapshot(request):
     nodes = hosts()
     keys = {p.name[:20]:None for p in STATE.glob("*.json") if KEY.fullmatch(p.name.split(".")[0])}
-    keys.update({p.parent.name:None for p in OUT.glob("*/episode.json") if KEY.fullmatch(p.parent.name)})
+    manifests={p.parent.name for p in OUT.glob("*/episode.json") if KEY.fullmatch(p.parent.name)}
+    keys.update(dict.fromkeys(manifests))
     catalog=media.catalog(INBOX,STATE)
     entries=catalog["items"]
     keys.update({key:Path(row["relative"]).name for key,row in entries.items() if KEY.fullmatch(key)})
@@ -155,20 +175,27 @@ def snapshot(request):
     removed=[]
     for k,v in keys.items():
         info=entries.get(k)
-        item=episode(k,v,nodes,info,config)
-        if info:
-            show=media.series(info)
-            if show:
-                item["series"]=dict(show,skipped=show["id"] in rules["series"])
-            if item["stage"] not in ("Complete","Archived"):
-                item["skipped"]=media.skipped(k,info,rules)
-                if item["skipped"]:
-                    removed.append(item)
-                    continue
+        item=episode(k,v,nodes,info,config,manifests)
+        # Keep finished episodes in the series total during a source-share outage.
+        known=info or load(STATE/f"{k}.json",{})
+        show=media.series(known) if known.get("relative") and known.get("origin") else None
+        if show:
+            item["series"]=dict(show,skipped=show["id"] in rules["series"])
+        if info and item["stage"] not in ("Complete","Archived"):
+            item["skipped"]=media.skipped(k,info,rules)
+            if item["skipped"]:
+                removed.append(item)
+                continue
         jobs.append(item)
+    # Count each episode once, including paused and removed work, before UI filtering.
+    totals={}
+    for item in jobs+removed:
+        if item.get("series") and item.get("elapsed_s"):
+            sid=item["series"]["id"]
+            totals[sid]=round(totals.get(sid,0)+item["elapsed_s"],2)
     jobs.sort(key=media.dashboard_order)
     current=settings()
-    return JSONResponse(dict(nodes=nodes, jobs=jobs, removed=removed, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
+    return JSONResponse(dict(nodes=nodes, jobs=jobs, seriesElapsed=totals, removed=removed, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
                              pending=any((STATE/"uploads").glob("*.pending")),
                              mode="autopilot" if current["autopilot"]["enabled"] else "manual", settings=current, now=time.time()))
 
@@ -201,6 +228,27 @@ def entries():
             if len(recent)>=1000:
                 break
         rows.extend(recent)
+    # Queue removal only hides an episode. Keep unresolved failures searchable after rotation.
+    logged={row.get("job"):row for row in reversed(rows) if row.get("message")=="Media processing failed"}
+    markers=sorted(STATE.glob("*.error.json"),key=modified,reverse=True)
+    for path in markers[:500]:
+        key=path.name.split(".")[0]
+        if not KEY.fullmatch(key):
+            continue
+        value=load(path)
+        if not isinstance(value,dict):
+            continue
+        progress=value.get("progress",{})
+        fields={k:progress[k] for k in ("stage",*PROGRESS_FIELDS) if k in progress}
+        fields.update(failure_details(value))
+        fields.setdefault("label",value.get("source",""))
+        if key in logged and abs(logged[key]["ts"]-modified(path))<5:
+            # Older versions logged the job ID alone. Recover the episode name and last phase.
+            for field,value in fields.items():
+                logged[key].setdefault(field,value)
+            continue
+        rows.append(dict(fields,job=key,ts=modified(path),role="controller",level="error",
+                         message="Media processing failed"))
     return sorted(rows, key=lambda e:-e["ts"])
 
 
@@ -210,7 +258,7 @@ def logs(request):
 
 def diagnostics(request):
     # Explicit allow list. In particular omit ffmpeg stderr, paths and free-form details.
-    allowed = set("ts role level message job stage elapsed_s trace error errno http exit duration_s size_bytes clip total clips words candidates suggestions offset_s attempt percent phase clipPercent window windows matched count coverage shift_ms audio_verified cuts trim_s threshold version visibility gpu_metrics_unavailable ollama_offline".split())
+    allowed = set("ts role level message job stage elapsed_s render_s best_score trace error errno http exit duration_s size_bytes clip total clips words candidates suggestions offset_s attempt percent phase clipPercent window windows matched count coverage shift_ms audio_verified cuts trim_s threshold version visibility gpu_metrics_unavailable ollama_offline".split())
     events = [{k:v for k,v in row.items() if k in allowed} for row in entries()]
     return JSONResponse({"version":"0.8", "generated":time.time(), "events":events,
                          "nodes":{k:{a:b for a,b in v.items() if a in allowed or a in
@@ -264,7 +312,7 @@ def video(request):
 
 
 def settings():
-    return dict(pulse=pulse.status(STATE,OUT),autopilot=autopilot.status(STATE),processing=prefs.pipeline(STATE),youtube=prefs.defaults(STATE),
+    return dict(finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),pulse=pulse.status(STATE,OUT),autopilot=autopilot.status(STATE),processing=prefs.pipeline(STATE),youtube=prefs.defaults(STATE),
                 connection=youtube.connection(),categories=prefs.CATEGORIES,
                 models=prefs.MODELS,speech=prefs.SPEECH)
 

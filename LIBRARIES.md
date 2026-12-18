@@ -25,11 +25,22 @@ Check the underlying filesystem with `findmnt -T /mnt/afterframe/tv` and `findmn
 
 For Cluster Docker, prepare the dashboard password as described in [DASHBOARD.md](afterframe/DASHBOARD.md). Start the NAS stack from afterframe with `docker compose --env-file nas.env -f nas.yaml -f arc.yaml -f shares.yaml up -d --build`. Omit arc.yaml for CPU rendering. The speech and ranking stacks have their own Compose files and need no changes for source libraries.
 
+## Solo output folder
+
+The root NVIDIA Compose deployment stores finished Shorts in `ROOT/finished` by default. Check **System → Finished Shorts** to see the active host path. The controller writes there and the dashboard mounts it read-only. This includes Pulse editions, manifests and temporary video staging. Models, state, credentials and work files stay local.
+
+1. Mount a separate writable share on the Docker host. Choose an existing subfolder inside that mount, such as `/mnt/afterframe/exports/shorts`. Verify the mount with `findmnt -T /mnt/afterframe/exports/shorts` and give the configured APP_UID and APP_GID read, write, rename and delete access. Ensure the share mounts before Docker starts. A missing subfolder blocks setup, but an empty local mount point can still look like a valid folder.
+2. Wait for active renders and uploads to finish. Run `docker compose stop` from the checkout. Back up the current finished directory. To retain library playback and history, copy the entire contents, including hidden staging directories, to the new destination. Changing the path does not move files or reset completed jobs.
+3. In the root `.env` set `FINISHED_DIR=/mnt/afterframe/exports/shorts`. Keep it separate from the checkout, ROOT and both input shares. Use a Linux host path. Leave the setting unset to use local storage.
+4. Run `python3 deploy.py check` and `python3 deploy.py up`. The latter tests creating and reading files as the app user. Check a previous Short and a new test render before retiring your backup.
+
 ## Intake and priority
 
 Each library is scanned recursively. The local inbox remains top-level only. Keep all three inputs, state and outputs separate. Use a temporary extension until a copy completes. Recognized videos include MKV, MP4, MOV, M4V, WebM, AVI, TS and M2TS with usable duration, video and audio. Hidden files, symlinks, common extras and sample folders are skipped. A scan runs between jobs, at most once per 30 seconds by default. Stable files wait 90 seconds after discovery. A new source does not interrupt an active render.
 
-Use names such as `Harbor/Season 02/Harbor.S02E06.mkv` and `Crossing (2025)/Crossing (2025).mp4`. A matching .nfo sidecar can supply aired or premiered for TV, and premiered, releasedate or year for film. Movies also support movie.nfo. ISO dates in filenames and film years in filenames or parent folders provide fallbacks. Year-only films sort at January 1. Otherwise the file modification date is used. Within the undated episodes of one show higher seasons and episodes take priority. Preserve dates when copying. Newer sources go first across both libraries.
+Use names such as `Harbor/Season 02/Harbor.S02E06.mkv` and `Crossing (2025)/Crossing (2025).mp4`. A matching .nfo sidecar can supply aired or premiered for TV, and premiered, releasedate or year for film. Movies also support movie.nfo. ISO dates in filenames and film years in filenames or parent folders provide fallbacks. Year-only films sort at January 1. Otherwise the file modification date is used. Preserve dates when copying.
+
+Solo ranks a series alongside movies using its most recent episode date. Within the series it processes the earliest available unfinished season and episode first. Season zero specials and unnumbered files follow regular seasons. Skipped, failed and finished episodes do not block later ones. A manual video selection takes priority. Set **System → TV episode order → Newest first** to restore the previous order. Cluster scheduling is unchanged.
 
 ## Reusing captions
 

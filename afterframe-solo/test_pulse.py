@@ -227,6 +227,36 @@ class Research(unittest.TestCase):
             self.assertEqual(writer.call_args_list[0].args[2][0]["headline"],"Development 3")
             self.assertTrue(any("did not explain" in call.kwargs.get("reason","") for call in events.call_args_list))
 
+    def test_mixed_reports_repair_before_writing(self):
+        group=[dict(x,text=ARTICLE*30) for x in PAIR]
+        group[0]["title"]="Acme student laptop recalled after battery fires"
+        group[1]["title"]="Acme student laptop recalled over battery fault"
+        group.append(dict(group[1],name="The Verge",url="other",title="Acme student laptop gets a new keyboard"))
+        with patch.object(news,"collect",return_value=[group]),patch.object(news,"load_model"),patch.object(
+                news,"ollama"),patch.object(news,"ask",side_effect=[dict(same_event=False),dict(same_event=True)]) as check,\
+                patch.object(news,"editorial",return_value=storyboard()) as writer:
+            _,selected=news.research(dict(pulse.defaults(),model="local",quality=True),[])
+            self.assertEqual(check.call_count,2)
+            self.assertEqual(writer.call_count,1)
+            self.assertEqual(len(selected),2)
+            self.assertEqual([s["title"] for s in selected],[s["headline"] for s in check.call_args.args[2]])
+
+    def test_source_misses_do_not_exhaust_writing_budget(self):
+        groups=[[dict(x,title=f"Acme laptop recall report {i} {x['name']}",text=ARTICLE*30,url=x["url"]+str(i))
+                 for x in PAIR] for i in range(4)]
+        with patch.object(news,"collect",return_value=groups),patch.object(news,"load_model"),patch.object(
+                news,"ollama"),patch.object(news,"ask",side_effect=[dict(same_event=False)]*3+[dict(same_event=True)]),\
+                patch.object(news,"editorial",return_value=storyboard()) as writer:
+            _,selected=news.research(dict(pulse.defaults(),model="local",quality=True),[])
+            self.assertEqual(writer.call_count,1)
+            self.assertEqual(selected,groups[3])
+
+    def test_event_mismatch_does_not_repeat_draft(self):
+        with patch.object(news,"ask",side_effect=[writer_output(),dict(same_event=False)]) as ask:
+            with self.assertRaises(news.EventMismatch):
+                news.editorial("local",PAIR)
+            self.assertEqual(ask.call_count,2)
+
     def test_writer_and_review_protocol(self):
         feeds=list(news.FEEDS)[:2]
         pair=[dict(x,text=x["text"]*8) for x in PAIR]
@@ -454,13 +484,19 @@ class DailyQueue(unittest.TestCase):
             path.write_bytes(b"video")
         with patch.object(c,"render",side_effect=draw),patch.object(c,"identity",return_value=key),patch.object(
                 c,"thumbnail"),patch.dict(c.worker.SETTINGS,clear=True):
+            write(job/"runtime.json",dict(seconds=127,since=1))
             checks=iter([True,True,False])
             c.process(source,key,admitted=lambda:next(checks))
             self.assertFalse((job/"done.json").exists())
             self.assertEqual(calls,[1])
             c.process(source,key,admitted=lambda:True)
         self.assertEqual(calls,[1,2])
-        self.assertEqual(len(read(self.o/key/"episode.json")["clips"]),2)
+        manifest=read(self.o/key/"episode.json")
+        a,b=manifest["clips"]
+        self.assertGreaterEqual(a["elapsed_s"],127)
+        self.assertLessEqual(a["elapsed_s"],b["elapsed_s"])
+        self.assertLessEqual(b["elapsed_s"],manifest["elapsed_s"])
+        self.assertLess(manifest["elapsed_s"],150)
 
 
 class QualityMode(unittest.TestCase):

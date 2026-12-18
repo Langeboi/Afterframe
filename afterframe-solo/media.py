@@ -9,6 +9,7 @@ import time
 
 from common import clean, read, write
 import telemetry as t
+import preferences
 
 VIDEOS = {".mp4",".m4v",".mov",".mkv",".webm",".avi",".ts",".m2ts"}
 SKIP = {"extras","bonus","behind the scenes","trailers","featurettes","samples","sample",
@@ -209,12 +210,32 @@ def observe(inbox,state,seen):
     return index
 
 
+def schedule(index,first,order):
+    if order=="newest":
+        return sorted(index,key=lambda k:(k==first,index[k]["priority"],k),reverse=True)
+    # Rank the folder alongside movies by its freshest release, then walk it from the pilot.
+    groups={}
+    latest={}
+    for key,info in index.items():
+        show=series(info)
+        group=show["id"] if show else key
+        groups[key]=group
+        latest[group]=max(latest.get(group,[]),info["priority"])
+    def position(key):
+        day,season,episode,modified=index[key]["priority"]
+        group=groups[key]
+        # Specials follow regular seasons. Air date breaks ties for unnumbered files.
+        return (key!=first,tuple(-v for v in latest[group]),group,
+                season==0,season,episode,day,modified,key)
+    return sorted(index,key=position)
+
+
 def queue(inbox,state,seen,exchange,first=""):
     index=observe(inbox,state,seen)
     now=time.monotonic()
     sources=roots(inbox)
     rules=exclusions(state)
-    for key in sorted(index,key=lambda k:(k==first,index[k]["priority"],k),reverse=True):
+    for key in schedule(index,first,preferences.pipeline(state)["episodeOrder"]):
         if (exchange/"processing.pause").exists():
             return
         if now-seen[key]<int(os.getenv("SETTLE_SECONDS","90")):

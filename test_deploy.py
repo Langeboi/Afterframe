@@ -56,6 +56,25 @@ class Deployment(unittest.TestCase):
         self.assertFalse(any(self.tv.iterdir()))
         self.assertFalse(any(self.movies.iterdir()))
 
+    def test_custom_output(self):
+        target = self.root / "NAS shorts"
+        self.config["FINISHED_DIR"] = target
+        self.write()
+        self.deploy("prepare", False)
+        self.assertFalse(target.exists())
+        target.mkdir()
+        self.assertIn(str(target), self.deploy("check").stdout)
+        services = json.loads(subprocess.check_output([*deploy.compose_command(),"config","--format","json"],
+                                                     cwd=self.repo,env=self.env))["services"]
+        for name in ("controller","dashboard"):
+            mount = next(v for v in services[name]["volumes"] if v["target"]=="/finished")
+            self.assertEqual(mount["source"],str(target))
+            self.assertEqual(mount.get("read_only",False),name=="dashboard")
+            self.assertFalse(mount.get("bind",{}).get("create_host_path"))
+        self.config["FINISHED_DIR"] = self.tv
+        self.write()
+        self.deploy("check",False)
+
     def test_missing_and_overlapping(self):
         self.movies.rmdir()
         self.deploy("prepare", False)

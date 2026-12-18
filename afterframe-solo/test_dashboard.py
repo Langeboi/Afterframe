@@ -168,6 +168,43 @@ class Dashboard(TestCase):
             self.assertIn(b"00:00:00,200 --> 00:00:00,800",z.read("captions.srt"))
         self.assertEqual(self.state()["jobs"][0]["percent"],100)
 
+    def test_series_clock_and_removed_failure_history(self):
+        import media
+        for n in (1,2,3):
+            source=d.INBOX/f"Harbor.S01E0{n}.mp4"
+            source.touch()
+            key=d.identity(source)
+            if n==1:
+                folder=d.OUT/key
+                folder.mkdir()
+                clip=dict(file="test.mp4",title="One clip",description="Testing",start=1,end=41,elapsed_s=40)
+                write(folder/"episode.json",dict(source=source.name,clips=[clip,dict(clip,elapsed_s=67)],elapsed_s=70))
+            elif n==2:
+                (d.EXCHANGE/key).mkdir()
+                write(d.EXCHANGE/key/"runtime.json",dict(seconds=15))
+                write(d.STATE/"controller.pulse",dict(job=key,ts=time.time(),since=time.time(),
+                      stage="Rendering",clip=1,total=3,percent=51))
+            else:
+                write(d.STATE/f"{key}.error.json",dict(source=source.name,progress=dict(stage="Rendering",clip=2),
+                      reason=json.dumps(dict(error="PermissionError",errno=13,detail="private path"))))
+                write(d.STATE/"queue-skips.json",dict(videos=[key],series=[]))
+        state=self.state()
+        self.assertEqual(len(state["removed"]),1)
+        self.assertEqual(list(state["seriesElapsed"].values()),[85])
+        self.assertEqual(state["jobs"][-1]["clips"][1]["elapsed_s"],67)
+        error=self.client.get("/api/logs").json()[0]
+        self.assertEqual((error["label"],error["clip"],error["errno"]),(source.name,2,13))
+        # A pre-upgrade journal entry has no label or clip. Merge its marker without duplicating.
+        row=dict(job=key,ts=time.time(),level="error",message="Media processing failed")
+        (d.STATE/"controller.jsonl").write_text(json.dumps(row)+"\n")
+        records=self.client.get("/api/logs").json()
+        self.assertEqual(len(records),1)
+        self.assertEqual((records[0]["label"],records[0]["clip"]),(source.name,2))
+        diagnostics=self.client.get("/diagnostics").text
+        self.assertNotIn("private path",diagnostics)
+        self.assertNotIn("Harbor",diagnostics)
+        self.assertIn("PermissionError",diagnostics)
+
     def test_media_progress_checkpoint_and_failure(self):
         job=d.EXCHANGE/self.key
         job.mkdir()

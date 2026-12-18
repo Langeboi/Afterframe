@@ -119,6 +119,10 @@ def pacing(words):
         2 if 1.8<=speed<=3.7 else -2) - min(12,round(quiet*1.5))
 
 
+class NoClips(ValueError):
+    """The ranking pass produced no eligible scenes."""
+
+
 def select(words, duration, judge=None, arc=None, admitted=None):
     judge = judge or ask
     rows = sentences(words)
@@ -238,7 +242,10 @@ def select(words, duration, judge=None, arc=None, admitted=None):
             selected.append(p)
             used.append((p["start"],p["end"]))
     if not selected:
-        raise ValueError("No qualifying dialogue clips. Inspect transcription and MIN_SCORE")
+        t.event("No eligible scenes",level="warn",candidates=len(picks),words=len(words),
+                threshold=SETTINGS.get("score",int(os.getenv("MIN_SCORE","65"))),
+                best_score=max((p["score"] for p in picks),default=None))
+        raise NoClips("No qualifying dialogue clips")
     return selected
 
 
@@ -333,6 +340,10 @@ def rank(words,duration,kind=None,admitted=None,source=None):
                 return select(words,duration,arc=arc,admitted=admitted)
             if mode=="ollama":
                 raise RuntimeError("Ranking model unavailable")
+        except NoClips:
+            if mode=="ollama":
+                raise
+            t.event("Model found no qualifying scenes. Checking dialogue rules",level="warn")
         except (OSError,RuntimeError,KeyError,json.JSONDecodeError) as exc:
             if mode=="ollama":
                 raise
@@ -368,11 +379,11 @@ def analyze(job,admitted=None,source=None):
         t.stage("Transcribing",job.name,device=PROFILE["device"],model=PROFILE["speech"])
         try:
             run_speech(job)
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as exc:
             if PROFILE["device"]=="cpu":
                 raise
             PROFILE.update(device="cpu",speech=PROFILE["cpu_model"])
-            t.event("GPU speech failed. Retrying on CPU",level="warn",model=PROFILE["speech"])
+            t.event("GPU speech failed. Retrying on CPU",level="warn",model=PROFILE["speech"],**t.describe(exc))
             run_speech(job)
         t.finished("Transcript ready")
     words=read(transcript)

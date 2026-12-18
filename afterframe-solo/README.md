@@ -140,7 +140,17 @@ GPU support depends on what Linux, the runtime and installed drivers expose. Whi
 
 **Initial environment settings** include CPU_ONLY=1, WHISPER_MODEL=tiny, LLM_MODEL=qwen2.5:3b, MIN_SCORE=65 and AUTO_PULL=0. RANKING=auto permits fallback, RANKING=ollama requires the language model and RANKING=lightweight avoids Ollama calls. AUTO_PULL controls Ollama downloads. Whisper still needs its weights on first use. Once saved, dashboard preferences in state/processing.json take precedence over model and scoring defaults. If you need strict AI-only metadata, use RANKING=ollama and check the selected model first.
 
+## Processing time
+
+The media queue shows **Series time** for each show, including active work. It adds each episode once, including saved work on holds, failures and retries. Pauses and time in the queue do not count. A hard shutdown may lose work time since the last saved Short. Series totals use the recorded episode times available on disk.
+
+Open a Short for **Ready after**, the processing time from the start of its episode, movie or Pulse edition through that Short, and **Rendered in**, the individual render time. A later Short includes earlier work from that source. Older clips show only the times already saved. The full episode appears in the library after verification.
+
 ## Diagnostics
+
+New errors and skipped Pulse editions appear at the bottom right while the dashboard is open. Click **View details** for the failure stage and troubleshooting information. Search Activity logs for **Media processing failed** or an episode name. Up to 500 recent unresolved video failures remain searchable after queue removal and journal rotation if their state files survive. Restore removed items in **Media queue → Removed** before retrying.
+
+In Automatic mode, if the model returns no qualifying scenes, Solo tries dialogue rules at the same minimum score. Choose **Ollama required** to keep model selection mandatory.
 
 Use **Download diagnostics** to get recent structured events and hardware details. It omits free-form error details, OAuth payloads and transcripts. Raw logs may contain private paths. Review before sharing. Journals in state rotate at approximately 2 MB per file, with four backups per service. Check native startup failures with:
 
@@ -148,7 +158,7 @@ Use **Download diagnostics** to get recent structured events and hardware detail
 journalctl -u afterframe-solo-controller -u afterframe-solo-dashboard -n 100 --no-pager
 ```
 
-Fix the reported problem and use **Retry episode**. Completed transcripts and plans are reused. Keep state and work together across upgrades. Renaming or modifying a source creates a new job. If the upload response is lost, check YouTube Studio before touching the .pending receipt in state/uploads. With the dashboard stopped, rename it to .sent if the upload exists. Only remove the pending marker if the clip definitely did not upload.
+Fix the reported problem and use **Retry video**. Completed transcripts and plans are reused. Keep state and work together across upgrades. Renaming or modifying a source creates a new job. If the upload response is lost, check YouTube Studio before touching the .pending receipt in state/uploads. With the dashboard stopped, rename it to .sent if the upload exists. Only remove the pending marker if the clip definitely did not upload.
 
 ## YouTube settings and offline exports
 
