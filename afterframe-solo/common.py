@@ -7,6 +7,20 @@ import tempfile
 EXCHANGE = Path(os.getenv("EXCHANGE", "/exchange"))
 
 
+class OutputCheckError(ValueError):
+    """Only keep stream measurements, never the source path or container tags."""
+    def __init__(self, expected, video, audio, video_s, audio_s):
+        def display(value):
+            return "unknown" if value is None else f"{value:.3f}s"
+
+        self.expected_s=expected
+        self.video_s=video_s
+        self.audio_s=audio_s
+        super().__init__(f"Expected H.264 1080x1920 + AAC, {display(expected)}. "
+                         f"Video {video.get('codec_name','missing')} {video.get('width','?')}x{video.get('height','?')} "
+                         f"{display(self.video_s)}, audio {audio.get('codec_name','missing')} {display(self.audio_s)}.")
+
+
 def write(path, data):
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
         json.dump(data, f, ensure_ascii=False, allow_nan=False, indent=2)

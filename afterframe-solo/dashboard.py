@@ -258,7 +258,7 @@ def logs(request):
 
 def diagnostics(request):
     # Explicit allow list. In particular omit ffmpeg stderr, paths and free-form details.
-    allowed = set("ts role level message job stage elapsed_s render_s best_score trace error errno http exit duration_s size_bytes clip total clips words candidates suggestions offset_s attempt percent phase clipPercent window windows matched count coverage shift_ms audio_verified cuts trim_s threshold version visibility gpu_metrics_unavailable ollama_offline".split())
+    allowed = set("ts role level message job stage elapsed_s render_s best_score trace error errno http exit duration_s expected_s video_s audio_s size_bytes clip total clips words candidates suggestions offset_s attempt percent phase clipPercent window windows matched count coverage shift_ms audio_verified cuts trim_s threshold version visibility gpu_metrics_unavailable ollama_offline".split())
     events = [{k:v for k,v in row.items() if k in allowed} for row in entries()]
     return JSONResponse({"version":"0.8", "generated":time.time(), "events":events,
                          "nodes":{k:{a:b for a,b in v.items() if a in allowed or a in

@@ -10,7 +10,7 @@ import threading
 import time
 import traceback
 
-from common import write
+from common import OutputCheckError, write
 
 STATE = Path(os.getenv("STATE", "/state"))
 log = logging.getLogger("afterframe")
@@ -32,7 +32,9 @@ def describe(exc):
     status = getattr(getattr(exc, "resp", None), "status", None) or getattr(exc, "code", None)
     if isinstance(status, int):
         info["http"] = status
-    if isinstance(exc, subprocess.CalledProcessError):
+    if isinstance(exc, OutputCheckError):
+        info.update(detail=str(exc),expected_s=exc.expected_s,video_s=exc.video_s,audio_s=exc.audio_s)
+    elif isinstance(exc, subprocess.CalledProcessError):
         info["exit"] = exc.returncode
         if exc.stderr:
             err=exc.stderr
@@ -131,6 +133,8 @@ def failure(message, exc, job=None, **context):
         info["hint"]="Check the first audio track, model download and available memory."
     elif info.get("stage") in ("Inspecting media","Extracting audio"):
         info["hint"]="Check the source mount and verify the file has readable audio and video."
+    elif isinstance(exc, OutputCheckError):
+        info["hint"]="Retry video keeps verified Shorts. If it repeats, download diagnostics from Activity logs."
     elif info.get("stage")=="Rendering":
         info["hint"]="Check storage and encoder errors. Retry reuses verified Shorts."
     event(message, job, "error", **info)

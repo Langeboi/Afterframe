@@ -12,6 +12,7 @@ import caption_sync
 import focus
 import preferences
 import render
+import telemetry
 
 
 def scene(text):
@@ -45,6 +46,22 @@ class Finishing(unittest.TestCase):
         self.assertEqual(accents.highlights(clip),{2:"object",3:"object",5:"place",6:"place"})
         self.assertEqual(accents.highlights(scene("WHO DO YOU THINK YOU ARE?")),{})
 
+    def test_output_mismatch_reports_both_tracks(self):
+        video=dict(codec_type="video",codec_name="h264",width=1080,height=1920,duration="34.700")
+        audio=dict(codec_type="audio",codec_name="aac",duration="34.700")
+        render.verify_output(dict(streams=[video,audio]),34.7)
+        for tracks in ([dict(video,duration="34.033"),audio],[video,dict(audio,duration="33")],
+                       [video],[audio],[dict(video,width=720),audio],[video,dict(audio,codec_name="ac3")],
+                       [video,dict(audio,duration="N/A")],[video,dict(audio,duration="nan")]):
+            with self.subTest(tracks=tracks),self.assertRaises(render.OutputCheckError) as raised:
+                render.verify_output(dict(streams=tracks),34.7)
+            report=telemetry.describe(raised.exception)
+            self.assertEqual(report["expected_s"],34.7)
+            self.assertIn("34.700s",report["detail"])
+            if report["video_s"]==34.033:
+                self.assertIn("34.033s",report["detail"])
+                self.assertEqual(report["audio_s"],34.7)
+
     def test_end_does_not_move_with_caption_correction(self):
         clip=scene("Last word.")
         clip["words"][-1][1]=2.9
@@ -74,6 +91,30 @@ class Finishing(unittest.TestCase):
             self.assertEqual(track,target.read_bytes())
             ambience.compose(target,clip,3,"ambient")
             self.assertNotEqual(track,target.read_bytes())
+
+    @unittest.skipUnless(os.getenv("SMOKE"),"set SMOKE=1 to run FFmpeg")
+    def test_pause_cuts_keep_fade_in_sync_with_music(self):
+        # A non-zero seek into a TV-rate source, two pause cuts and a final line
+        # ending 50 ms before the source out-point require 36 extra picture frames.
+        with tempfile.TemporaryDirectory() as folder,patch.dict(render.PROFILE,encoder="x264",threads=2):
+            src=Path(folder)/"episode.mkv"
+            out=Path(folder)/"result.mp4"
+            subprocess.run(render.FF+["-f","lavfi","-i","color=red:s=320x180:r=24000/1001:d=8,"
+                "drawbox=color=blue:t=fill:enable='gte(t,5.6)'","-f","lavfi","-i",
+                "sine=frequency=550:duration=8:sample_rate=48000","-ac","6",
+                "-c:v","libx264","-c:a","eac3",str(src)],check=True)
+            clip=dict(start=1.5,end=4.5,cuts=[(15,30),(60,75)],title="Last line",style="close",
+                      words=[[4,4.45,"Look!"]],fade="1.25",soundtrack="ambient")
+            with patch("close.plan",return_value=([],[])):
+                render.render(src,out,clip,"Example",1)
+            for stream in render.probe(out)["streams"]:
+                self.assertAlmostEqual(float(stream["duration"]),4.2,delta=1/30)
+            frames=subprocess.check_output(render.FF+["-i",str(out),"-vf",
+                "crop=8:8:416:944,scale=1:1,format=rgb24","-f","rawvideo","pipe:1"])
+            self.assertEqual(len(frames),126*3)
+            self.assertTrue(65<frames[107*3]<180)
+            self.assertLess(max(frames[90*3+2::3]),30)
+            self.assertLess(max(frames[-3:]),15)
 
     @unittest.skipUnless(os.getenv("SMOKE"),"set SMOKE=1 to run FFmpeg")
     def test_source_stops_before_fade_and_mix_ducks(self):

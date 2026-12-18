@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import textwrap
 
-from common import clean
+from common import clean, OutputCheckError
 
 FF = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
 
@@ -248,7 +248,9 @@ def render(source, dest, clip, series, index):
         audio=""
         if clip.get("cuts"):
             keep="not("+"+".join(f"between(n,{a},{b-1})" for a,b in clip["cuts"])+")"
-            video=f"select='{keep}',setpts=N/(30*TB),"
+            # select drops the declared frame rate. setpts retimes the kept frames,
+            # but tpad also needs a known rate to turn the fade hold into frames.
+            video=f"select='{keep}',setpts=N/(30*TB),fps=30,"
             filters=filters.replace("ass=cue.ass",video+"ass=cue.ass")
             audio=f"aresample=48000,asetnsamples=n=1600:p=0,aselect='{keep}',asetpts=N/SR/TB,"
         # Extend only the last clean picture, before burning text. Never freeze the captions.
@@ -261,10 +263,22 @@ def render(source, dest, clip, series, index):
                        *inputs, "-filter_complex", filters+";"+sound, "-map", "[v]", "-map", "[audio]", "-t", str(duration),
                        *encode, "-threads",threads, "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
                        "-movflags", "+faststart", str(dest.resolve())],tmp,duration,clip.get("_correcting",False))
-    data = probe(dest)
-    streams = {s["codec_type"]: s for s in data["streams"]}
-    v = streams["video"]
-    if ((v["width"], v["height"], v["codec_name"]) != (1080, 1920, "h264")
-            or streams["audio"]["codec_name"] != "aac"
-            or any(abs(float(streams[k]["duration"])-duration) > .3 for k in ("video", "audio"))):
-        raise ValueError("Output failed format or duration check")
+    verify_output(probe(dest),duration)
+
+
+def verify_output(data,duration):
+    def seconds(stream):
+        try:
+            value=float(stream.get("duration"))
+        except (TypeError,ValueError):
+            return None
+        return value if math.isfinite(value) else None
+
+    streams={s["codec_type"]:s for s in data.get("streams",[])}
+    video=streams.get("video",{})
+    audio=streams.get("audio",{})
+    video_s,audio_s=seconds(video),seconds(audio)
+    if ((video.get("width"),video.get("height"),video.get("codec_name"))!=(1080,1920,"h264")
+            or audio.get("codec_name")!="aac"
+            or any(t is None or abs(t-duration)>.3 for t in (video_s,audio_s))):
+        raise OutputCheckError(duration,video,audio,video_s,audio_s)
