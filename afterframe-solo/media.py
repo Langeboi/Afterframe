@@ -191,6 +191,11 @@ def catalog(inbox,state,refresh=False):
         if index["roots"]!=previous.get("roots"):
             for root in index["roots"]:
                 t.event("Media source scan",level="warn" if root["errors"] else "info",**root)
+        # Identity includes mount, relative path, byte count and nanosecond mtime.
+        # Carry stability across boots only for an unchanged, observed file.
+        old=previous.get("items",{})
+        for key,row in index["items"].items():
+            row["observed"]=old[key].get("observed",previous["scanned"]) if key in old else index["scanned"]
         index["mounts"]={k:str(v) for k,v in roots(inbox).items()}
         write(path,index)
     return index
@@ -199,12 +204,13 @@ def catalog(inbox,state,refresh=False):
 def observe(inbox,state,seen):
     index=catalog(inbox,state,True)["items"]
     now=time.monotonic()
+    wall=time.time()
     for key in list(seen):
         if key not in index:
             del seen[key]
     for key,info in index.items():
         if key not in seen:
-            seen[key]=now
+            seen[key]=now-max(0,wall-info.get("observed",wall))
             if not (state/f"{key}.json").exists():
                 t.event("Inbox file detected",key,kind=info["kind"],origin=info["origin"],
                         date=info["date"],basis=info["basis"])

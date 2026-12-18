@@ -19,6 +19,12 @@ def configuration(state):
     if not edition.RELEASE:
         return {}
     config = prefs.stored(state/"autopilot.json", {})
+    # Pre-split sessions only had authorization for one channel.
+    if config.get("includePulse") and not config.get("pulseChannel"):
+        if youtube.primary()=="pulse":
+            config["pulseChannel"]=config.get("channel")
+        else:
+            config["includePulse"]=False
     # Require explicit activation in this version. Never revive a pre-switch session.
     return config if not config.get("session") or config.get("policy")==1 else {}
 
@@ -41,7 +47,8 @@ def enable(state, inbox, data):
         raise prefs.Invalid("This test build only permits individually confirmed uploads.")
     if configuration(state).get("session"):
         raise prefs.Invalid("Autopilot is already running.")
-    channel = youtube.connection()["channel"].get("id")
+    primary=youtube.primary()
+    channel = youtube.connection(primary)["channel"].get("id")
     defaults = prefs.validate(prefs.defaults(state))
     interval = data.get("interval")
     if type(interval) is not int or not 1 <= interval <= 10080:
@@ -57,14 +64,24 @@ def enable(state, inbox, data):
     include_pulse=data.get("includePulse",False)
     if type(include_queue) is not bool or type(include_pulse) is not bool:
         raise prefs.Invalid("Choose which sources to publish.")
-    youtube.verify(state,channel)
+    pulse_channel=None
+    if primary=="pulse":
+        if not include_pulse or data.get("pulseChannel")!=channel:
+            raise prefs.Invalid("Confirm the Pulse channel.")
+        pulse_channel=channel
+    elif include_pulse:
+        pulse_channel=youtube.connection("pulse")["channel"].get("id")
+        if not pulse_channel or pulse_channel==channel or data.get("pulseChannel")!=pulse_channel:
+            raise prefs.Invalid("Connect and confirm a separate Pulse channel first.")
+        youtube.verify(state,pulse_channel,"pulse")
+    youtube.verify(state,channel,primary)
     # Snapshot names too, so a partially copied file cannot become eligible as its size changes.
     excluded = []
     if not include_queue:
         index=media.discover(inbox,strict=True)
         excluded = [row["origin"]+"/"+row["relative"] for row in index["items"].values()]
     roots={name:str(path) for name,path in media.roots(inbox).items()}
-    config = dict(policy=1, includeQueue=include_queue, includePulse=include_pulse,
+    config = dict(policy=1, pulseChannel=pulse_channel, includeQueue=include_queue, includePulse=include_pulse,
                   session=secrets.token_hex(16), channel=channel, defaults=defaults,
                   interval=interval, next_at=0, excluded=excluded, roots=roots, started=time.time_ns())
     write(state/"autopilot.json",config)
@@ -99,8 +116,8 @@ def eligible(state,config,key,manifest,n,holds=None):
     session=config.get("session")
     if not edition.RELEASE or not session or manifest.get("session") != session:
         return False
-    if manifest.get("media",{}).get("origin")=="pulse":
-        if not config.get("includePulse"):
+    if youtube.destination(manifest)=="pulse":
+        if not config.get("includePulse") or not config.get("pulseChannel"):
             return False
     elif prefs.stored(state/f"{key}.json",{}).get("session") != session:
         return False
@@ -125,13 +142,18 @@ def tick(state,out,clip_file):
         raise prefs.Invalid("An upload needs checking in Studio.")
     if config["next_at"] > time.time():
         return
-    if (youtube.connection()["channel"].get("id") != config["channel"]
+    if (youtube.connection(youtube.primary())["channel"].get("id") != config["channel"]
             or prefs.defaults(state) != config["defaults"]):
         raise prefs.Invalid("Channel or YouTube settings changed.")
     manifests = [p for p in out.glob("*/episode.json") if re.fullmatch("[0-9a-f]{20}",p.parent.name)
                  and not p.is_symlink() and not p.parent.is_symlink()]
+    # A busy TV library can otherwise keep news (which lacks episode
+    # priority metadata) at the bottom of the list indefinitely.
+    preferred="pulse" if config.get("lastDestination")=="media" else "media"
     def priority(path):
-        return (read(path).get("media",{}).get("priority",[0]*4),-path.stat().st_mtime_ns)
+        item=read(path)
+        turn=config.get("includePulse",False) and youtube.destination(item)==preferred
+        return (turn,item.get("media",{}).get("priority",[0]*4),-path.stat().st_mtime_ns)
     holds=redo_holds(media.revisions(state))
     for path in sorted(manifests,key=priority,reverse=True):
         key=path.parent.name
@@ -151,7 +173,13 @@ def tick(state,out,clip_file):
             # Reserve the slot before starting. The upload ledger also blocks ambiguous retries.
             config["next_at"]=time.time()+60*config["interval"]
             write(state/"autopilot.json",config)
-            youtube.transfer(state,key,n,video,data,config["channel"],automatic=True)
+            channel=config["channel"]
+            if youtube.destination(manifest)=="pulse":
+                channel=config["pulseChannel"]
+                if youtube.connection("pulse")["channel"].get("id")!=channel:
+                    raise prefs.Invalid("Pulse channel changed. Review the connected channels.")
+            youtube.transfer(state,key,n,video,data,channel,automatic=True)
+            config["lastDestination"]=youtube.destination(manifest)
             config["next_at"]=time.time()+60*config["interval"]
             write(state/"autopilot.json",config)
             return

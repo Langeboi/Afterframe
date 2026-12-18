@@ -401,9 +401,16 @@ def citation_choices(pair,options):
     lead=next(iter(groups.values()))
     choices={name:list(options) for name in SCENES}
     if brief(pair):
-        split=max(1,len(options)//2)
-        choices["opening"]=list(options)[:split]
-        choices["evidence"]=list(options)[split:]
+        # Even a writer that always picks the first ID must cite three
+        # different passages. Repeated feed paragraphs count only once.
+        passages={}
+        for n,(_,text) in options.items():
+            passages.setdefault(text.casefold(),n)
+        distinct=list(passages.values())
+        cut=len(distinct)//3
+        choices["opening"]=distinct[:cut]
+        choices["context"]=distinct[cut:2*cut]
+        choices["evidence"]=distinct[2*cut:]
         return choices
     choices["opening"]=[n for n,group in groups.items() if group==lead]
     choices["evidence"]=[n for n,group in groups.items() if group!=lead]
@@ -491,7 +498,7 @@ def validate(plan,pair):
             raise Skip("Disputed claims require two publishers.")
     elif len(used)<2:
         raise Skip("Use passage IDs from at least two different publishers.")
-    if not 95<=total<=145:
+    if not 82<=total<=145:
         raise Skip(f"The script has {total} words. Aim for 110 to 125 words across six scenes.")
     pulse_parts.direct(plan["beats"])
     pulse_motion.plan(plan["beats"])
@@ -594,6 +601,7 @@ what remains uncertain and the practical consequence. Do not invent a technical 
         elif topic=="industry":
             prompt+=" Distinguish allegations, official findings and responses. Attribute contested claims. Do not imply guilt."
         if brief(pair):
+            prompt=prompt.replace("Cover a single shared news event.","Summarize one official announcement.")
             prompt+=f" This is a single official report. Name {publisher(pair[0]['name'])} in the opening. Attribute claims, and never imply independent confirmation."
         prompt+=" "+angle
     elif angle:
@@ -606,6 +614,7 @@ If numbers are absent, explain the documented behavior. Never invent a compariso
 Define an unfamiliar term before relying on it. Write for the ear. """+angle
     prompt+=f"""
 Only use these passage IDs for opening: {choices['opening']}.
+Only use these passage IDs for context: {choices['context']}.
 Only use these passage IDs for evidence: {choices['evidence']}.
 Other scenes may cite any supplied passage. Never invent support to satisfy a citation."""
     for attempt in range(2):
@@ -826,6 +835,11 @@ def research(settings,history):
     offset=retry*(3 if len(pairs)>3 else 1)%max(1,len(pairs))
     first=retry*(2 if len(official_reports)>2 else 1)%max(1,len(official_reports))
     candidates_to_try=(pairs[offset:]+pairs[:offset])[:8]
+    # On a repeated miss, try a concise report instead of requiring a
+    # technical explainer. The event, evidence and contradiction checks stay.
+    concise=retry>=2
+    if concise:
+        log.event("Trying concise Pulse reporting",attempt=retry+1)
     checked=set()
     drafts_attempted=0
     rejected=[]
@@ -850,7 +864,7 @@ def research(settings,history):
                         check_event(model,pair)
                         drafts_attempted+=1
                         log.stage("Writing and checking Pulse",model=model,**context)
-                        draft=editorial(model,pair) if quality else write_story(model,pair)
+                        draft=editorial(model,pair) if quality and not concise else write_story(model,pair)
                         return draft,list(pair)
                     except EventMismatch as exc:
                         reason=str(exc)
@@ -862,14 +876,14 @@ def research(settings,history):
             rejected.append(reason)
             log.event("Pulse candidate declined",level="warn",publishers=[x["name"] for x in group],
                       headlines=[x["title"][:180] for x in group],reason=reason)
-        for group in (official_reports[first:]+official_reports[:first])[:2]:
+        for group in (official_reports[first:]+official_reports[:first])[:5]:
             single=[dict(group[0])]
             context=dict(publisher=single[0]["name"],headlines=[single[0]["title"]])
             try:
                 enrich(single,quality)
                 log.stage("Writing and checking Pulse",model=model,**context)
                 log.event("Trying an attributed official brief",**context)
-                draft=editorial(model,single) if quality else write_story(model,single)
+                draft=editorial(model,single) if quality and not retry else write_story(model,single)
                 return draft,single
             except (Skip,json.JSONDecodeError) as exc:
                 reason=str(exc) if isinstance(exc,Skip) else "The writer returned invalid review data."
@@ -877,10 +891,10 @@ def research(settings,history):
                 log.event("Pulse official brief declined",level="warn",reason=reason,**context)
         if not rejected:
             raise Skip("No usable reports. Check the selected feeds.")
-        reason=Counter(rejected).most_common(1)[0][0]
         count=len(rejected)
         noun="story" if count==1 else "stories"
-        raise Skip(f"Skipped {count} {noun}. {reason} See Activity for each result.")
+        summary=" ".join(f"{n}× {message}" for message,n in Counter(rejected).most_common(3))
+        raise Skip(f"Skipped {count} {noun}. {summary} See Activity for each result.")
     finally:
         try:
             ollama("generate",dict(model=model,keep_alive=0,stream=False),timeout=20)

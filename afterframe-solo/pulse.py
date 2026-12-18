@@ -22,14 +22,14 @@ import telemetry as log
 
 
 def defaults():
-    return dict(enabled=True,autoRetry=True,briefs=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,
+    return dict(enabled=True,pulseFirst=False,autoRetry=True,briefs=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,
                 model="auto",feeds=list(news.FEEDS))
 
 
 def validate(data):
     if (not isinstance(data,dict) or data.keys()!=defaults().keys()
             or type(data["hour"])!=int or not 0<=data["hour"]<=23
-            or any(type(data[k])!=bool for k in ("enabled","autoRetry","briefs","music","detail","quality","cinematic"))
+            or any(type(data[k])!=bool for k in ("enabled","pulseFirst","autoRetry","briefs","music","detail","quality","cinematic"))
             or type(data["pace"])!=int or not 90<=data["pace"]<=120
             or not isinstance(data["voice"],str) or data["voice"] not in video.VOICES
             or data["model"] not in ("auto","qwen2.5:3b","qwen2.5:7b")
@@ -55,7 +55,7 @@ def config(state):
         if ("briefs" not in saved and isinstance(saved.get("feeds"),list)
                 and all(isinstance(x,str) for x in saved["feeds"]) and set(saved["feeds"])==news.ORIGINAL_FEEDS):
             saved["feeds"]=list(news.FEEDS)
-        for key in ("detail","zone","quality","cinematic","pace","briefs","autoRetry"):
+        for key in ("pulseFirst","detail","zone","quality","cinematic","pace","briefs","autoRetry"):
             saved.setdefault(key,defaults()[key])
     return validate(saved)
 
@@ -121,7 +121,7 @@ def hold_reason(state,out,now=None,*,include_release=True,key=None):
     settings=config(state)
     when=local_time(settings,now)
     date=when.date().isoformat()
-    if not settings["enabled"] or completed(state,out,date):
+    if not settings["pulseFirst"] or not settings["enabled"] or completed(state,out,date):
         return ""
     if include_release:
         target=media_release(state,when)
@@ -289,11 +289,23 @@ def tick(state,out,now=None):
         missed("Skipped",str(exc))
         log.event("Pulse edition skipped",level="warn",reason=str(exc))
     except Exception as exc:
+        details=log.describe(exc)
+        stage=log.current.get("stage","Pulse")
+        # Show a sanitized reason. Do not copy raw HTTP bodies or subprocess logs.
+        reason=details["error"]
+        if "http" in details:
+            reason+=f" · HTTP {details['http']}"
+        if details.get("detail") and "exit" not in details:
+            reason+=" · "+details["detail"][:160]
+        note=f"{stage} · {reason}"
         log.failure("Pulse production failed",exc,key)
         if searching and isinstance(exc,(OSError,ValueError,TypeError,KeyError)):
-            missed("Failed","The search or local writer was unavailable. Check Activity.")
+            missed("Failed",note+". Check feeds and the local writer in Activity.")
+        elif not searching and isinstance(exc,ValueError) and str(exc).startswith((
+                "No complete Pulse reading","No intelligible Pulse take","Pulse narration outside")):
+            missed("Failed",note+". The next attempt will try a different story when available.")
         else:
-            record("Failed","Check Activity for details. Correct the issue and run again.")
+            record("Failed",note+". Check Activity and retry.")
     finally:
         pending.unlink(missing_ok=True)
         log.stage("Idle")

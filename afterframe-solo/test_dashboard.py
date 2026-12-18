@@ -375,6 +375,7 @@ class Dashboard(TestCase):
         self.assertTrue(d.PASSWORD.exists())
 
     def test_start_media_controls(self):
+        write(d.STATE/"pulse-settings.json",dict(d.pulse.defaults(),pulseFirst=True))
         endpoint="/api/settings/media-run"
         def send(target):
             return self.client.post(endpoint,json=dict(target=target))
@@ -463,6 +464,20 @@ class Dashboard(TestCase):
         send.assert_called_once()
 
     @patch("youtube.verify")
+    @patch("youtube.upload",return_value="newsid")
+    def test_pulse_manual_upload_isolated(self,send,verify):
+        body=self.setup_send()
+        path=d.OUT/self.key/"episode.json"
+        write(path,dict(d.read(path),media=dict(origin="pulse",kind="news")))
+        self.assertEqual(self.post(self.base+"upload",json=body).status_code,400)
+        write(d.youtube.DIRECTORY/"pulse-token.json",{})
+        write(d.youtube.DIRECTORY/"pulse-verified.json",dict(id="news",name="News"))
+        self.assertEqual(self.post(self.base+"upload",json=dict(body,destination="media")).status_code,400)
+        self.assertEqual(self.post(self.base+"upload",json=dict(body,channel="news")).status_code,200)
+        verify.assert_called_once_with(d.STATE,"news","pulse")
+        send.assert_called_once()
+
+    @patch("youtube.verify")
     @patch("youtube.upload",side_effect=TimeoutError)
     def test_interrupted_upload(self,send,verify):
         body=self.setup_send()
@@ -506,5 +521,17 @@ class Dashboard(TestCase):
         self.assertIn("connected",self.client.get(path,follow_redirects=False).headers["location"])
         self.assertIn("failed",self.client.get(path,follow_redirects=False).headers["location"])
         self.assertEqual(self.state()["settings"]["connection"]["channel"]["id"],"abc")
+        self.assertEqual(self.client.post("/api/settings/connect",json=dict(destination="../")).status_code,400)
+        url=self.client.post("/api/settings/connect",json=dict(destination="pulse")).json()["url"]
+        nonce=parse_qs(urlsplit(url).query)["state"][0]
+        identify.return_value=(None,dict(id="news",name="Tech"))
+        fetch.return_value=io.BytesIO(json.dumps(token).encode())
+        path="/youtube/callback?state="+nonce+"&code=sample&destination=media"
+        self.assertIn("connected",self.client.get(path,follow_redirects=False).headers["location"])
+        self.assertEqual(self.state()["settings"]["pulseConnection"]["channel"]["id"],"news")
+        self.assertEqual(self.state()["settings"]["connection"]["channel"]["id"],"abc")
         self.assertNotIn("secret-access",str(self.state()))
+        self.client.post("/api/settings/disconnect",json=dict(destination="pulse"))
+        self.assertFalse(self.state()["settings"]["pulseConnection"]["token"])
+        self.assertTrue(self.state()["settings"]["connection"]["token"])
         self.assertFalse(self.client.post("/api/settings/disconnect",json={}).json()["connection"]["token"])

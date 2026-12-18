@@ -206,11 +206,58 @@ class Publishing(unittest.TestCase):
         manifest=dict(session=cfg["session"],media={"origin":"pulse"})
         self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
         ap.disable(self.state)
-        ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True))
+        with self.assertRaises(prefs.Invalid):
+            ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True))
+        write(youtube.DIRECTORY/"pulse-token.json",{})
+        write(youtube.DIRECTORY/"pulse-verified.json",dict(id="news",name="News"))
+        ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True,pulseChannel="news"))
         cfg=ap.configuration(self.state)
         self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
         manifest["session"]=cfg["session"]
         self.assertTrue(ap.eligible(self.state,cfg,key,manifest,1))
+
+    def test_split_channel_transfers_and_binding(self):
+        write(youtube.DIRECTORY/"pulse-token.json",{})
+        write(youtube.DIRECTORY/"pulse-verified.json",dict(id="news",name="News"))
+        with self.assertRaises(prefs.Invalid):
+            ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True,pulseChannel="wrong"))
+        ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True,pulseChannel="news"))
+        key="f"*20
+        self.finish(key)
+        path=self.out/key/"episode.json"
+        write(path,dict(read(path),media=dict(origin="pulse")))
+        self.finish(count=2)
+        self.run_scheduler()
+        self.verify.assert_called_with(self.state,"channel","media")
+        with patch("time.time",return_value=ap.configuration(self.state)["next_at"]+1):
+            self.run_scheduler()
+        self.verify.assert_called_with(self.state,"news","pulse")
+        self.assertEqual(self.send.call_count,2)
+        with patch("time.time",return_value=ap.configuration(self.state)["next_at"]+1):
+            self.run_scheduler()
+        self.verify.assert_called_with(self.state,"channel","media")
+        self.assertEqual(self.send.call_count,3)
+        ledger=self.state/"uploads"
+        self.assertEqual(read(ledger/"channel.json"),"channel")
+        self.assertEqual(read(ledger/"pulse-channel.json"),"news")
+        self.assertEqual(read(ledger/f"{key}-1.sent")["destination"],"pulse")
+        with self.assertRaises(prefs.Invalid):
+            youtube.check_binding(self.state,dict(id="channel"),"pulse")
+        with self.assertRaises(prefs.Invalid):
+            youtube.check_binding(self.state,dict(id="different"),"pulse")
+
+    @patch.dict("os.environ",PULSE_ONLY="1")
+    def test_standalone_station_keeps_unprefixed_credentials(self):
+        self.assertEqual(youtube.connection("pulse")["channel"]["id"],"channel")
+        self.assertFalse(youtube.connection("media")["token"])
+        ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True,pulseChannel="channel"))
+        self.assertTrue(ap.status(self.state)["includePulse"])
+
+    def test_pre_split_session_only_keeps_media(self):
+        self.enable()
+        write(self.state/"autopilot.json",dict(ap.configuration(self.state),includePulse=True))
+        self.assertFalse(ap.status(self.state)["includePulse"])
+        self.assertTrue(ap.status(self.state)["enabled"])
 
     def test_legacy_activation_stays_off(self):
         write(self.state/"autopilot.json",dict(session="old"))

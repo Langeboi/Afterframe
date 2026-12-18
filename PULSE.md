@@ -1,6 +1,6 @@
 # Afterframe Pulse · English tech Shorts
 
-Afterframe Solo creates a 30–60 second information video first, then processes TV and movie Shorts on the same host. Future editions can use the same channel if you explicitly include Pulse when turning on [YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload).
+Afterframe Solo creates 30–60 second information videos on the same host as TV and movie Shorts. Connect a separate **Pulse news** channel in YouTube settings to publish news. [Auto-upload](afterframe-solo/README.md#youtube-auto-upload) requires explicit approval for future editions.
 
 ## Daily order on one server
 
@@ -8,13 +8,13 @@ New installations use **01:00 Europe/Copenhagen** every day. The time follows Da
 
 | When | Solo controller |
 | --- | --- |
-| Local midnight | Holds new TV and movie work for the new day. An active processing stage may finish. Verified clips are saved for reuse. |
-| 01:00 | Starts Pulse on the first available controller scan. The idle scan interval is ten seconds. An offline or paused server catches up when available. |
-| Draft verified and saved | Releases media processing immediately. This does not wait for YouTube review. |
-| No suitable story | Searches again after 5, 15 and 30 minutes, then once per hour. TV and movies remain on hold unless you release them manually. |
+| Boot | Processes an eligible episode or movie first. Unchanged files keep their stability history. New or modified sources still wait for copying to finish. |
+| 01:00 | Pulse becomes due. It runs after the current episode or movie, or on an idle scan. |
+| Draft verified and saved | Stops looking for news until the next local day. |
+| No story or unsuitable narration | Tries again after 5, 15 and 30 minutes, then once per hour when enabled. Media continues between attempts. |
 | Render failure or four-hour timeout | Check Activity and use **Retry Pulse**. The next local day gets a fresh automatic attempt. |
 
-Open **Pulse → Production** to adjust the start hour and IANA time zone. Upgrades keep a previously saved hour and enabled switch. For an existing installation, select **Make Pulse before other Shorts each day**, set the hour to **1**, choose **Europe/Copenhagen** and save. Disabling the daily switch allows on-demand Pulse runs and continuous media processing. A successful manual run counts for that local day. The global processing pause applies to both queues.
+Open **Pulse → Production** to adjust the start hour and IANA time zone. Upgrades keep your schedule. **Require Pulse to finish before TV and movie Shorts** defaults to off, including on upgrade. Turn it on to hold media from midnight until the draft succeeds. An explicit Pulse request gets the next free slot. With daily scheduling disabled, Pulse runs only on request. The global pause applies to both queues.
 
 **Keep looking for a story** is on by default for daily scheduling. Pulse refreshes the feeds, rotates the starting story and stops at one successful draft per local day. The dashboard shows the next search time. You can retry immediately or disable retries. A skipped search from an older version becomes eligible on the next scan after the configured start hour. Resume processing if the queue is paused.
 
@@ -33,7 +33,7 @@ Solo keeps scanning the libraries between jobs during a Pulse hold. The queue di
 The default **Quality mode** allows up to four hours per attempt including first-use downloads. Pulse finishes as soon as the checks pass. The timer can interrupt a job, though native processing and cleanup may take additional time. No deliberate delay is added.
 
 - Pulse ranks matching coverage from up to seven selected publishers. It compares specific terms and article leads, then chooses a pair of distinct publishers covering the same event. Only the selected pair goes to the writer for a paired report. It favors stories with a concrete technical change, evidence and a constraint. For example, a new chip design with memory benchmarks and an explanation of the bottleneck should outrank a similar product announcement with no engineering detail.
-- The writer tries up to three angles per story. Each six-scene draft should explain what changed, the earlier bottleneck, how the design works, what the evidence shows, when the result applies and why it matters. Engineering explainers require a specific change, a causal explanation and evidence in context. Announcements, security advisories and industry disputes use an event report with impact, uncertainty and attribution. If all drafts fail, Pulse tries another candidate when available. A day without a qualifying story keeps media jobs on hold as described above.
+- The writer tries up to three angles per story. Each six-scene draft should explain what changed, the earlier bottleneck, how the design works, what the evidence shows, when the result applies and why it matters. Engineering explainers require a specific change, a causal explanation and evidence in context. Announcements, security advisories and industry disputes use an event report with impact, uncertainty and attribution. If all drafts fail, Pulse tries another candidate when available. After two unsuccessful attempts, Pulse tries a concise report with the same checks for the event, evidence and contradictions. It can skip the additional engineering explanation.
 - The 20 feeds include BleepingComputer, SecurityWeek, KrebsOnSecurity, Cisco Talos, Tom’s Hardware, TechPowerUp, OpenAI, Hugging Face and Microsoft Security. Upgrades expand the previous full feed list and preserve custom selections. Use **Pulse → News sources → Select all → Save settings** to opt into every feed. Publisher groups combine the related Google, Microsoft and NVIDIA feeds.
 - Kokoro reads each scene at five speeds with the same voice. A local Whisper base.en model checks the readings against the script. Pulse chooses a combination based on wording, pauses, pace, speed consistency and total runtime. The first run downloads the additional Whisper model into the model cache.
 - The review desk flags scenes with a lower transcript match or an unrecognized technical term. Pulse gives priority to takes that retain terms such as AI, GPU and API. Numbers and acronyms may produce false alarms. Check these by ear. A transcription match cannot establish naturalness or factual accuracy.
@@ -41,7 +41,7 @@ The default **Quality mode** allows up to four hours per attempt including first
 
 ### Script length recovery
 
-Pulse requests six scenes with two sentences per scene. When a draft misses the 95–145 word validation range, the controller counts each scene and asks for targeted rewrites using the existing supporting passages. A second expansion can add a supported sentence to short scenes. Look for **Resizing Pulse narration** and **Pulse narration revised** in Activity. The writer still has to pass the word count, citation, numerical and editorial checks. The final voice recording must fit the Pulse duration limit. Use **Retry Pulse** to skip the remaining wait.
+Pulse requests six scenes with two sentences per scene. When a draft misses the 95–145 word target range, the controller counts each scene and asks for targeted rewrites using the existing supporting passages. A second expansion can add a supported sentence to short scenes. Look for **Resizing Pulse narration** and **Pulse narration revised** in Activity. After repair, 82–145 words can qualify if the reading fits the duration limit. The writer still has to pass citation, numerical and editorial checks. The final voice recording must fit the Pulse duration limit. Use **Retry Pulse** to skip the remaining wait.
 
 ### Narrator and wording
 
@@ -90,7 +90,7 @@ Open [Pulse](http://127.0.0.1:8788/#pulse) as **admin**. Only loopback port 8788
 
 The controller reads RSS and Atom from a fixed list of publishers, filters entries older than 72 hours and compares headlines against the prior 30 days of retained Pulse drafts. It ranks candidates by freshness, topic terms, coverage and available text. Paired reports require two distinct publisher groups. The controller can read public paragraphs from the same host when a feed provides only an excerpt. Redirects and arbitrary URLs are disabled. Sources can be unavailable or change their feeds. Check their terms for your use.
 
-**Allow a single official source** is enabled by default. After trying paired coverage, Pulse can try up to two eligible first-party announcements, research reports or advisories. A brief needs a substantial article from a selected official feed, at least three distinct supporting passages, a named publisher in the opening, a source link and a factual review. The dashboard labels the brief. Industry allegations, rumors and disputes still require two sources. Automatic topic classification can miss nuance. Verify claims and attribution before approving uploads. Turn off this switch to always require paired coverage.
+**Allow a single official source** is enabled by default. After trying paired coverage, Pulse can try up to five eligible first-party announcements, research reports or advisories. A brief needs a substantial article from a selected official feed, at least three distinct supporting passages, a named publisher in the opening, a source link and a factual review. The dashboard labels the brief. Industry allegations, rumors and disputes still require two sources. Automatic topic classification can miss nuance. Verify claims and attribution before approving uploads. Turn off this switch to always require paired coverage.
 
 Qwen chooses a numbered passage for each of six original scenes. For paired stories, the writing format restricts the opening to the first readable publisher group and the evidence scene to other groups. Pulse verifies these choices before accepting the storyboard. The **Pulse storyboard validated** event lists the selected publishers and word count. Editorial review follows that step. The **View Pulse activity** link filters the logs to Pulse events and shows rejection reasons directly in the list.
 

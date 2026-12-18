@@ -62,17 +62,22 @@ function pipelineFields(d){
  '<small>Each phrase appears together. The default lead is 160 ms. Use a smaller value if captions appear too early. Exported SRT times stay tied to the audio.</small>'+
  '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>';
 }
-function connectionPanel(){
- const con=state.settings.connection,ch=con.channel,oauth=new URLSearchParams(location.hash.split('?')[1]).get('oauth');
- const feedback=oauth==='failed'?'<p class="bad">Connection failed. Check Activity logs and your redirect URI.</p>':'';
- const button=(op,label,primary=false)=>'<button data-account="'+op+'" class="'+(primary?'primary':'')+'">'+label+'</button>';
- return '<section class="panel" id="publishMode"></section><section class="panel">'+head('Channel',pill(ch.id?'Verified':'Local only',ch.id?'good':''))+
- '<div class="fields">'+feedback+'<div class="channel"><span>'+icon('youtube',29)+'</span><div><h3>'+esc(ch.name||'No channel connected')+'</h3><small>'+esc(ch.id||'Studio exports are available offline.')+'</small></div></div>'+
+function channelCard(destination,con,label){
+ const ch=con.channel;
+ const button=(op,text,primary=false)=>'<button data-account="'+op+'" data-destination="'+destination+'" class="'+(primary?'primary':'')+'">'+text+'</button>';
+ return '<section class="panel">'+head(label,pill(ch.id?'Verified':'Local only',ch.id?'good':''))+
+ '<div class="fields"><div class="channel"><span>'+icon('youtube',29)+'</span><div><h3>'+esc(ch.name||'No channel connected')+'</h3><small>'+esc(ch.id||'Studio exports are available offline.')+'</small></div></div>'+
  (ch.checked?'<small>Verified '+esc(new Date(ch.checked*1000).toLocaleString())+'</small>':'')+
-
  '<div class="line">'+(con.configured?button('connect',ch.id?'Reconnect':'Connect YouTube',!ch.id):'')+
  (con.token?button('verify','Check channel')+button('disconnect','Disconnect'):'')+'</div>'+
- '<output role="status" id="accountStatus"></output>'+
+ '<output role="status" id="accountStatus-'+destination+'"></output></div></section>';
+}
+function connectionPanel(){
+ const con=state.settings.connection,oauth=new URLSearchParams(location.hash.split('?')[1]).get('oauth');
+ const feedback=oauth==='failed'?'<p class="bad">Connection failed. Choose a separate channel for each destination. Check the redirect URI and Activity logs.</p>':'';
+ return '<section class="panel" id="publishMode"></section>'+feedback+
+ (state.settings.pulse.pulseOnly?'':channelCard('media',con,'TV & movies'))+channelCard('pulse',state.settings.pulseConnection,'Pulse news')+
+ '<section class="panel"><div class="fields"><p>Connect each channel separately. Pulse stays local until its own channel is verified. Connecting or disconnecting a channel turns off auto-upload.</p>'+
  '<details '+(!con.configured&&!con.token?'open':'')+'><summary>Google account setup</summary>'+
  '<ol><li>Enable YouTube Data API v3 in <a class="link" target="_blank" rel="noreferrer" href="https://console.cloud.google.com/apis/credentials">Google Cloud</a>. Create a Web application OAuth client.</li>'+
  '<li>Register this exact redirect URI and open Solo on the same origin.<code>'+esc(con.callback)+'</code></li>'+
@@ -131,15 +136,16 @@ function buildSettings(){
      }catch(err){notice($('modeStatus'),err.message,true)}
      return;
    }
+   const destination=ev.target.closest('button').dataset.destination;
+   const panel=$('health'),out=$('accountStatus-'+destination);
    if(op==='connect'&&location.origin!==new URL(state.settings.connection.callback).origin){
-     notice($('accountStatus'),'Open Solo at the origin shown in the redirect URI.',true);return;
+     notice(out,'Open Solo at the origin shown in the redirect URI.',true);return;
    }
    if(op==='connect'&&status.textContent==='Unsaved changes'&&!confirm('Leave without saving your changes?'))return;
    if(op==='disconnect'&&!confirm('Remove the saved token from Solo? You can also revoke access in your Google account.'))return;
-   const panel=$('health'),out=$('accountStatus');
    notice(out,'Working…');
    try{
-     const result=await post('settings/'+op);
+     const result=await post('settings/'+op,{destination});
      if(op==='connect'){location.assign(result.url);return}
      state.settings=result;
      panel.innerHTML=connectionPanel();
@@ -150,7 +156,7 @@ function buildSettings(){
 }
 function showEditor(j,c,buttons){
  const key=j.key,n=c.index,target=key+'/'+n,local=['Scheduled','Local'].includes(c.status);
- const channel=state.settings.connection.channel;
+ const channel=(j.destination==='pulse'?state.settings.pulseConnection:state.settings.connection).channel;
  const info='<div class="line">'+pill(c.status,local?'':'wait')+
  (c.genre?pill(c.genre):'')+
  clipTime(c,true)+jobLink(key)+'</div>'+editInfo(c)+syncInfo(c.sync);
@@ -225,9 +231,9 @@ function refreshMode(){
  const a=state.settings.autopilot;
  const ready=!!state.settings.connection.channel.id&&!!state.settings.youtube.audience;
  const when=a.next_at>state.now?'Next slot · '+new Date(a.next_at*1000).toLocaleString():'Waiting for an eligible short';
- const scope=a.includeQueue?'New files and waiting jobs':'New files only';
+ const scope=state.settings.pulse.pulseOnly?'News station':a.includeQueue?'New files and waiting jobs':'New files only';
  const info=!a.available?'This installation only supports manual uploads.':
- a.enabled?scope+(a.includePulse?' plus future Pulse editions':'')+' · '+esc(state.settings.youtube.privacy)+' · One upload every '+a.interval+' min. Save a draft to hold a Short.':
+ a.enabled?scope+(a.includePulse?' · Pulse → '+esc(state.settings.pulseConnection.channel.name):'')+' · '+esc(state.settings.youtube.privacy)+' · One upload every '+a.interval+' min. Save a draft to hold a Short.':
  ready?'Review the channel, visibility and eligible sources before turning this on. Finished Shorts stay manual.':
  'Connect a channel and save the audience under Video defaults to enable auto-upload.';
  const action='<button type="button" class="uploadSwitch" data-account="autopilot" role="switch" aria-label="YouTube auto-upload" aria-checked="'+a.enabled+'" '+
@@ -237,16 +243,18 @@ function refreshMode(){
  if(panel._mode!==html){panel.innerHTML=html;panel._mode=html}
 }
 function reviewMode(){
- const ch=state.settings.connection.channel,defaults=state.settings.youtube;
+ const ch=state.settings.connection.channel,defaults=state.settings.youtube,pulse=state.settings.pulseConnection.channel,only=state.settings.pulse.pulseOnly;
  dialog('Turn on auto-upload?', '<p>'+esc(ch.name)+' · '+esc(ch.id)+'</p>'+
- '<p>New movies and episodes added to your shares or inbox will upload automatically. The first verified Short can go live immediately. Finished and in-progress jobs stay manual.</p>'+
+ (only?'<p>New Pulse editions can publish automatically. Finished and in-progress jobs stay manual.</p>':'<p>New movies and episodes added to your shares or inbox will upload automatically. The first verified Short can go live immediately. Finished and in-progress jobs stay manual.</p>')+
+ (pulse.id&&!only?'<p>Both channels share one interval. If both have uploads waiting, they take turns.</p>':'')+
  '<p>Visibility · <b>'+esc(defaults.privacy)+'</b><br>Audience · '+(defaults.audience==='kids'?'Made for kids':'Not made for kids')+
  '<br>Notify subscribers · '+(defaults.notify?'Yes':'No')+'</p>'+
  '<form id="activate"><div class="fields">'+field('interval','Minutes between uploads',300,'number','min="1" max="10080" required')+
- field('includeQueue','Also include waiting files already in the media queue ('+fmt(state.jobs.filter(j=>!j.active&&j.stage==='Waiting').length)+' waiting).',false,'check')+
- field('includePulse','Also publish future Pulse editions to this channel.',false,'check')+
+ (only?'':field('includeQueue','Also include waiting files already in the media queue ('+fmt(state.jobs.filter(j=>!j.active&&j.stage==='Waiting').length)+' waiting).',false,'check'))+
+ (pulse.id?field('includePulse','Publish future Pulse editions to '+esc(pulse.name)+' · '+esc(pulse.id),only,'check',only?'required':''):
+ '<small>Pulse stays local. Connect the Pulse channel to include it.</small>')+
  field('rights','I have permission to publish all selected material.',false,'check','required')+
- field('confirm','Allow automatic '+esc(defaults.privacy)+' uploads to this channel.',false,'check','required')+
+ field('confirm','Allow automatic '+esc(defaults.privacy)+' uploads to the selected channels.',false,'check','required')+
  '<button class="primary">Turn on auto-upload</button><output role="status"></output></div></form>');
  const form=$('activate');
  form.onsubmit=async ev=>{
@@ -254,7 +262,7 @@ function reviewMode(){
     const button=form.querySelector('button');
     button.disabled=true;
     try{
-       state.settings=await post('settings/autopilot',{...values(form),enabled:true,channel:ch.id,defaults});
+       state.settings=await post('settings/autopilot',{...values(form),enabled:true,channel:ch.id,pulseChannel:pulse.id,defaults});
        $('modal').close();
        refreshMode();
        await update();

@@ -64,7 +64,7 @@ def assess(sound,rate,line,reader):
                 pause=round(gap,2),duration=duration)
 
 
-def select(rows):
+def select(rows,allow_adjust=False):
     # Six scenes, five choices each. Joint selection avoids an out-of-range final cut.
     def score(picks):
         return sum(p["score"] for p in picks)-sum(
@@ -73,6 +73,15 @@ def select(rows):
         seconds=.14+.26*(len(picks)-1)+.6+sum(p["duration"] for p in picks)
         return 30<=seconds<=59.9
     best=max((p for p in product(*rows) if valid(p)),key=score,default=None)
+    if not best and allow_adjust:
+        # Only rescue readings that can fit within the allowed tempo range.
+        padding=.74+.26*(len(rows)-1)
+        def fits(picks):
+            seconds=sum(p["duration"] for p in picks)
+            return .90*(30.35-padding)<=seconds<=1.20*(59.55-padding)
+        best=max((p for p in product(*rows) if fits(p)),key=score,default=None)
+        if best:
+            log.event("Adjusting Pulse reading to fit duration")
     if not best:
         raise ValueError("No complete Pulse reading passed speech and duration checks")
     return best
@@ -99,7 +108,7 @@ def direct(beats,create,spoken,rate,threads,adjust=None):
         complete=[c for c in choices if not c.get("missing")]
         rows.append(complete or choices)
     chunks=[]
-    for i,(beat,pick) in enumerate(zip(beats,select(rows)),1):
+    for i,(beat,pick) in enumerate(zip(beats,select(rows,allow_adjust=adjust is not None)),1):
         chunks.append(pick.pop("audio"))
         beat["reading"]=pick
         log.event("Pulse take selected",scene=i,**pick)

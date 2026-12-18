@@ -109,6 +109,7 @@ def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds
         if not details:
             return dict(item, stage="Failed", reason="Unreadable episode manifest")
         item.update({k:v for k,v in details.get("media",{}).items() if k in fields})
+        item["destination"]=youtube.destination(details)
         item.update(stage="Complete", percent=100, elapsed_s=details.get("elapsed_s"), ts=modified(manifest), source=details["source"])
         if config is None:
             config=autopilot.configuration(STATE)
@@ -331,7 +332,7 @@ def video(request):
 
 def settings():
     return dict(finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),pulse=pulse.status(STATE,OUT),autopilot=autopilot.status(STATE),processing=prefs.pipeline(STATE),youtube=prefs.defaults(STATE),
-                connection=youtube.connection(),categories=prefs.CATEGORIES,
+                connection=youtube.connection(youtube.primary()),pulseConnection=youtube.connection("pulse"),categories=prefs.CATEGORIES,
                 models=prefs.MODELS,speech=prefs.SPEECH)
 
 
@@ -446,16 +447,16 @@ def mutate(params,data):
             write(STATE/"youtube.json",prefs.validate(data))
             t.event("YouTube defaults saved")
         elif op=="connect":
-            url,nonce=youtube.begin()
+            url,nonce=youtube.begin(data.get("destination",youtube.primary()))
             result=JSONResponse({"url":url})
             result.set_cookie("af_oauth",nonce,httponly=True,samesite="lax",max_age=600,
                               secure=youtube.CALLBACK.startswith("https:"),path="/youtube/callback")
             return result
         elif op=="verify":
-            youtube.verify(STATE)
+            youtube.verify(STATE,destination=data.get("destination",youtube.primary()))
         elif op=="disconnect":
+            youtube.disconnect(data.get("destination",youtube.primary()))
             autopilot.disable(STATE)
-            youtube.disconnect()
         else:
             return Response(status_code=404)
         return JSONResponse(settings())

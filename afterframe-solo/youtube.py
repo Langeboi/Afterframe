@@ -22,10 +22,30 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 LOCK = threading.Lock()
 
 
-def connection():
+def primary():
+    # A standalone news station already has its Pulse credentials in token.json.
+    return "pulse" if os.getenv("PULSE_ONLY")=="1" else "media"
+
+
+def prefix(destination):
+    if destination not in ("media","pulse"):
+        raise Invalid("Choose TV and movies or Pulse.")
+    return "" if destination==primary() else destination+"-"
+
+
+def destination(manifest):
+    media=manifest.get("media",{})
+    if (media.get("origin")=="pulse" or media.get("kind")=="news"
+            or any(c.get("kind")=="news" for c in manifest.get("clips",[]))):
+        return "pulse"
+    return "media"
+
+
+def connection(destination="media"):
+    key=prefix(destination)
+    token=(DIRECTORY/(key+"token.json")).is_file()
     return dict(callback=CALLBACK, configured=(DIRECTORY/"client_secret.json").is_file(),
-                token=(DIRECTORY/"token.json").is_file(),
-                channel=stored(DIRECTORY/"verified.json",{}) if (DIRECTORY/"token.json").is_file() else {})
+                token=token,channel=stored(DIRECTORY/(key+"verified.json"),{}) if token else {})
 
 
 def client():
@@ -37,12 +57,13 @@ def client():
     return dict(client_id=data["client_id"],client_secret=data["client_secret"])
 
 
-def begin():
+def begin(destination="media"):
+    prefix(destination)
     config=client()
     state=secrets.token_urlsafe(32)
     verifier=secrets.token_urlsafe(64)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    write(DIRECTORY/"flow.json",dict(state=state,verifier=verifier,expires=time.time()+600))
+    write(DIRECTORY/"flow.json",dict(state=state,verifier=verifier,expires=time.time()+600,destination=destination))
     query=urlencode(dict(client_id=config["client_id"],redirect_uri=CALLBACK,scope=" ".join(SCOPES),
                          response_type="code",access_type="offline",prompt="consent",state=state,
                          code_challenge_method="S256",code_challenge=challenge))
@@ -59,10 +80,13 @@ def identify(credentials):
     return api,dict(id=item["id"],name=item["snippet"]["title"],checked=time.time())
 
 
-def check_binding(state,channel):
-    bound=stored(state/"uploads"/"channel.json",None) if (state/"uploads"/"channel.json").exists() else None
+def check_binding(state,channel,destination="media"):
+    bound=stored(state/"uploads"/(prefix(destination)+"channel.json"),None)
     if bound and channel["id"]!=bound:
-        raise Invalid("This library is bound to another channel.")
+        raise Invalid("This destination is bound to another channel.")
+    other="media" if destination=="pulse" else "pulse"
+    if connection(other)["channel"].get("id")==channel["id"]:
+        raise Invalid("Choose a different channel for Pulse and for TV and movies.")
 
 
 def finish(state,nonce,cookie,code):
@@ -82,31 +106,37 @@ def finish(state,nonce,cookie,code):
     credentials=Credentials(token["access_token"],**config,token_uri=TOKEN_URL,
                             refresh_token=token["refresh_token"],scopes=SCOPES)
     _,channel=identify(credentials)
-    check_binding(state,channel)
-    write(DIRECTORY/"token.json",json.loads(credentials.to_json()))
-    write(DIRECTORY/"verified.json",channel)
-    t.event("YouTube channel connected")
+    target=flow["destination"]
+    check_binding(state,channel,target)
+    key=prefix(target)
+    write(DIRECTORY/(key+"token.json"),json.loads(credentials.to_json()))
+    write(DIRECTORY/(key+"verified.json"),channel)
+    t.event("YouTube channel connected",destination=target)
 
 
-def verify(state,expected=None):
+def verify(state,expected=None,destination="media"):
     from google.oauth2.credentials import Credentials
-    path=DIRECTORY/"token.json"
+    path=DIRECTORY/(prefix(destination)+"token.json")
     if path.is_symlink() or not path.is_file():
         raise Invalid("Connect a channel before checking it.")
     credentials=Credentials.from_authorized_user_file(str(path),SCOPES)
     api,channel=identify(credentials)
-    check_binding(state,channel)
+    check_binding(state,channel,destination)
     if expected and channel["id"]!=expected:
         raise Invalid("Channel changed. Verify the channel again.")
-    write(DIRECTORY/"verified.json",channel)
-    t.event("YouTube channel verified")
+    write(DIRECTORY/(prefix(destination)+"verified.json"),channel)
+    t.event("YouTube channel verified",destination=destination)
     return api
 
 
-def disconnect():
-    for name in ("flow.json","verified.json","token.json"):
-        (DIRECTORY/name).unlink(missing_ok=True)
-    t.event("YouTube disconnected locally")
+def disconnect(destination="media"):
+    key=prefix(destination)
+    flow=DIRECTORY/"flow.json"
+    if stored(flow,{}).get("destination","media")==destination:
+        flow.unlink(missing_ok=True)
+    for name in ("verified.json","token.json"):
+        (DIRECTORY/(key+name)).unlink(missing_ok=True)
+    t.event("YouTube disconnected locally",destination=destination)
 
 
 def upload(api,path,data,key,n):
@@ -131,7 +161,8 @@ def upload(api,path,data,key,n):
 
 def send_one(state,key,n,path,draft,confirmation):
     data=validate(dict(draft),clip=True)
-    channel=connection()["channel"].get("id")
+    target=destination(read(path.parent/"episode.json"))
+    channel=connection(target)["channel"].get("id")
     if not channel or not data["audience"]:
         raise Invalid("Verify the channel and set the audience first.")
     if (confirmation.get("confirm") is not True or confirmation.get("channel")!=channel
@@ -153,10 +184,11 @@ def transfer(state,key,n,path,data,channel,*,automatic):
     pending=sent.with_suffix(".pending")
     if sent.exists() or pending.exists():
         raise Invalid("Already sent or awaiting a check in YouTube Studio.")
-    api=verify(state,channel)
+    target=destination(read(path.parent/"episode.json"))
+    api=verify(state,channel,target)
     save_draft(state,key,n,data)
-    write(ledger/"channel.json",channel)
-    receipt=dict(automatic=automatic,file=path.name,channel=channel,visibility=data["privacy"])
+    write(ledger/(prefix(target)+"channel.json"),channel)
+    receipt=dict(destination=target,automatic=automatic,file=path.name,channel=channel,visibility=data["privacy"])
     with pending.open("x") as f:
         json.dump(receipt,f)
         f.flush()

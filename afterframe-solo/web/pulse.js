@@ -6,7 +6,7 @@ function mediaControls(){
  const release=p.release,all=release==='all',selected=release&&!all;
  const paused=state.paused.processing;
  const current=selected&&state.jobs.find(j=>j.key===release);
- const busy=p.queued||p.last.stage==='Running';
+ const busy=p.last.stage==='Running'||(p.queued&&p.config.pulseFirst);
  const note=selected?'Selected for the next available slot · '+(current?nameOf(current):'Waiting for source'):
    all?'TV and movie Shorts are enabled until midnight in '+p.config.zone+'.':
    p.hold?'Choose one video in Media queue or start all eligible TV and movies for today.':
@@ -29,7 +29,9 @@ function drawPulse(){
      '<section class="panel">'+head('Review desk',link('shorts','Shorts library'))+
      '<div class="fields" id="pulseDesk"></div></section></div>'+
      '<form class="panel" id="pulseForm">'+head('Production')+'<div class="fields">'+
-     field('enabled',p.pulseOnly?'Produce one draft daily':'Make Pulse before other Shorts each day',c.enabled,'check')+
+     field('enabled','Produce one Pulse draft daily',c.enabled,'check')+
+     (p.pulseOnly?'':field('pulseFirst','Require Pulse to finish before TV and movie Shorts',c.pulseFirst,'check'))+
+     (p.pulseOnly?'':'<small>Off by default. TV and movies can start at boot. Scheduled Pulse attempts run between media jobs. A manual Pulse request takes the next slot.</small>')+
      pair(field('hour','Start hour',c.hour,'number','min="0" max="23" required'),
           field('zone','Time zone',c.zone,'text','required maxlength="64" list="pulseZones"'))+
      '<datalist id="pulseZones">'+[...new Set(['UTC',c.zone,Intl.DateTimeFormat().resolvedOptions().timeZone,'Europe/Copenhagen',...(Intl.supportedValuesOf?.('timeZone')||[])])].map(z=>'<option value="'+esc(z)+'"></option>').join('')+'</datalist>'+
@@ -74,6 +76,7 @@ function drawPulse(){
    form.onsubmit=async ev=>{
      ev.preventDefault();
      const data=values(form);
+     if(p.pulseOnly)data.pulseFirst=c.pulseFirst;
      data.feeds=p.publishers.filter((_,i)=>data['feed'+i]);
      p.publishers.forEach((_,i)=>delete data['feed'+i]);
      try{
@@ -90,7 +93,7 @@ function drawPulse(){
  const label=running?(job.online?job.stage:'Waiting for controller'):p.queued?'Queued':retrying?'Looking for a story':s.stage||'Ready to start';
  const canRun=!busy&&!p.done&&!state.paused.processing&&!$('pulseForm').dataset.dirty;
  const schedule=c.enabled?'Daily at '+String(c.hour).padStart(2,'0')+':00 '+esc(c.zone):'On demand';
- $('edition').innerHTML='<div class="pulseBanner"><div>'+icon('pulse',29)+' '+esc(c.brand)+'</div><strong>'+esc(label)+'</strong><span>'+schedule+' · Manual publishing</span></div>'+
+ $('edition').innerHTML='<div class="pulseBanner"><div>'+icon('pulse',29)+' '+esc(c.brand)+'</div><strong>'+esc(label)+'</strong><span>'+schedule+(state.settings.autopilot.enabled&&state.settings.autopilot.includePulse?' · Auto-upload':' · Manual publishing')+'</span></div>'+
    '<div class="fields"><p>'+esc(s.note||'Create a narrated tech Short with six illustrated scenes. Each draft includes links to its sources.')+'</p>'+
    (retrying?'<small>Search '+(Number(s.retry||0)+1)+' complete · '+(state.paused.processing?'Processing paused':p.nextSearch>state.now?'Next search after '+esc(new Date(p.nextSearch*1000).toLocaleTimeString()):'Next search due')+'</small>':'')+
    (s.sources?.length===1?pill('Single official source · review attribution','wait'):'')+

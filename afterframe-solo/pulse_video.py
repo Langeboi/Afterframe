@@ -115,11 +115,10 @@ def adjust_pace(chunks, beats, percent):
     import numpy as np
     speech=sum(map(len,chunks))/RATE
     padding=.14+.26*(len(chunks)-1)+.60
-    if percent==100:
-        return chunks
-    # Leave headroom for atempo's overlap windows. Never pad a short script with silence.
-    speed=min(percent/100,speech/(30.35-padding)) if percent>100 else max(percent/100,speech/(59.55-padding))
-    if (percent>100 and speed<=1) or (percent<100 and speed>=1):
+    # Fit the measured reading before rejecting an otherwise valid story.
+    # Preserve pitch and the natural pause lengths within the 90–120% range.
+    speed=max(.90,min(1.20,max(speech/(59.55-padding),min(percent/100,speech/(30.35-padding)))))
+    if abs(speed-1)<.0001:
         return chunks
     adjusted=[]
     for chunk in chunks:

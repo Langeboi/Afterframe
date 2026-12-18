@@ -51,7 +51,7 @@ class Media(unittest.TestCase):
             self.enterContext(patch.dict(worker.SETTINGS,clear=True))
 
     def test_one_manual_title_during_pulse_hold(self):
-        write(c.STATE/"pulse-settings.json",c.pulse.defaults())
+        write(c.STATE/"pulse-settings.json",dict(c.pulse.defaults(),pulseFirst=True))
         self.enterContext(patch.object(c.pulse,"EXCHANGE",c.EXCHANGE))
         movie=self.movies/"Latest (2025).mp4"
         episode=self.tv/"Show.S01E01.mp4"
@@ -100,6 +100,19 @@ class Media(unittest.TestCase):
         self.assertEqual(len({x[1] for x in result}),4)
         import json
         self.assertEqual([j["key"] for j in json.loads(d.snapshot(None).body)["jobs"]],[x[1] for x in result])
+
+    def test_restart_reuses_stable_sources_only(self):
+        src=self.tv/"Show.S01E01.mkv"
+        src.touch()
+        with patch.dict(os.environ,SETTLE_SECONDS="90"):
+            self.assertFalse(list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE)))
+            path=c.STATE/"media-index.json"
+            index=read(path)
+            index["items"][c.identity(src)]["observed"]-=100
+            write(path,index)
+            self.assertEqual(len(list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE))),1)
+            src.write_bytes(b"still copying")
+            self.assertFalse(list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE)))
 
     def test_settle_and_outage(self):
         self.movies.rmdir()

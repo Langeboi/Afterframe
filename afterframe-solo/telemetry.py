@@ -40,7 +40,7 @@ def describe(exc):
             err=exc.stderr
             info["detail"]=(err.decode(errors="replace") if isinstance(err,bytes) else str(err))[-700:]
     elif frames and Path(frames[-1].filename).name in {
-            "controller.py", "worker.py", "screening.py", "render.py", "youtube.py", "common.py"}:
+            "controller.py", "worker.py", "screening.py", "render.py", "youtube.py", "common.py", "pulse_voice.py", "pulse_video.py"}:
         if type(exc) in (ValueError, RuntimeError) and frames[-1].line.startswith("raise "):
             info["detail"] = str(exc)[:240]
     elif isinstance(exc, OSError) and exc.strerror:

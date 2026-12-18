@@ -1,6 +1,8 @@
 # Afterframe
 
-[Afterframe Pulse](PULSE.md) runs first at **01:00 Europe/Copenhagen** on new Solo installations. TV and movie Shorts normally wait for a successful daily draft. During a hold, select a video in **Media queue** or choose **Start all for today**. A missed story search retries automatically. Use **Retry Pulse** for an immediate attempt. YouTube auto-upload starts off.
+Solo starts eligible TV and movie work at boot. [Afterframe Pulse](PULSE.md) is due at **01:00 Europe/Copenhagen** by default and runs between media jobs. A missed edition leaves the media queue open. The optional **Require Pulse to finish before TV and movie Shorts** switch restores the daily hold. YouTube auto-upload starts off.
+
+[Compare three dashboard concepts](design/Afterframe-Concepts.pdf) or download the [interactive comparison](design/Afterframe.html) and open it locally. The examples use sample data.
 
 Afterframe turns TV episodes and films into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. Solo supports manual publishing and [optional YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload). Cluster starts with uploading off. No Google account is needed to test.
 

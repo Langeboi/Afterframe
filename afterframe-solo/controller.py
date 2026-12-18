@@ -360,7 +360,7 @@ def tick(seen):
             if not media_allowed(key):
                 return
             if (OUT/key).exists():
-                break
+                return True
         except Exception as exc:
             progress=t.current if t.current.get("job")==key else {}
             reason=t.failure("Media processing failed",exc,key,label=item.get("label",path.name))
@@ -371,9 +371,23 @@ def tick(seen):
 
 
 def dispatch(seen):
+    if os.getenv("PULSE_ONLY")=="1":
+        return pulse.tick(STATE,OUT)
+    if pulse.config(STATE)["pulseFirst"]:
+        pulse.tick(STATE,OUT)
+        return tick(seen)
+    # Share one GPU at episode boundaries. An explicit request takes the next
+    # slot. A scheduled attempt gets a turn after media, even with a backlog.
+    if (STATE/"pulse-request.json").is_file() and pulse.tick(STATE,OUT):
+        return
+    finished=tick(seen)
+    if (EXCHANGE/"processing.pause").exists():
+        return
+    # During the initial scan the whole library may still be settling. Don't
+    # let a catch-up edition seize the GPU before the first eligible episode.
+    if not finished and seen and time.monotonic()-min(seen.values())<int(os.getenv("SETTLE_SECONDS","90")):
+        return
     pulse.tick(STATE,OUT)
-    if os.getenv("PULSE_ONLY")!="1":
-        tick(seen)
 
 
 def purge_short(state,out,request):

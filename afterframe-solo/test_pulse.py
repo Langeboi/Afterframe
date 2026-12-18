@@ -121,6 +121,15 @@ class Pulse(unittest.TestCase):
         self.assertEqual(pulse.status(s,o)["last"]["stage"],"Skipped")
         self.assertFalse(list(o.iterdir()))
 
+    def test_speech_miss_retries_with_details(self):
+        with patch.object(news,"research",return_value=(storyboard(),PAIR)),patch.object(
+                video,"render",side_effect=ValueError("No complete Pulse reading passed speech and duration checks")):
+            pulse.tick(self.state,self.out,NOW)
+        status=pulse.status(self.state,self.out)
+        self.assertIn("ValueError",status["last"]["note"])
+        self.assertEqual(status["nextSearch"],NOW.timestamp()+300)
+        self.assertFalse(status["hold"])
+
     def test_timing_and_artwork(self):
         import numpy as np
         plan=news.validate(storyboard(),PAIR)
@@ -186,6 +195,22 @@ class Research(unittest.TestCase):
                 news.validate(plan,selected)
             with self.assertRaises(news.Skip):
                 news.research(dict(settings,briefs=False),[])
+
+    def test_brief_has_three_distinct_citations_even_with_first_choice(self):
+        item=dict(name="Google",title="Google released a computer",text=ARTICLE,
+                  url="https://blog.google/story",ts=NOW.timestamp(),brief=True)
+        choices=news.citation_choices([item],{n:(1,text) for n,text in enumerate("AAABCDDA")})
+        self.assertEqual(len({"AAABCDDA"[ids[0]] for ids in choices.values()}),3)
+
+    def test_concise_retry_still_requires_audit(self):
+        items=[dict(x,text=x["text"]*8) for x in PAIR]
+        settings=dict(pulse.defaults(),model="local",retry=2)
+        with patch.object(news,"collect",return_value=[items]),patch.object(news,"load_model"),patch.object(
+                news,"ollama"),patch.object(news,"ask",side_effect=[writer_output(items),dict(
+                    same_event=True,all_supported=False,no_contradictions=True)]) as writer:
+            with self.assertRaisesRegex(news.Skip,"lacks support"):
+                news.research(settings,[])
+            self.assertEqual(writer.call_count,2)
 
     def test_matching_product_and_cve_go_to_full_audit(self):
         for titles in [("Try the new Google Finance app on iOS","Google Finance lands on iPhone with a dedicated iOS app"),
@@ -416,6 +441,7 @@ class DailyQueue(unittest.TestCase):
         self.s,self.o,self.jobs=[self.root/x for x in ("state","out","jobs")]
         for d in (self.s,self.o,self.jobs):
             d.mkdir()
+        write(self.s/"pulse-settings.json",dict(pulse.defaults(),pulseFirst=True))
         self.now=NOW.replace(day=2,hour=23,minute=59)
         self.enterContext(patch.dict(os.environ,PULSE_ONLY="0"))
         self.enterContext(patch.multiple(controller,STATE=self.s,OUT=self.o,EXCHANGE=self.jobs))
@@ -429,6 +455,32 @@ class DailyQueue(unittest.TestCase):
             (folder/"pulse.mp4").write_bytes(b"video")
             return 42,[[0,1,"Hello"]]
         self.enterContext(patch.object(video,"render",side_effect=mock))
+
+    def test_media_first_on_upgrade_and_after_missed_edition(self):
+        import time
+        old=pulse.defaults()
+        del old["pulseFirst"]
+        write(self.s/"pulse-settings.json",old)
+        self.now=NOW
+        self.assertFalse(pulse.config(self.s)["pulseFirst"])
+        self.assertFalse(pulse.hold_reason(self.s,self.o))
+        self.research.side_effect=news.Skip("Missing evidence")
+        calls=[]
+        self.queue.side_effect=lambda *a: calls.append("media") or []
+        seen={"source":time.monotonic()}
+        with patch.dict("os.environ",SETTLE_SECONDS="90"):
+            self.c.dispatch(seen)
+            self.research.assert_not_called()
+            seen["source"]-=100
+            self.c.dispatch(seen)
+            self.research.assert_called_once()
+            self.assertFalse(pulse.hold_reason(self.s,self.o))
+            self.c.dispatch(seen)
+            self.assertEqual(len(calls),3)
+            pulse.request(self.s,self.o)
+            self.c.dispatch(seen)
+            self.assertEqual(len(calls),3)
+            self.assertEqual(self.research.call_count,2)
 
     def test_daily_gate_and_restart(self):
         self.c.dispatch({})
@@ -539,7 +591,7 @@ class DailyQueue(unittest.TestCase):
     def test_time_zones(self):
         with self.assertRaises(preferences.Invalid):
             pulse.validate(dict(pulse.defaults(),zone="../UTC"))
-        cfg=dict(pulse.defaults(),zone="America/New_York")
+        cfg=dict(pulse.defaults(),zone="America/New_York",pulseFirst=True)
         write(self.s/"pulse-settings.json",cfg)
         # 01:00 occurs twice on November 1, 2026.
         for hour in (5,6):
@@ -649,6 +701,19 @@ class Cinematic(unittest.TestCase):
         near_min=[tone[:int(4.7*video.RATE)]]*6
         slowed=video.adjust_pace(near_min,beats,120)
         self.assertGreaterEqual(sum(map(len,slowed))/video.RATE+2.04,30)
+
+    def test_short_reading_can_be_retimed_before_rejection(self):
+        import pulse_voice as voice
+        import numpy as np
+        rows=[[dict(duration=4.4,score=4,speed=1)]]*6
+        with self.assertRaises(ValueError):
+            voice.select(rows)
+        self.assertEqual(len(voice.select(rows,allow_adjust=True)),6)
+        chunk=np.sin(np.arange(int(4.4*video.RATE))*.12).astype("float32")
+        clips=video.adjust_pace([chunk]*6,storyboard()["beats"],108)
+        self.assertGreaterEqual(sum(map(len,clips))/video.RATE+2.04,30)
+        with self.assertRaises(ValueError):
+            voice.select([[dict(duration=2,score=4,speed=1)]]*6,allow_adjust=True)
 
     def test_shot_choices(self):
         import pulse_motion as motion
