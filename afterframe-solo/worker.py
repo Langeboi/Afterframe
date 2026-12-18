@@ -86,7 +86,7 @@ Infer a genre from the scene. When uncertain use Entertainment. Add up to four r
 """
     prompt+=accents.PROMPT
     payload = {"model": PROFILE.get("llm") or os.getenv("LLM_MODEL", "qwen2.5:7b"), "format": PICKS,
-               "stream": False, "options": {"temperature": 0.2, "num_ctx": 6144, "num_predict": 650, "num_thread": PROFILE.get("threads", 2)},
+               "stream": False, "options": {"temperature": 0.2, "num_ctx": 6144, "num_predict": 800, "num_thread": PROFILE.get("threads", 2)},
                "prompt": prompt + json.dumps({"lines": dict(enumerate(rows)),
                              "extended_ids":list(extended),"intervals_inclusive": dict(enumerate(candidates))}, ensure_ascii=False, separators=(",",":"))}
     if os.getenv("CPU_ONLY")=="1":
@@ -424,5 +424,6 @@ def analyze(job,admitted=None,source=None):
     plan=rank(words,request["duration"],request.get("kind"),admitted,source)
     if not plan:
         return False
+    accents.enrich(plan,words,source,request)
     write(job/"plan.json",plan)
     t.finished("Edit plan ready",clips=len(plan))

@@ -62,6 +62,65 @@ class Finishing(unittest.TestCase):
                 self.assertIn("34.033s",report["detail"])
                 self.assertEqual(report["audio_s"],34.7)
 
+    def test_show_and_location_context(self):
+        clip=scene("Sydney needs the recipe in Sydney.")
+        accents.enrich([clip],clip["words"],None,dict(label="The Bear S01E01"))
+        self.assertEqual(accents.highlights(clip),{0:"person",3:"object",5:"place"})
+        self.assertEqual(accents.highlights(scene("We flew to Sydney.")),{3:"place"})
+        self.assertEqual(accents.highlights(scene("GRISSOM FOUND A DNA SAMPLE IN LAS VEGAS.")),
+                         {0:"person",3:"object",4:"object",6:"place",7:"place"})
+        self.assertEqual(accents.highlights(scene("I will watch you drive.")),{})
+
+    def test_episode_metadata_and_recurring_props(self):
+        import worker
+        from common import read,write
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            season=root/"Season 2"
+            season.mkdir()
+            source=season/"Show.S02E03.mkv"
+            (root/"tvshow.nfo").write_text("<tvshow><actor><name>Performer</name>"
+                "<role>Detective Zora Vale</role></actor></tvshow>")
+            source.with_suffix(".nfo").write_text("<episodedetails><title>The Pendulum</title>"
+                "<tag>Firefly</tag></episodedetails>")
+            clip=scene("ZORA checked the pendulum. The firefly was gone.")
+            prop=scene("Never touch the metronome again.")
+            transcript=scene("The metronome broke. Fix my metronome.")["words"]+prop["words"]+clip["words"]
+            write(root/"request.json",dict(kind="tv",duration=120))
+            write(root/"words.json",transcript)
+            with patch.object(worker,"rank",return_value=[clip,prop]):
+                worker.analyze(root,source=source)
+            clip,prop=read(root/"plan.json")
+            self.assertEqual(clip["episodeAccents"],{"zora":"person","pendulum":"story","firefly":"story"})
+            self.assertEqual(accents.highlights(clip),{0:"person",3:"story",5:"story"})
+            self.assertEqual(accents.highlights(prop),{3:"story"})
+            self.assertNotIn("Performer",(root/"plan.json").read_text())
+
+    def test_invalid_sidecar_and_unspoken_terms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"movie.nfo").write_text('<!DOCTYPE movie [<!ENTITY x "untrusted">]><movie>&x;</movie>')
+            clip=scene("We checked the heliostat.")
+            clip["tags"]=["heliostat","not spoken","the"]
+            accents.enrich([clip],clip["words"],root/"film.mkv",dict(kind="movie"))
+            self.assertEqual(clip["episodeAccents"],{"heliostat":"story"})
+            self.assertEqual(accents.highlights(clip),{3:"story"})
+
+    def test_model_callback_and_density(self):
+        clip=scene("The lights go out twice.")
+        clip["title"]="Why do the lights go out twice?"
+        clip["accents"]=[dict(term="absent",kind="object")]*7+[dict(term="lights go out twice",kind="story")]
+        marks=accents.highlights(clip)
+        self.assertEqual(marks,{i:"story" for i in range(1,5)})
+        for script in [focus.overlay(clip,render.HEADER,render.stamp,render.headline),render.overlay(clip,"TV",1)]:
+            for style in ("Head","Voice"):
+                lines=[line for line in script.splitlines() if ","+style+"," in line]
+                self.assertIn(accents.COLORS["story"]," ".join(lines))
+        dense=scene("gun passport knife letter envelope badge pistol")
+        dense["accents"]=[dict(term="badge",kind="object")]
+        self.assertEqual(len(accents.highlights(dense)),3)
+        self.assertIn(5,accents.highlights(dense))
+
     def test_end_does_not_move_with_caption_correction(self):
         clip=scene("Last word.")
         clip["words"][-1][1]=2.9
