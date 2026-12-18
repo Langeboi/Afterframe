@@ -163,17 +163,18 @@ function syncInfo(s){
  const parts=[label[s.status]||'Review captions'];
  if(s.coverage!=null)parts.push(s.matched+'/'+s.count+' words matched ('+s.coverage+'%)');
  if(s.shift_ms!=null)parts.push('Largest shift '+s.shift_ms+' ms');
+ if(s.partial)parts.push(s.partial+' words corrected in matched passages');
  if(s.refined!=null)parts.push(s.refined+' words cross-checked');
  if(s.lead_ms!=null)parts.push('Caption lead '+s.lead_ms+' ms');
  if(s.audio_verified)parts.push('Final audio checked');
  if(s.reason)parts.push(s.reason);
- return '<small class="syncNote '+(['aligned','checked'].includes(s.status)?'':'warnSync')+'">'+esc(parts.join(' · '))+'</small>';
+ return '<small class="syncNote '+(['aligned','checked'].includes(s.status)&&!s.partial?'':'warnSync')+'">'+esc(parts.join(' · '))+'</small>';
 }
 function editInfo(c){
  const e=c.edit;
  if(!e)return '';
  const jump=(label,n)=>'<button type="button" data-seek="'+Number(n)+'">'+label+' · '+secondsLabel(n)+'</button>';
- const filters=[...(e.bleeps||[]).map(([a])=>jump('Bleep',a)),...(e.monochrome||[]).map(([a])=>jump('B&W',a))];
+ const filters=(e.bleeps||[]).map(([a])=>jump('Bleep',a));
  return '<div class="editBeats">'+jump('Opening',0)+jump(e.arc?'Setback':'Turn',e.turn)+jump(e.arc?'Payoff':'Closing line',e.payoff)+'</div>'+
  (filters.length?'<div class="editBeats">'+filters.join('')+'</div>':'')+
  '<small class="syncNote">'+esc((e.editor==='rules'?'Dialogue rules':'Local model')+

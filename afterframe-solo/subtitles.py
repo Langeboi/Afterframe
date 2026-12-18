@@ -82,6 +82,8 @@ def words(srt,duration):
             continue
         text=html.unescape(block[m.end():])
         text=re.sub(r"<[^>]*>|\{[^}]*\}|\[[^\]]*\]|[♪♫]"," ",text)
+        # Keep a speaker change attached to its word, without adding a timed token.
+        text=re.sub(r"(?m)^[ \t]*[-–—][ \t]*(?=\S)", "—",text)
         tokens=[x for x in clean(text,600).split() if x not in ("-","–","—")]
         if not tokens or len(tokens)>max(12,(b-a)*10):
             continue

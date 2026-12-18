@@ -580,7 +580,7 @@ class DailyQueue(unittest.TestCase):
         def draw(source,path,clip,series,index):
             calls.append(index)
             path.write_bytes(b"video")
-        with patch.object(c.screening,"scan",return_value=[]),patch.object(c,"render",side_effect=draw),patch.object(c,"identity",return_value=key),patch.object(
+        with patch.object(c,"render",side_effect=draw),patch.object(c,"identity",return_value=key),patch.object(
                 c,"thumbnail"),patch.dict(c.worker.SETTINGS,clear=True):
             write(job/"runtime.json",dict(seconds=127,since=1))
             checks=iter([True,True,False])

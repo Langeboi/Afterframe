@@ -6,6 +6,7 @@ from starlette.responses import StreamingResponse
 from starlette.background import BackgroundTask
 from common import read
 from preferences import CATEGORIES
+from focus import phrases
 
 
 def stamp(seconds):
@@ -18,14 +19,9 @@ def subtitles(clip):
     words=clip["words"]
     start=clip["start"]
     cues=[]
-    i=0
-    while i<len(words):
-        j=i+1
-        while j<len(words) and j-i<6 and words[j][0]-words[j-1][1]<0.48:
-            j+=1
+    for i,j in phrases(words,clip.get("max_chars",30)):
         text=" ".join(w[2] for w in words[i:j]).replace("\n"," ")
         cues.append(f"{len(cues)+1}\n{stamp(words[i][0]-start)} --> {stamp(words[j-1][1]-start)}\n{text}\n\n")
-        i=j
     return "".join(cues)
 
 

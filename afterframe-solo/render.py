@@ -243,9 +243,6 @@ def render(source, dest, clip, series, index):
             audio=f"aresample=48000,asetnsamples=n=1600:p=0,aselect='{keep}',asetpts=N/SR/TB,"
         # Extend only the last clean picture, before burning text. Never freeze the captions.
         tail=f"trim=duration={length},"
-        if clip.get("monochrome"):
-            active="+".join(f"between(t,{a},{b})" for a,b in clip["monochrome"])
-            tail+=f"hue=s=0:enable='{active}',"
         if duration>length:
             tail+=f"tpad=stop_mode=clone:stop_duration={duration-length+.04},"
         filters=filters.replace("ass=cue.ass",tail+"eq=contrast=1.045:saturation=1.09,ass=cue.ass")

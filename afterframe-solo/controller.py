@@ -274,11 +274,6 @@ def produce(source,key,item,admitted,job,final,started):
                 c["audio"]=0  # The assembled intermediate contains only English.
             c["_source"]=c.copy()
             tighten(working,c,settings["minimum"])
-            if settings["blood"]:
-                t.clip_progress(3,"Checking frames for blood")
-                ranges=screening.scan(working,c["_source"],settings["pull"])
-                c["monochrome"]=screening.edited_ranges(ranges,c.get("cuts",[]))
-                t.event("Blood scan complete",clip=index,monochrome=c["monochrome"])
             t.clip_progress(4,"Framing shots")
             encode_clip(working,staging/name,c,series,index)
             t.clip_progress(62,"Checking speech")
@@ -300,15 +295,12 @@ def produce(source,key,item,admitted,job,final,started):
                     verify_output(probe(staging/name),c["_output_length"])
                 timed=screening.masked_words(timed)
                 t.event("Language filter complete",clip=index,bleeps=spans)
-            if c.get("edit"):
-                if settings["profanity"]:
+                if c.get("edit"):
                     c["edit"]["bleeps"]=spans
-                if settings["blood"]:
-                    c["edit"]["monochrome"]=c["monochrome"]
         if c["captions"]:
             sync["lead_ms"]=c["captionLead"]
-        t.event("Caption timing checked",clip=index,level="info" if sync["status"] in ("aligned","checked") else "warn",**sync)
-        captions.append(dict(start=c["start"],words=timed))
+        t.event("Caption timing checked",clip=index,level="info" if sync["status"] in ("aligned","checked") and not sync.get("partial") else "warn",**sync)
+        captions.append(dict(start=c["start"],words=timed,max_chars=20 if c["style"]=="poster" else 30))
         t.clip_progress(99,"Saving Short")
         render_s=round(time.monotonic()-rendering,2)
         thumbnail(staging/name, key, index, 3)

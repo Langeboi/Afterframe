@@ -116,6 +116,15 @@ class Media(unittest.TestCase):
             with self.assertRaises(OSError):
                 media.discover(c.INBOX,strict=True)
 
+    def test_subtitle_speaker_breaks_survive_reuse(self):
+        import focus
+        srt="1\n00:00:00,000 --> 00:00:01,100\n- Look here\n- It's gone\n\n"+lines()
+        # The sample starts at zero as well, so move the exchange into its own slot.
+        srt=srt.replace("00:00:00,000 --> 00:00:03,990","00:00:01,200 --> 00:00:03,990")
+        words=subtitles.words(srt,45)[:4]
+        self.assertEqual([w[2] for w in words],["—Look","here","—It's","gone"])
+        self.assertEqual(list(focus.phrases(words)),[(0,2),(2,4)])
+
     def test_filter_and_language(self):
         source=self.tv/"Example.S01E01.mp4"
         source.touch()
@@ -210,7 +219,7 @@ class Media(unittest.TestCase):
             self.assertEqual(clip["audio"],1)
             path.write_bytes(b"english")
         with patch.object(c,"probe",return_value=data),patch.object(worker,"analyze",side_effect=new_plan), \
-             patch.object(c.screening,"scan",return_value=[]),patch.object(c,"render",side_effect=encode), \
+             patch.object(c,"render",side_effect=encode), \
              patch.object(c,"thumbnail"),patch.object(c.caption_sync,"review",return_value=([[0,.25,"Hello"]],dict(status="checked"))):
             c.process(src,key)
         self.assertEqual([x.name for x in (c.OUT/key).glob("*.mp4")],["01-English.mp4"])

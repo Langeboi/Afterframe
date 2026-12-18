@@ -178,7 +178,7 @@ class Finishing(unittest.TestCase):
             green=np.frombuffer(letters,np.uint8).reshape((-1,32,150,3))[:,:,:,1]
             for row in (green[:,:16],green[:,16:]):
                 first=np.flatnonzero((row>150).sum(axis=(1,2))>20)[0]
-                self.assertEqual(first,round((2.04-.09)*30))
+                self.assertEqual(first,round((2.04-.16)*30))
             self.assertEqual(len(frames),126*3)
             self.assertTrue(65<frames[107*3]<180)
             self.assertLess(max(frames[90*3+2::3]),30)
@@ -206,14 +206,14 @@ class Finishing(unittest.TestCase):
             self.assertTrue(65<rgb[139,0]<180)
             self.assertLess(rgb[-1].max(),12)
             self.assertLess(rgb[120:,2].max(),30)
-            # First readable gold letters should appear three frames before the 2s tone.
+            # First readable gold letters should appear five frames before the 2s tone.
             letters=subprocess.check_output(render.FF+["-i",str(out),"-vf",
                 "crop=600:150:210:1200,scale=150:38,format=rgb24","-f","rawvideo","pipe:1"])
             green=np.frombuffer(letters,np.uint8).reshape((-1,38,150,3))[:,:,:,1]
             first=np.flatnonzero((green>150).sum(axis=(1,2))>10)[0]
             samples=caption_sync.samples(out)
             onset=np.flatnonzero(abs(samples)>.07)[0]/16000
-            self.assertAlmostEqual(onset-first/30,.09,delta=.035)
+            self.assertAlmostEqual(onset-first/30,.16,delta=.035)
             self.assertGreater(np.std(samples[3*16000:4*16000]),.04)
             self.assertLess(np.std(samples[67000:72000]),.025)
             self.assertLess(np.std(samples[-1600:]),.002)

@@ -7,7 +7,7 @@ import time
 from common import clean
 import telemetry
 import accents
-from caption_sync import display_words
+from caption_sync import display_words, sentence_end
 
 FPS = 10
 WINDOW = 1080/1200
@@ -210,35 +210,94 @@ def caption_face(clip,i,j):
 
 
 BREAKS = (".","!","?",",",":","…")
-JOIN = {"a","an","as","at","by","for","in","my","of","on","the","to","your"}
+# Score a break between two words for both cue boundaries and line wrapping.
+JOIN = set("""a an the this these those my your his her our their its some any every each no
+              to for from with without about at by into of on in through as than
+              and or but so if because when while before after until unless who which that
+              how where what why whether whose not never very really too just still only
+              whole little big single other first last new old same next""".split())
+AUX = set("""am is are was were do did does can could should would will might must have has had
+             can't don't didn't couldn't wouldn't shouldn't won't isn't wasn't aren't""".split())
+CLAUSE = set("but because when while before after unless until if who which where how why".split())
+
+
+def boundary(left,right):
+    a,b=accents.token(left),accents.token(right)
+    if left.rstrip(" \"'”’)]").endswith((",",":",";","—","–")):
+        return -3
+    if left.endswith(".") and not sentence_end(left):
+        return 12
+    if (a,b) in accents.FIXED or (a in accents.NAMES and b in accents.NAMES):
+        return 10
+    if a in {"a","an","the","my","our","his","her","your","their"}:
+        return 9
+    if a in JOIN or a.endswith("'s"):
+        return 5
+    if b in {"me","him","us","them","it"}:
+        return 3
+    if a in AUX or a in {"i","we","he","she","they","you","i'm","i've","there"}:
+        return 3
+    if b in CLAUSE:
+        return -1.6
+    if b in {"and","or","to","from","with","in","on","at","about","for","out"}:
+        return -1
+    return 0
 
 
 def phrases(words, max_chars=30):
-    """Choose readable groups without leaving a one-word flash at the next break."""
-    cost = [0.] * (len(words)+1)
-    stop = {}
-    for i in reversed(range(len(words))):
-        choices = []
-        for j in range(i+1,min(len(words),i+6)+1):
-            width = len(" ".join(w[2] for w in words[i:j]))
-            span = words[j-1][1]-words[i][0]
-            if j>i+1 and (width>max_chars or span>2.05 or words[j-1][0]-words[j-2][1]>.36):
+    """Balance whole thoughts, pauses and reading time across the entire clip."""
+    size=len(words)
+    cost=[0.]*(size+1)
+    stop={}
+    # A full stop or a clear pause always ends a cue. Shorter pauses and
+    # clause breaks are good places to turn the page if the line needs it.
+    weights=[0.]*(size+1)
+    hard={size}
+    for j in range(1,size):
+        last,following=words[j-1],words[j]
+        gap=following[0]-last[1]
+        if sentence_end(last[2]) or gap>.36 or following[2].startswith(("—","–")):
+            hard.add(j)
+        else:
+            weights[j]=boundary(last[2],following[2])-min(3,max(0,gap-.08)*12)
+    for i in reversed(range(size)):
+        choices=[]
+        for j in range(i+1,min(size,i+6)+1):
+            width=len(" ".join(w[2] for w in words[i:j]))
+            span=words[j-1][1]-words[i][0]
+            if j>i+1 and (width>max_chars or span>2.25):
                 break
-            last = words[j-1][2]
-            penalty = 1 + .15*abs(4-(j-i)) + max(0,.72-span)*4
-            if j<len(words):
-                if last.casefold() in JOIN:
-                    penalty += 1.2
-                if last.endswith(BREAKS):
-                    penalty -= .7
+            penalty=3+.22*abs(4-(j-i))+max(0,.68-span)*5
+            if j==i+1:
+                penalty+=4
+            if j not in hard:
+                penalty+=weights[j]
+            # Avoid tacking the first word of the next clause onto this card.
+            penalty+=sum(max(0,-weights[k]-1) for k in range(i+1,j))
             choices.append((penalty+cost[j],j))
-            if last.endswith((".","!","?","…")):
+            if j in hard:
                 break
-        cost[i],stop[i] = min(choices)
-    i = 0
-    while i<len(words):
+        cost[i],stop[i]=min(choices)
+    i=0
+    while i<size:
         yield i,stop[i]
-        i = stop[i]
+        i=stop[i]
+
+
+def row_split(tokens):
+    if len(tokens)<2 or (len(" ".join(tokens))<=15 and len(tokens)<5):
+        return len(tokens)
+    def score(k):
+        left,right=" ".join(tokens[:k])," ".join(tokens[k:])
+        balance=abs(len(left)-len(right)-2)
+        return (balance + 2.5*boundary(tokens[k-1],tokens[k])
+                + 4*max(0,max(len(left),len(right))-19)
+                + 6*(len(tokens)>=4 and k in (1,len(tokens)-1)))
+    split=min(range(1,len(tokens)),key=score)
+    # A compact single row is easier to read than a dangling article or lone word.
+    if len(" ".join(tokens))<=20 and (score(split)>12 or min(split,len(tokens)-split)==1):
+        return len(tokens)
+    return split
 
 
 def caption_windows(clip, max_chars=30):
@@ -246,10 +305,19 @@ def caption_windows(clip, max_chars=30):
         return
     offset = clip["start"]
     words = clip["words"]
-    visible = display_words(words,offset,clip.get("captionLead",90))
-    for i,j in phrases(words,max_chars):
-        begin = visible[i][0]
-        limit = visible[j][0] if j<len(words) else clip["end"]
+    visible = display_words(words,offset,clip.get("captionLead",160))
+    groups=list(phrases(words,max_chars))
+    # Clamping a lead at the very start can collapse two quick lines to frame zero.
+    # Give the first line the space before the next spoken onset in that case.
+    starts=[]
+    for i,j in groups:
+        begin=visible[i][0]
+        if starts:
+            begin=max(begin,min(words[i][0],starts[-1]+.20))
+        starts.append(begin)
+    for k,(i,j) in enumerate(groups):
+        begin=starts[k]
+        limit=starts[k+1] if k+1<len(starts) else clip["end"]
         finish = min(limit,clip["end"],words[j-1][1]+.38)
         yield i,j,begin-offset,finish-offset
 
@@ -291,11 +359,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
         y = 1272 if lower else (1060 if tight else 1120)
         face,slant,kind = caption_face(clip,i,j)
         # Both rows enter together on the first word, even during rapid dialogue.
-        split = len(tokens)
-        if len(" ".join(tokens))>15 or len(tokens)>=5:
-            split = min(range(1,len(tokens)),default=1,key=lambda k:
-                        abs(len(" ".join(tokens[:k]))-len(" ".join(tokens[k:]))-3)
-                        + (6 if tokens[k-1].casefold() in JOIN else 0))
+        split = row_split(tokens)
         rows = [(0,split,y if split==len(tokens) else y-34,False)]
         if split < len(tokens):
             rows.append((split,len(tokens),y+32,True))

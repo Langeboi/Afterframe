@@ -136,6 +136,20 @@ class SyncTests(unittest.TestCase):
             self.assertIs(result,self.words)
             self.assertEqual(report["status"],"review")
 
+    def test_recover_one_good_passage_without_moving_different_dialogue(self):
+        words=[[12.45+i*.25,12.65+i*.25,w] for i,w in enumerate(
+            "Meet me at the station. No that was never the plan.".split())]
+        heard=[[a-12.32,b-12.32,t,.95] for a,b,t in words[:5]]
+        unchanged,report=sync.align(words,heard,12,16)
+        self.assertEqual(report["status"],"review")
+        fixed,details=sync.repair_runs(unchanged,heard,12,16,report)
+        self.assertEqual(details["partial"],5)
+        self.assertEqual(details["status"],"aligned")
+        self.assertAlmostEqual(fixed[0][0],12.13)
+        self.assertEqual(fixed[5:],words[5:])
+        heard[2][3]=.1
+        self.assertIs(sync.repair_runs(words,heard,12,16,report)[0],words)
+
     def test_timeout_keeps_queue_moving(self):
         with patch("caption_sync.subprocess.run",side_effect=subprocess.TimeoutExpired("speech",105)):
             result,report=sync.review(None,self.words,12,15)

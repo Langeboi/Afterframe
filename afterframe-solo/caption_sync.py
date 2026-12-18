@@ -12,6 +12,15 @@ import time
 import telemetry
 
 
+def sentence_end(text):
+    """Recognize dialogue punctuation even inside quotes. Keep titles with names."""
+    text=text.rstrip(" \t\"”’')]}»")
+    if not text.endswith((".", "!", "?", "。", "！", "？", "…")):
+        return False
+    last=text.split()[-1].lstrip('"“‘(').casefold()
+    return last not in {"dr.","mr.","mrs.","ms.","prof.","lt.","sgt.","capt.","det.","st.","e.g.","i.e."}
+
+
 def display_words(words,start=0,lead_ms=90):
     """Advance the visible words only. Preserve speech timings for audio, cuts and SRT."""
     result=[]
@@ -24,10 +33,12 @@ def display_words(words,start=0,lead_ms=90):
     return result
 
 
+def tokens(rows):
+    return [re.sub(r"[\W_]", "", w[2].casefold()) for w in rows]
+
+
 def align(words, heard, start, end):
     """Match runs of words in order. Never move a word onto an isolated sound-alike."""
-    def tokens(rows):
-        return [re.sub(r"[\W_]", "", w[2].casefold()) for w in rows]
     original, spoken=tokens(words),tokens(heard)
     anchors={}
     for i,j,n in SequenceMatcher(None,original,spoken,autojunk=False).get_matching_blocks():
@@ -88,6 +99,39 @@ def align(words, heard, start, end):
         return words,dict(report,reason="Uncertain timing between matches")
     report.update(shift_ms=round(peak*1000),status="aligned" if peak>=.033 else "checked")
     return (result if report["status"]=="aligned" else words),report
+
+
+def repair_runs(words,heard,start,end,report):
+    """Recover confident dialogue islands when the whole-clip alignment is unsafe."""
+    result=list(words)
+    original=tokens(words)
+    corrected=0
+    spoken=tokens(heard)
+    for k,(a,b,_,p) in enumerate(heard):
+        if not spoken[k] or p<.55 or not .03<=b-a<=1.8:
+            spoken[k]=None  # A weak match should not discard good matches on either side.
+    for i,j,n in SequenceMatcher(None,original,spoken,autojunk=False).get_matching_blocks():
+        if n<4 or len(set(original[i:i+n]))<3:
+            continue
+        chunk=heard[j:j+n]
+        candidate=[[round(start+a,4),round(start+b,4),words[i+k][2]]
+                   for k,(a,b,_,_) in enumerate(chunk)]
+        shifts=[w[0]-words[i+k][0] for k,w in enumerate(candidate)]
+        if (max(map(abs,shifts))>.85 or max(shifts)-min(shifts)>.55
+                or any(x[1]>y[0] for x,y in zip(candidate,candidate[1:]))):
+            continue
+        # Do not move unrelated words or push a caption across a neighbor.
+        if (candidate[0][0]<(result[i-1][1] if i else start)
+                or candidate[-1][1]>(words[i+n][0] if i+n<len(words) else end)):
+            continue
+        if max(map(abs,shifts))>=.033:
+            result[i:i+n]=candidate
+            corrected+=n
+    if not corrected:
+        return words,report
+    peak=max(abs(a[0]-b[0]) for a,b in zip(result,words))
+    return result,dict(report,status="aligned",partial=corrected,shift_ms=round(peak*1000),
+                       reason="Partial timing correction. Review the remaining dialogue.")
 
 
 def samples(path):
@@ -161,6 +205,8 @@ def recognize(path,model,pull,pulse,words,start,end):
     if not pulse:
         import screening
         report["heard_profanity"]=[[a,b] for a,b,text,p in heard if p>=.45 and screening.SWEAR.search(text)]
+        if report["status"]=="review":
+            return repair_runs(words,heard,start,end,report)
     if report["status"] in ("aligned","checked"):
         local=[[a-start,b-start,text] for a,b,text in aligned]
         try:

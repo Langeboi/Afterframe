@@ -137,8 +137,6 @@ def failure(message, exc, job=None, **context):
         info["hint"]="Check the source mount and verify the file has readable audio and video."
     elif isinstance(exc, OutputCheckError):
         info["hint"]="Retry video keeps verified Shorts. If it repeats, download diagnostics from Activity logs."
-    elif info.get("phase")=="Checking frames for blood":
-        info["hint"]="Check CLIP model downloads, storage and video decoding. Review the blood filter in Editing."
     elif info.get("stage")=="Rendering":
         info["hint"]="Check storage and encoder errors. Retry reuses verified Shorts."
     event(message, job, "error", **info)

@@ -15,18 +15,15 @@ import telemetry as t
 import story_arc
 import accents
 import short_metadata
+from caption_sync import sentence_end as terminal
 
 SETTINGS = {}
-
-
-def terminal(text):
-    return text.rstrip(' "”’\'').endswith((".", "!", "?", "。", "！", "？"))
 
 
 def resolution(row, following):
     """Only close a scene on a statement or exclamation, never a dangling question."""
     text=row[2].rstrip(' "”’\'')
-    if not terminal(text) or text.endswith(("?", "？", "...")):
+    if not terminal(text) or text.endswith(("?", "？", "...", "…")):
         return None
     gap=following[0]-row[1] if following else 1
     if gap < 0:
@@ -39,7 +36,7 @@ def sentences(words):
     first = 0
     for i, (start, end, text) in enumerate(words):
         if (i == len(words)-1 or words[i+1][0]-end > 0.65
-                or terminal(text)):
+                or terminal(text) or words[i+1][2].startswith(("—","–"))):
             rows.append((words[first][0], end, " ".join(w[2] for w in words[first:i+1])))
             first = i+1
     return rows

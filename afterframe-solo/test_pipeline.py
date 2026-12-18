@@ -70,7 +70,7 @@ class Pipeline(unittest.TestCase):
                     samples=caption_sync.samples(path/"speech.flac")
                     self.assertEqual(np.argmax(abs(np.fft.rfft(samples[:16000]))),600)
                     write(path/"words.json",dialogue())
-                with patch("screening.classifier",return_value=lambda frame:False),patch.dict(worker.PROFILE,device="cpu",speech="tiny",encoder="x264"), patch.object(
+                with patch.dict(worker.PROFILE,device="cpu",speech="tiny",encoder="x264"), patch.object(
                         worker,"run_speech",side_effect=simulate_speech),patch.dict(os.environ,RANKING="lightweight"):
                     controller.process(source, key)
                     controller.process(source, key)

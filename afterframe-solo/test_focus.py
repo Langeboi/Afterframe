@@ -78,6 +78,33 @@ if __name__=="__main__":
 
 
 class FastDialogue(unittest.TestCase):
+    def test_clause_boundaries_and_export_agree(self):
+        import delivery
+        text="who built the clock, are you sure that was his name?"
+        words=[[i*.2,i*.2+.18,w] for i,w in enumerate(text.split())]
+        spans=list(focus.phrases(words))
+        lines=[" ".join(w[2] for w in words[i:j]) for i,j in spans]
+        self.assertEqual(lines,["who built the clock,","are you sure","that was his name?"])
+        exported=delivery.subtitles(dict(start=0,words=words))
+        self.assertEqual(exported.splitlines()[2::4],lines)
+        self.assertEqual(focus.row_split(["WHO","BUILT","THE","CLOCK,"]),2)
+
+    def test_punctuation_and_titles(self):
+        import worker
+        text='Ask Dr. Bailey. “Where is it?” Check New York City.'
+        words=[[i*.2,i*.2+.18,w] for i,w in enumerate(text.split())]
+        self.assertEqual([x[2] for x in worker.sentences(words)],["Ask Dr. Bailey.","“Where is it?”","Check New York City."])
+        self.assertEqual(list(focus.phrases(words)),[(0,3),(3,6),(6,10)])
+        self.assertNotEqual(focus.row_split(["CHECK","NEW","YORK","CITY."]),2)
+        self.assertNotEqual(focus.row_split(["INSIDE","THE","WHOLE","PLACE"]),2)
+
+    def test_early_lead_does_not_hide_first_reply(self):
+        clip=dict(start=3,end=4,words=[[3,3.10,"No!"],[3.12,3.35,"Go!"]])
+        first,last=focus.caption_windows(clip)
+        self.assertGreater(first[3],first[2])
+        self.assertEqual(first[3],last[2])
+        self.assertLessEqual(last[2],.121)
+
     def test_rapid_phrases_do_not_overlap_or_leave_single_word_tail(self):
         words=[[i*.14,i*.14+.12,w] for i,w in enumerate("we need to get out of here".split())]
         clip=dict(start=0,end=2,words=words)
