@@ -20,7 +20,7 @@ function field(name,label,value,kind='text',extra=''){
  if(typeof kind==='object'){
     const pairs=Array.isArray(kind)?kind.map(x=>[x,x==='auto'?'Automatic':x]):Object.entries(kind);
     control='<select '+attrs+'>'+pairs.map(([v,text])=>'<option value="'+esc(v)+'"'+(v===value?' selected':'')+'>'+esc(text)+'</option>').join('')+'</select>';
- }else if(kind==='textarea')control='<textarea rows="4" '+attrs+'>'+esc(value)+'</textarea>';
+ }else if(kind==='textarea')control='<textarea rows="'+(name==='description'?8:4)+'" '+attrs+'>'+esc(value)+'</textarea>';
  else control='<input type="'+kind+'" '+attrs+' value="'+esc(value)+'">';
  return '<label class="field">'+label+control+'</label>';
 }

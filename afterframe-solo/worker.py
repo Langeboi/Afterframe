@@ -14,6 +14,7 @@ from resources import PROFILE
 import telemetry as t
 import story_arc
 import accents
+import short_metadata
 
 SETTINGS = {}
 
@@ -346,7 +347,35 @@ def ollama_ready():
         return json.load(response).get("status")=="success"
 
 
-def rank(words,duration,kind=None,admitted=None,source=None):
+def write_metadata(plan,words,source,request,admitted,model):
+    if not plan:
+        return plan
+    accents.enrich(plan,words,source,request)
+    previous=set()
+    for n,clip in enumerate(plan,1):
+        if admitted and not admitted():
+            return []
+        if t.current.get("stage")=="Ranking scenes":
+            t.progress(48,phase=f"Writing titles and descriptions · {n} / {len(plan)}")
+        setup,details=short_metadata.setup(clip)
+        if not setup:
+            continue  # Some visual stories only have dialogue in the final scene.
+        lines=[clean(line,4000) for _,_,line in sentences(setup)]
+        draft=None
+        if model:
+            try:
+                draft=story_arc.request(short_metadata.TASK,dict(dialogue=lines,details=details,
+                    previous_titles=sorted(previous)),short_metadata.FIELDS)
+            except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+                model=False
+                t.event("Metadata writer unavailable, using dialogue",level="warn",error=type(exc).__name__)
+        used=short_metadata.polish(clip,lines,details,previous,draft)
+        t.event("Short metadata prepared",clip=n,total=len(plan),details=len(details),
+                model_fields=used,description_chars=len(clip["description"]))
+    return plan
+
+
+def rank(words,duration,kind=None,admitted=None,source=None,request=None):
     mode=SETTINGS.get("ranking",os.getenv("RANKING","auto"))
     if mode not in ("auto","ollama","lightweight"):
         raise ValueError("Invalid RANKING mode")
@@ -364,7 +393,8 @@ def rank(words,duration,kind=None,admitted=None,source=None):
                         t.event("Episode story selected" if arc else "No supported episode callback")
                     except (OSError,ValueError,TypeError,KeyError,AttributeError,IndexError) as exc:
                         t.event("Skipping episode story pass",level="warn",error=type(exc).__name__)
-                return select(words,duration,arc=arc,admitted=admitted)
+                plan=select(words,duration,arc=arc,admitted=admitted)
+                return write_metadata(plan,words,source,request or {"kind":kind},admitted,True)
             if mode=="ollama":
                 raise RuntimeError("Ranking model unavailable")
         except NoClips:
@@ -385,7 +415,8 @@ def rank(words,duration,kind=None,admitted=None,source=None):
                     t.event("Could not release ranking model",level="warn")
     PROFILE["ranking"]="Dialogue rules"
     t.event("Using dialogue rules and transcript excerpts",level="info" if mode=="lightweight" else "warn")
-    return select(words,duration,lightweight,admitted=admitted)
+    plan=select(words,duration,lightweight,admitted=admitted)
+    return write_metadata(plan,words,source,request or {"kind":kind},admitted,False)
 
 
 def run_speech(job):
@@ -421,9 +452,8 @@ def analyze(job,admitted=None,source=None):
         return False
     t.stage("Ranking scenes",job.name,words=len(words))
     request=read(job/"request.json")
-    plan=rank(words,request["duration"],request.get("kind"),admitted,source)
+    plan=rank(words,request["duration"],request.get("kind"),admitted,source,request)
     if not plan:
         return False
-    accents.enrich(plan,words,source,request)
     write(job/"plan.json",plan)
     t.finished("Edit plan ready",clips=len(plan))

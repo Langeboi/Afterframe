@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 import tempfile
 import subprocess
@@ -63,7 +64,9 @@ class SoloTests(unittest.TestCase):
     def test_lightweight_fallback(self,ready):
         plan=worker.rank(dialogue(),42)
         self.assertTrue(plan)
-        self.assertIn(plan[0]["description"]," ".join(w[2] for w in plan[0]["words"]))
+        self.assertGreaterEqual(plan[0]["description"].count("“"),2)
+        for quote in re.findall("“(.+?)”",plan[0]["description"]):
+            self.assertIn(quote," ".join(w[2] for w in plan[0]["words"]))
 
     @patch.dict("os.environ",RANKING="ollama")
     @patch.object(worker,"ollama_ready",return_value=False)

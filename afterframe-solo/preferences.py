@@ -1,6 +1,7 @@
 """Local settings and independent, editable metadata for each rendered short."""
 import os
 import re
+import short_metadata
 from common import read, write
 
 CATEGORIES = {"28":"Science & Technology", "24":"Entertainment", "1":"Film & Animation", "23":"Comedy",
@@ -117,8 +118,7 @@ def draft(state,key,n,clip):
         if sum(len(t)+2*(" " in t) for t in tags+[tag])+len(tags)<=500:
             tags.append(tag)
     base["tags"]=", ".join(tags)
-    text=clip["description"].removesuffix("\n#Shorts #Afterframe")
-    base.update(title=clip["title"],description=(text+"\n\n"+footer).rstrip())
+    base.update(title=clip["title"],description=short_metadata.description(clip["description"],footer))
     return stored(draft_path(state,key,n),base)
 
 

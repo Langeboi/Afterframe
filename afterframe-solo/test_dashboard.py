@@ -138,6 +138,22 @@ class Dashboard(TestCase):
         clip=self.finished()
         return {k:v for k,v in clip.items() if k in set(d.prefs.DEFAULTS)|{"title","description"}}
 
+    def test_topic_hashtags_export_and_footer(self):
+        import io,zipfile,short_metadata
+        self.finished()
+        path=d.OUT/self.key/"episode.json"
+        report=d.read(path)
+        fields=short_metadata.publication(dict(title="Who took the DNA sample?",
+            description="Grissom checks the lab.",topics=["Grissom","DNA sample"],kind="tv"),"CSI S03E02")
+        report["clips"][0].update(fields)
+        write(path,report)
+        current=self.state()["jobs"][0]["clips"][0]
+        self.assertIn("#CSI #Grissom #DNASample #TVShorts",current["description"])
+        with zipfile.ZipFile(io.BytesIO(self.client.get(f"/export/{self.key}/1").content)) as z:
+            self.assertEqual(z.read("title.txt").decode(),current["title"])
+            self.assertEqual(z.read("description.txt").decode(),current["description"])
+            self.assertEqual(json.loads(z.read("youtube.json"))["description"],current["description"])
+
     def test_draft_export(self):
         import io,zipfile
         data=self.draft()

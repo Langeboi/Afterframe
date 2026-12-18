@@ -168,6 +168,7 @@ class Media(unittest.TestCase):
         manifest=read(c.OUT/key/"episode.json")
         self.assertEqual(manifest["media"]["kind"],"movie")
         self.assertIn("Clock (2025)",manifest["clips"][0]["title"])
+        self.assertIn("#MovieClips",manifest["clips"][0]["description"])
         self.assertTrue((job/"done.json").is_file())
 
     def test_bad_input_records_error_and_moves_on(self):

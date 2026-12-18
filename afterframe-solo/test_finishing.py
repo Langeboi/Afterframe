@@ -88,7 +88,7 @@ class Finishing(unittest.TestCase):
             transcript=scene("The metronome broke. Fix my metronome.")["words"]+prop["words"]+clip["words"]
             write(root/"request.json",dict(kind="tv",duration=120))
             write(root/"words.json",transcript)
-            with patch.object(worker,"rank",return_value=[clip,prop]):
+            with patch.object(worker,"select",return_value=[clip,prop]),patch.dict(worker.SETTINGS,ranking="lightweight"):
                 worker.analyze(root,source=source)
             clip,prop=read(root/"plan.json")
             self.assertEqual(clip["episodeAccents"],{"zora":"person","pendulum":"story","firefly":"story"})

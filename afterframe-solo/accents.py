@@ -169,7 +169,7 @@ def enrich(plan,transcript,source,request):
 FIXED={tuple(term.split()):kind for kind,items in PHRASES.items() for term in items}
 
 
-def highlights(clip):
+def selections(clip):
     """Prioritize exact dialogue matches. Timing correction never picks different words."""
     raw=[w[2].strip(".,!?…:;\"'“”‘’()[]-–— ") for w in clip["words"]]
     words=[token(w) for w in raw]
@@ -235,7 +235,7 @@ def highlights(clip):
 
     # Limit clusters even in evidence lists or frantic exchanges. Favor the model's
     # selections and episode-specific clues over the fallback dictionary.
-    found={}
+    selected=[]
     used=[]
     for _,i,count,kind in sorted(candidates):
         key=tuple(words[i:i+count])
@@ -245,8 +245,12 @@ def highlights(clip):
         if len(nearby)>=3 or sum(map(len,nearby))+count>5:
             continue
         used.append((i,key,kind))
-        found.update({k:kind for k in range(i,i+count)})
-    return found
+        selected.append((i,i+count,kind))
+    return selected
+
+
+def highlights(clip):
+    return {i:kind for a,b,kind in selections(clip) for i in range(a,b)}
 
 
 def headline(part,words,marks):

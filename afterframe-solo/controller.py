@@ -4,6 +4,7 @@ import resources
 import worker
 import media
 import subtitles
+import short_metadata
 import os
 import threading
 import tempfile
@@ -69,7 +70,7 @@ def validate(plan, duration):
             last = start
             word[2] = clean(text, 60)
         c["title"] = clean(c["title"], 64)
-        c["description"] = clean(c["description"], 450)
+        c["description"] = clean(c["description"], 600)
         if not c["title"] or not c["description"]:
             raise ValueError("Empty metadata")
     return plan
@@ -262,9 +263,9 @@ def produce(source,key,item,admitted,job,final,started):
         elapsed=round(time.monotonic()-started,2)
         t.event("Clip verified",key,clip=index,total=len(plan),render_s=render_s,
                 elapsed_s=elapsed,size_bytes=(staging/name).stat().st_size)
-        metadata.append(dict(elapsed_s=elapsed,sync=sync,edit=c.get("edit"),style=settings["style"],kind=info.get("kind","tv"),genre=c.get("genre","Entertainment"), tags=c.get("tags",[]), series=series,
-                             file=name,render_s=render_s, title=f"{c['title']} | {series}"[:96],
-                             description=f"{c['description']}\n\n{series}\n#Shorts #Afterframe",
+        metadata.append(dict(**short_metadata.publication(c,series),elapsed_s=elapsed,sync=sync,
+                             edit=c.get("edit"),style=settings["style"],kind=c["kind"],
+                             genre=c.get("genre","Entertainment"),series=series,file=name,render_s=render_s,
                              start=c["start"], end=c["start"]+c["_output_length"] if "_output_length" in c else c["end"]))
         write(checkpoint,dict(plan=digest,settings=settings,total=len(plan),clips=metadata,captions=captions))
     if admitted and not admitted():
