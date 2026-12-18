@@ -78,7 +78,8 @@ class SoloTests(unittest.TestCase):
     def test_ollama_release(self):
         with patch.dict(worker.PROFILE,llm="example"),patch.object(worker,"ollama_ready",return_value=True),\
              patch.object(worker,"ask",side_effect=judge),patch.object(worker.urllib.request,"urlopen") as post:
-            self.assertEqual(worker.rank(dialogue(),42)[0]["title"],"The missing key")
+            self.assertEqual(worker.rank(dialogue(),42)[0]["title"],
+                             "Then why is her photograph still hanging by the stairs?")
             self.assertIn(b'"keep_alive": 0',post.call_args.args[1])
 
     @patch.dict("os.environ",RANKING="lightweight")

@@ -216,8 +216,9 @@ Frame observations are fallible. Do not invent identities, relationships or moti
 Do they follow the same subject and show an understandable setback? Is there a specific return
 of the opening detail at the end? Is the join faithful without invented connections, implied
 dialogue between different scenes, or missing essential context? Mark each criterion false if in doubt.
-Write an accurate hook of up to 60 characters and one sentence describing the situation without spoiling
-the payoff, in the dialogue language. Choose the tone of the payoff. """+accents.PROMPT,actual,CHECK)
+Write a punchy hook of up to 60 characters teasing a burning question or surprising contrast from the
+opening. Use a concrete clue, keep the answer hidden and never invent stakes. Add one sentence describing
+the setup without spoiling the payoff. Use the dialogue language. Choose the tone of the payoff. """+accents.PROMPT,actual,CHECK)
     if not all(check[k] is True for k in ("same_subject","setup_returns","clear_setback","faithful")):
         return
     title,description=clean(check["title"],60),clean(check["description"],400)

@@ -77,9 +77,9 @@ The last line must answer, reveal, resolve or land a joke. Reject an interval th
 changes subject, cuts away before the response, or opens halfway through a thought. Never fill a quota.
 Use quiet for a tender or sad turning point, urgent for danger or anger,
 reveal for a discovery or punchline, and neutral for ordinary conversation.
-Write the headline a viewer needs to understand the opening. Use a specific question, a complete sentence,
-or a brief description of the situation. Usually use 4 to 11 words. Two words can work if they carry
-the scene on their own. Avoid generic labels, vague pronouns and revealing the payoff.
+Write a punchy 4–11 word hook that makes viewers need the answer. Lead with a name or concrete clue
+and tease a contradiction, a risky choice or a burning question from the opening. Keep the payoff hidden.
+Skip plain summaries, vague pronouns and empty hype.
 Avoid credits, recaps, false claims, cliff cuts and spoilers in titles.
 Reply JSON {"picks":[{"id":0,"turn":4,"tone":"reveal","context":"none","score":85,"title":"Why is the door still locked?","description":"One accurate sentence","genre":"Mystery","tags":["missing key"],"accents":[{"term":"key","kind":"object"}]}]}.
 Use candidate ID, score 0-100 for dramatic quality, titles up to 60 characters.
@@ -359,7 +359,10 @@ def write_metadata(plan,words,source,request,admitted,model):
             t.progress(48,phase=f"Writing titles and descriptions · {n} / {len(plan)}")
         setup,details=short_metadata.setup(clip)
         if not setup:
-            continue  # Some visual stories only have dialogue in the final scene.
+            # For visual setups, keep the hook grounded in the opening frame observations.
+            clip["title"]=short_metadata.dialogue_hook(clip["title"])
+            previous.add(clip["title"].casefold())
+            continue
         lines=[clean(line,4000) for _,_,line in sentences(setup)]
         draft=None
         if model:

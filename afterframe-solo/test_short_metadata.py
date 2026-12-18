@@ -85,3 +85,47 @@ class Metadata(unittest.TestCase):
         text=meta.description(publication["description"],"🍿"*375)
         self.assertLessEqual(len(text.encode()),5000)
         self.assertTrue(text.endswith("🍿"*375))
+
+    def test_stronger_alternative_wins_in_one_pass_and_reaches_youtube(self):
+        clip=scene()
+        hook="Carmy changed the recipe… right before opening?"
+        draft=dict(DRAFT,alternatives=["Sydney wants the original menu",hook])
+        with patch.object(worker.story_arc,"request",return_value=draft) as ask:
+            worker.write_metadata([clip],clip["words"],None,{},None,True)
+        ask.assert_called_once()
+        schema=ask.call_args.args[2]
+        self.assertIn("alternatives",schema["required"])
+        self.assertEqual(schema["properties"]["alternatives"]["minItems"],2)
+        self.assertEqual(clip["title"],hook)
+        self.assertEqual(meta.publication(clip,"The Bear S01E01")["title"],hook+" | The Bear S01E01")
+        self.assertEqual(clip["description"],DRAFT["description"])
+
+    def test_ignore_hype_spoilers_malformed_or_repeated_alternatives(self):
+        for other in ("Why did Carmy hide the gun?", "Why did Carmy open the freezer?",
+                      "You won't believe what Carmy did!", "Carmy "+"why "*20+"?", None, {}):
+            clip=scene()
+            self.generate(clip,dict(title="Sydney wants the original menu",alternatives=[other,True]))
+            self.assertEqual(clip["title"],DRAFT["title"])
+        clips=[scene(),scene()]
+        draft=dict(DRAFT,alternatives=["WHY DID CARMY CHANGE THE RECIPE?!","Why keep the original menu?"])
+        with patch.object(worker.story_arc,"request",return_value=draft):
+            worker.write_metadata(clips,clips[0]["words"],None,{},None,True)
+        self.assertEqual([c["title"] for c in clips],[DRAFT["title"],"Why keep the original menu?"])
+
+    def test_statement_only_and_non_english_fallback(self):
+        for dialogue,expected in (("The key is missing.", "Why is the key missing?"),
+                                  ("Carmy changed the recipe right before service.",
+                                   "Carmy changed the recipe… right before service?"),
+                                  ("Nøglen ligger i skuffen.", "Nøglen ligger i skuffen?")):
+            clip=dict(scene(),kind="movie",title="Another ordinary day")
+            meta.polish(clip,[dialogue],[],set(),None)
+            self.assertEqual(clip["title"],expected)
+
+    def test_visual_setup_does_not_use_payoff_dialogue(self):
+        clip=scene()
+        clip["edit"]["payoff"]=0
+        clip["title"]="The kitchen is empty."
+        with patch.object(worker.story_arc,"request") as ask:
+            worker.write_metadata([clip],clip["words"],None,{},None,True)
+        ask.assert_not_called()
+        self.assertEqual(clip["title"],"Why is the kitchen empty?")

@@ -8,18 +8,22 @@ TASK = """Write the YouTube title and description for one vertical clip in the l
 the dialogue. The dialogue ends before the payoff. The details list contains colored terms
 from the actual subtitles. Use the most relevant ones naturally. Copy the spelling of names
 and concrete details. A name mentioned in conversation does not identify a speaker.
-Write a specific, intriguing 4–11 word title (maximum 60 characters) about the conflict or
-question. Include a detail from the list when available. Avoid vague pronouns, clickbait,
-the episode label and titles already used for other clips.
+Write three different clickbait-style hooks: your best title and two alternatives.
+Try a burning question, a surprising contrast and a cliffhanger about the most tense choice.
+Put a name or specific clue up front. Make the viewer need the answer, then withhold it.
+Each title must use a listed detail when available. Aim for 4–11 words, maximum 60 characters.
+Vary the opening from previous titles. Skip flat summaries, empty hype and episode labels.
+Never exaggerate the stakes or imply events that the dialogue does not support.
 Write 2–3 connected sentences, about 40–65 words, explaining the setup, what changes and
 what is at stake. Use two different details when available. Avoid repeating the title.
 No invented facts, motives, speaker attributions, spoilers, calls to action, labels or hashtags.
 Use only what the dialogue supports. Prefer fewer words to speculation."""
 
-FIELDS = dict(type="object",required=["title","description"],additionalProperties=False,
-              properties=dict(title=dict(type="string",maxLength=60),
+HOOK = dict(type="string",maxLength=60)
+FIELDS = dict(type="object",required=["title","alternatives","description"],additionalProperties=False,
+              properties=dict(title=HOOK,alternatives=dict(type="array",items=HOOK,minItems=2,maxItems=2),
                               description=dict(type="string",maxLength=600)))
-GENERIC = re.compile(r"(?i)\b(?:you won't believe|what happens next|shocking moment|"
+GENERIC = re.compile(r"(?i)\b(?:you won['’]t believe|what happens next|shocking moment|"
                      r"everything changes|watch until|in this (?:clip|short|scene)|big reveal|plot twist)\b")
 
 
@@ -108,23 +112,88 @@ def fallback(lines,details,previous):
     return title, excerpt or group[0][:410].rsplit(" ",1)[0]+"…"
 
 
+# Match turns in the setup. A concrete reversal is a better hook than punctuation alone.
+TURN = re.compile(r"(?i)\b(?:but|until|except|only to|(?:just|right) (?:before|after|as)|instead)\b")
+TENSION = re.compile(r"(?i)\b(?:never|nobody|still|already|missing|wrong|refused|lied|secretly|"
+                     r"last chance|too late|can't|won't|wasn't|shouldn't)\b")
+
+
+def dialogue_hook(line):
+    """Keep the original language and wording, emphasizing the point of surprise."""
+    if line.endswith(("?","？","!","！","…","...")) or "… " in line:
+        return line
+    text=line.rstrip(".,;: ")
+    turn=TURN.search(text)
+    if turn and turn.start() and len(text)<=58:
+        lead=text[:turn.start()].rstrip(", ")
+        return lead+"… "+text[turn.start():]+"?"
+    # Invert simple English statements without guessing a motive or changing tense.
+    match=re.fullmatch(r"(The [\w'-]+|[A-Z][\w'-]*) (is|was|were|are) (.+)",text)
+    if match and len(text)<=55:
+        subject,verb,rest=match.groups()
+        if subject.startswith("The ") or subject in {"It","He","She","They","You","We","This","That"}:
+            subject=subject[:1].lower()+subject[1:]
+        return f"Why {verb} {subject} {rest}?"
+    return text+"?" if len(text)<60 else text
+
+
+def choose_hook(clip,lines,details,previous,draft,excerpt):
+    dialogue=" ".join(lines)
+    seen={tuple(accents.terms(title)) for title in previous}
+    options=[]
+
+    def consider(value,origin):
+        if not isinstance(value,str):
+            return
+        title=clean(value,100)
+        if not 3<=len(title.split())<=13 or len(title)>60:
+            return
+        words=tuple(accents.terms(title))
+        count=mentions(title,details)
+        if words in seen or (details and not count) or not supported(title,dialogue):
+            return
+        question=title.endswith(("?","？"))
+        twist=bool(TURN.search(title))
+        tension=bool(TENSION.search(title))
+        cliff=title.endswith(("…","...")) or " — " in title or "… " in title
+        if not (question or twist or cliff or (tension and len(words)>=4)):
+            return
+        score=3*question + 4*twist + 2*tension + 2*cliff
+        score+=min(2,count) + bool(mentions(" ".join(title.split()[:4]),details))
+        score+=int(4<=len(words)<=11) + 2*(origin=="writer")
+        if any(words[:2]==last[:2] for last in seen):
+            score-=3
+        options.append((score,title,origin))
+
+    if isinstance(draft,dict):
+        consider(draft.get("title"),"writer")
+        alternatives=draft.get("alternatives")
+        if isinstance(alternatives,list):
+            for hook in alternatives[:2]:
+                consider(hook,"writer")
+    if clip.get("edit",{}).get("editor")=="model":
+        consider(clip["title"],"ranker")
+    for line in lines:
+        if line.endswith(("?","？")):
+            consider(line,"dialogue")
+    # Use an adapted statement only if the models and the actual questions fell short.
+    if not options:
+        for line in lines:
+            if len(line)<=60:
+                consider(dialogue_hook(line),"dialogue")
+    if options:
+        _,title,origin=max(options,key=lambda item:item[0])
+        return title,origin=="writer"
+    return dialogue_hook(excerpt),False
+
+
 def polish(clip,lines,details,previous,draft):
     dialogue=" ".join(lines)
-    title,description=fallback(lines,details,previous)
-    proposed=clip["title"]
-    if (clip.get("edit",{}).get("editor")=="model" and mentions(proposed,details)
-            and proposed.casefold() not in previous and supported(proposed,dialogue)):
-        title=proposed
-    used=[]
+    excerpt,description=fallback(lines,details,previous)
+    title,written=choose_hook(clip,lines,details,previous,draft,excerpt)
+    used=["title"] if written else []
     if isinstance(draft,dict):
-        hook=draft.get("title")
         body=draft.get("description")
-        if isinstance(hook,str):
-            hook=clean(hook,100)
-            if (3<=len(hook.split())<=13 and len(hook)<=60 and hook.casefold() not in previous
-                    and supported(hook,dialogue) and (not details or mentions(hook,details))):
-                title=hook
-                used.append("title")
         if isinstance(body,str):
             body=clean(body,1000)
             if (100<=len(body)<=600 and body.endswith((".","?","!","。","！","？"))
