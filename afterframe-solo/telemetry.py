@@ -1,4 +1,5 @@
 """One rotating JSONL journal and heartbeat per process. No transcript or OAuth payloads."""
+from collections import deque
 import json
 import logging
 from logging.handlers import RotatingFileHandler
@@ -162,10 +163,40 @@ def metrics():
     return dict(free=disk.free,disk_total=disk.total,**live())
 
 
+def cpu_sample():
+    """Aggregate Linux host counters. Guest time is already counted in user time."""
+    try:
+        with Path("/proc/stat").open() as counters:
+            row=counters.readline().split()
+        if len(row)<5 or row[0]!="cpu":
+            return None
+        values=list(map(int,row[1:9]))
+        return sum(values),sum(values[3:5])
+    except (OSError,ValueError):
+        return None
+
+
+def cpu_load(previous,current):
+    if not previous or not current:
+        return None
+    elapsed=current[0]-previous[0]
+    idle=current[1]-previous[1]
+    if elapsed<=0 or not 0<=idle<=elapsed:
+        return None
+    return round(100*(elapsed-idle)/elapsed)
+
+
 def monitor():
+    previous=None
+    samples=deque(maxlen=24)
     while True:
         try:
-            beat(metrics())
+            reading=metrics()
+            current=cpu_sample()
+            reading["cpu"]=cpu_load(previous,current)
+            previous=current
+            samples.append([reading["cpu"],reading.get("utilization")])
+            beat(dict(reading,loadHistory=list(samples)))
         except Exception as exc:
             failure("Health check failed", exc)
         time.sleep(10)

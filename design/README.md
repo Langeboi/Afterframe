@@ -1,4 +1,10 @@
-# Afterframe dashboard concepts
+# Afterframe Solo dashboard
+
+Control uses a near-black background with blue highlights. These screenshots show the running dashboard with sample data. [View on mobile](Afterframe-MobileDark.png) or [open the desktop screenshot](Afterframe-Midnight.png).
+
+[![Solo dashboard showing the current render, next episodes, Pulse retry and both YouTube channels](Afterframe-Midnight.png)](Afterframe-Midnight.png)
+
+## Original concepts
 
 All three examples use sample data. Select an image to see it at full size.
 

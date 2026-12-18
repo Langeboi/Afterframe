@@ -8,6 +8,15 @@ One Linux machine handles the inbox, speech recognition, highlight selection, re
 
 For the NVIDIA deployment with TV and movie shares, see the [root installer](../README.md) and [library setup](../LIBRARIES.md). The optional libraries are recursive. The top-level inbox still works independently. Text subtitles can bypass Whisper. Movie clips use Film & Animation under automatic category selection.
 
+## Control dashboard
+
+[Preview the dark Solo dashboard](../design/Afterframe-Midnight.png). Use the sun or moon button to switch themes. The browser remembers your choice.
+
+* **Shorts today** counts available Shorts from batches completed since midnight in your browser’s time zone. **Ready for review** opens the library filtered to local, unscheduled Shorts. Both charts cover the last 24 hours.
+* CPU and GPU load come from the controller every ten seconds. CPU load covers the Linux host or VM. An unavailable reading shows a dash. The first CPU reading requires two samples.
+* **Now processing** shows elapsed time and estimated progress. Open the current job or any **Up next** row for its controls. The preview uses the last library scan, episode order and Run first selections. The controller checks each file again before processing. Illustrated covers appear until a thumbnail is available.
+* **Pulse** shows the next retry when a story search misses. **YouTube channels** shows the connected destinations and whether auto-upload is enabled.
+
 ## YouTube auto-upload
 
 Solo starts in manual mode. To automate uploads, open **YouTube**, [connect and verify the channel](#connect-a-youtube-channel), and save visibility and audience under **Video defaults**. Start with **Private** while testing. Switch **Auto-upload** on, review the channel and settings, choose the interval, and confirm you have publishing rights. The first upload can start immediately after an eligible job finishes. The default gap is 300 minutes. Run one dashboard process per installation. The browser can close.

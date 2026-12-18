@@ -214,7 +214,20 @@ def snapshot(request):
             totals[sid]=round(totals.get(sid,0)+item["elapsed_s"],2)
     jobs.sort(key=media.dashboard_order)
     current=settings()
-    return JSONResponse(dict(nodes=nodes, jobs=jobs, seriesElapsed=totals, removed=removed, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
+    # Use the same priority rules as the worker without walking the NAS again.
+    waiting={j["key"] for j in jobs if j["key"] in entries and not j.get("active")
+             and j["stage"] in ("Waiting","Render queued","Analysis queued","Ranking queued")}
+    upcoming=[]
+    if waiting and not current["pulse"]["pulseOnly"]:
+        first=current["pulse"]["release"]
+        order=media.queue_order(entries,first,current["processing"]["episodeOrder"],selected)
+        settled=time.time()-int(os.getenv("SETTLE_SECONDS","90"))
+        for k in order:
+            if k in waiting and entries[k].get("observed",catalog["scanned"])<=settled:
+                upcoming.append(k)
+                if len(upcoming)==3:
+                    break
+    return JSONResponse(dict(nodes=nodes, jobs=jobs, upcoming=upcoming, seriesElapsed=totals, removed=removed, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
                              pending=any((STATE/"uploads").glob("*.pending")),
                              mode="autopilot" if current["autopilot"]["enabled"] else "manual", settings=current, now=time.time()))
 
@@ -281,7 +294,7 @@ def diagnostics(request):
     events = [{k:v for k,v in row.items() if k in allowed} for row in entries()]
     return JSONResponse({"version":"0.8", "generated":time.time(), "events":events,
                          "nodes":{k:{a:b for a,b in v.items() if a in allowed or a in
-                                   ("online","since","free","disk_total","encoder","device","threads","speech","ranking","memory","available","gpu_name","gpu_free","gpu_total","utilization","temperature")}
+                                   ("online","since","free","disk_total","encoder","device","threads","speech","ranking","memory","available","gpu_name","gpu_free","gpu_total","utilization","temperature","cpu")}
                                    for k,v in hosts().items()}},
                         headers={"Content-Disposition":"attachment; filename=afterframe-diagnostics.json"})
 
@@ -532,9 +545,11 @@ def icon(request):
 
 def asset(request):
     name = request.path_params.get("name","index.html")
+    if name in ("cover-coast.webp","cover-city.webp","cover-lake.webp","cover-skyline.webp","cover-chip.webp"):
+        return FileResponse(ASSETS/name,media_type="image/webp")
     if name in VOICE_SAMPLES:
         return FileResponse(ASSETS/name,media_type="audio/mpeg")
-    if name not in ("index.html","app.js","series.js","settings.js","pulse.js","style.css"):
+    if name not in ("index.html","app.js","series.js","overview.js","settings.js","pulse.js","style.css"):
         return Response(status_code=404)
     return FileResponse(ASSETS/name)
 

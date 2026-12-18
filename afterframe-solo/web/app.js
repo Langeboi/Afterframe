@@ -40,9 +40,8 @@ function poster(j){
  if(j.poster)return '<img class="poster" loading="lazy" src="/preview/'+j.key+'/0" alt="">';
  let seed=0;
  for(const c of j.source.split(/S\d+E/i)[0])seed=(seed*31+c.charCodeAt(0))>>>0;
- const palette=[['#194453','#87bbbf','#f6d69d'],['#472f5e','#b68bc7','#ffd5c1'],['#442538','#dc7863','#ffdb84'],['#233454','#678cc1','#f5e3c2'],['#355444','#84bb97','#f6e8b3']];
- const [a,b,c]=palette[((seed^(seed>>>12))>>>0)%palette.length],x=12+(seed%34);
- return '<svg class="poster" viewBox="0 0 60 41" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="60" height="41" fill="'+b+'"/><circle cx="'+x+'" cy="13" r="7" fill="'+c+'"/><path d="M0 25L16 9 39 27 51 18 60 31V41H0Z" fill="'+a+'" opacity=".6"/><path d="M0 34L19 25 27 28 45 14 60 23V41H0Z" fill="'+a+'"/></svg>';
+ const art=j.kind==='news'?'chip':['coast','city','lake','skyline'][seed>>>30];
+ return '<img class="poster" loading="lazy" src="/cover-'+art+'.webp" alt="">';
 }
 function link(target,label){return '<a class="link" href="#'+target+'">'+label+icon('arrow',15)+'</a>'}
 function head(text,extra=''){return '<div class="head"><h2>'+esc(text)+'</h2>'+extra+'</div>'}
@@ -50,32 +49,6 @@ function empty(kind,a,b){return '<div class="empty">'+icon(kind,28)+'<b>'+esc(a)
 function toggle(k){
  const paused=state.paused[k],text=paused?'Resume':'Pause';
  return '<button data-toggle="'+k+'" class="'+(k==='processing'?'primary':'')+'">'+icon(paused?'play':'pause',16)+text+' '+k+'</button>';
-}
-function spark(name,match){
- const bins=Array(24).fill(0);
- for(const e of events){
-   const hour=Math.floor((state.now-e.ts)/3600);
-   if(hour>=0&&hour<24&&match(e))bins[23-hour]++;
- }
- const max=Math.max(1,...bins);
- const heights=bins.map((n,i)=>[i*5,31-n*28/max]);
- let path='M0 '+heights[0][1];
- for(const [x,y] of heights.slice(1))path+=' C'+(x-2.5)+' '+heights[x/5-1][1]+' '+(x-2.5)+' '+y+' '+x+' '+y;
- return '<svg class="spark" viewBox="0 0 115 38" aria-label="Events per hour, last 24 hours"><title>Last 24 hours · '+bins.reduce((a,b)=>a+b,0)+' matching events in recent logs</title><defs><linearGradient id="'+name+'" x2="0%" y2="100%"><stop stop-color="currentColor" stop-opacity=".32"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="'+path+' V38 H0Z" fill="url(#'+name+')"/><path d="'+path+'" stroke="currentColor" stroke-width="1.8" fill="none"/></svg>';
-}
-function stat(label,value,note,art,color,target,match){
- return '<a href="#'+target+'" class="stat '+color+'"><div class="left">'+icon(art,18)+'<span class="label">'+label+'</span></div><div class="between"><strong>'+fmt(value)+'</strong>'+spark('plot'+art,match)+'</div><small>'+esc(note)+'</small></a>';
-}
-function metrics(){
- const jobs=state.jobs,clips=jobs.flatMap(j=>j.clips),failed=jobs.filter(j=>['Failed','Source missing'].includes(j.stage)).length;
- return '<div class="stats">'+stat('Videos',jobs.length,failed?failed+(failed===1?' needs attention':' need attention'):jobs.filter(j=>j.stage==='Complete').length+' completed','folder','blue','queue',e=>e.message==='Inbox file detected')+
- stat('Processing',jobs.filter(j=>j.active).length,jobs.filter(j=>j.stage.includes('queued')||j.stage==='Waiting').length+' queued','logs','violet','queue',e=>['Rendering','Transcribing','Ranking scenes','Extracting audio'].includes(e.message))+
- stat('Shorts created',clips.length,clips.filter(c=>c.status==='Local').length+' local only','shorts','mint','shorts',e=>e.message==='Clip verified')+
- stat('Uploaded',clips.filter(c=>c.status==='Uploaded').length,state.mode==='autopilot'?'Autopilot on':'Manual only','youtube','rose','shorts',e=>e.message==='Upload confirmed')+'</div>';
-}
-function ring(value,label,tint){
- const pct=Math.min(100,Math.max(0,Number(value)||0));
- return '<div class="ring '+tint+'" aria-label="'+label+'"><svg viewBox="0 0 56 56"><circle cx="28" cy="28" r="24" fill="none" stroke="var(--track)" stroke-width="4"/><circle cx="28" cy="28" r="24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="4" pathLength="100" stroke-dasharray="'+pct+' 100" transform="rotate(-90 28 28)"/></svg><b>'+Math.round(pct)+'%</b></div>';
 }
 function host(key){
  const h=state.nodes[key];
@@ -85,6 +58,7 @@ function host(key){
  let detail='<div class="between"><h3>Local processor</h3>'+pill(h.online?'Online':h.ts?'Stale':'Unknown',h.online?'good':h.ts?'bad':'')+'</div>';
  if(h.online){
    detail+=row('Stage',h.stage+(h.percent!=null?' · '+h.percent+'%':''));
+   if(h.cpu!=null)detail+=bar("Host CPU load",h.cpu+"%",h.cpu,"amber");
    if(h.memory)detail+=bar('Memory', (h.available/1024).toFixed(1)+' of '+(h.memory/1024).toFixed(1)+' GiB available',100-100*h.available/h.memory,'blue');
    if(h.gpu_name&&h.utilization!=null)detail+=bar(esc(h.gpu_name),h.utilization+'%',h.utilization,'mint');
    if(h.disk_total)detail+=bar('Storage',bytes(h.free)+' available',100-100*h.free/h.disk_total,'violet');
@@ -357,6 +331,8 @@ function draw(){
  }
  $('alert').textContent=[(state.sources||[]).some(r=>r.errors)?'A media source reported read errors. Check the mounts in System.':'',state.settings.autopilot.stopped||'',state.mode==='autopilot'?'Autopilot is on · '+state.settings.youtube.privacy+' uploads for eligible Shorts.':'',failed?'Connection lost. Showing the last known state.':'',state.pending?'Transfer started or unconfirmed. Check YouTube Studio if it was interrupted.':'',state.paused.processing?'Processing paused. Active stages will finish.':''].filter(Boolean).join(' ');
  const h=state.nodes.controller;
+ $('hardware').textContent=hardwareName(h);
+ if(page==='overview')$('subtitle').textContent=new Date(state.now*1000).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
  $('errors').classList.toggle('has-errors',events.some(e=>e.level==='error'));
  $('space').innerHTML=h.disk_total&&h.online?'<div class="left">'+icon('system',15)+'Output storage</div><progress aria-label="Output storage" max="'+Number(h.disk_total)+'" value="'+(h.disk_total-h.free)+'"></progress><small>'+bytes(h.free)+' available</small>':'';
  $('actions').innerHTML=page==='logs'||page==='system'?'<a href="/diagnostics" class="button">'+icon('download',16)+'Download diagnostics</a>':page==='youtube'?pill(state.mode==='autopilot'?'Autopilot on':'Manual only',state.mode==='autopilot'?'wait':'good'):page==='shorts'?link('youtube','YouTube settings'):toggle('processing');
@@ -367,7 +343,7 @@ function draw(){
    if(page==='youtube')refreshMode();
    return;
  }
- const body=page==='overview'?metrics()+shelf()+'<div class="grid">'+table(queueRows(state.jobs).slice(0,6),true)+nodes(true)+'</div>'+journal(true):
+ const body=page==='overview'?overview():
  page==='queue'?(folderId||state.settings.pulse.pulseOnly?'':'<section class="panel runPanel">'+mediaControls()+'</section>')+queueTable():page==='logs'?journal(false):page==='system'?system():library();
  if(body!==$('content')._body){
     const scroll=$('episodeList')?.scrollTop;
@@ -390,12 +366,13 @@ function route(){
  frozen=false;
  $('freeze').textContent='Freeze';
  $('query').value=new URLSearchParams(query).get('job')||'';
- $('visibility').value=$('service').value='';
+ $('service').value='';
+ $('visibility').value=page==='shorts'&&new URLSearchParams(query).get('status')==='Local'?'Local':'';
  $('level').value=new URLSearchParams(query).get('errors')?'error':'';
  $('mediaType').value='';
  $('mediaType').hidden=!!folderId||!['queue','shorts'].includes(page);
  $('visibility').hidden=page!=='shorts';
- $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='logs'?'<label>Operations</label>':'')+'<a class="'+(page===k?'on':'')+'" href="#'+k+'">'+icon(k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',pulse:'Pulse',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
+ $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='youtube'?'<label>Manage</label>':'')+'<a '+(page===k?'class="on" aria-current="page" ':'')+'href="#'+k+'">'+icon(k==='queue'?'folder':k==='logs'?'queue':k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',pulse:'Pulse',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
  $('heading').textContent=pages[page][0];
  document.title=pages[page][0]+' · Afterframe Solo';
  $('subtitle').textContent=pages[page][1];
@@ -427,7 +404,8 @@ async function update(){
    if(!frozen)events=e;
    notifyErrors(e);
    failed=false;
-   $('connection').innerHTML='<span class="online"><i class="dot"></i>Live</span><time>'+time(s.now)+'</time>';
+   const online=s.nodes.controller.online;
+   $('connection').innerHTML='<span class="'+(online?'online':'wait')+'"><i class="dot"></i>Server '+(online?'online':'offline')+'</span>';
    draw();
  }catch(err){
    failed=true;
@@ -447,6 +425,12 @@ document.addEventListener('click',async ev=>{
  if(d.close){
    $('modal').close();
    if(b.hash&&b.hash===location.hash)route();
+ }
+ if(d.pulseRun){
+    b.disabled=true;
+    try{state.settings=await post('settings/pulse-run');draw()}
+    catch(err){dialog('Pulse', '<p>'+esc(err.message)+'</p>');b.disabled=false}
+    return;
  }
  if(d.redo){confirmRedo(b);return}
  if(d.source){selectedSource=d.source;draw();return}

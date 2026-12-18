@@ -339,17 +339,21 @@ def prioritize(state,exchange,out,index,key,clear):
             label=show["label"] if show else row["label"],count=len(keys))
 
 
+def queue_order(index,first,order,selected):
+    ordered=schedule(index,first,order)
+    if selected:
+        # Preserve episode order and any explicit single-video Pulse release.
+        ordered.sort(key=lambda k:(k!=first,k not in selected,
+                                   index[k].get("redo",{}).get("position",0) if k in selected else 0))
+    return ordered
+
+
 def queue(inbox,state,seen,exchange,first=""):
     index=jobs(observe(inbox,state,seen),revisions(state))
     now=time.monotonic()
     sources=roots(inbox)
     rules=exclusions(state)
-    ordered=schedule(index,first,preferences.pipeline(state)["episodeOrder"])
-    selected=run_first(state)
-    if selected:
-        # Preserve episode order and any explicit single-video Pulse release.
-        ordered.sort(key=lambda k:(k!=first,k not in selected,
-                                   index[k].get("redo",{}).get("position",0) if k in selected else 0))
+    ordered=queue_order(index,first,preferences.pipeline(state)["episodeOrder"],run_first(state))
     for key in ordered:
         if (exchange/"processing.pause").exists():
             return

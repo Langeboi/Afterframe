@@ -145,7 +145,7 @@ def status(state,out):
     date=when.date().isoformat()
     last=preferences.stored(state/"pulse-status.json",{})
     queued=(state/"pulse-request.json").is_file()
-    return dict(nextSearch=next_search(settings,last,when),release=media_release(state,when),config=settings,publishers=list(news.FEEDS),voices=video.VOICES,
+    return dict(today=date,nextSearch=next_search(settings,last,when),release=media_release(state,when),config=settings,publishers=list(news.FEEDS),voices=video.VOICES,
                 queued=queued,last=last,done=completed(state,out,date),hold=hold_reason(state,out,when),
                 pulseOnly=os.getenv("PULSE_ONLY")=="1")
 

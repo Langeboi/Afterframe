@@ -39,6 +39,28 @@ class Dashboard(TestCase):
         self.client.headers["X-Afterframe"]="console"
         self.key="a"*20
 
+    @patch.dict("os.environ",SETTLE_SECONDS="0",LIBRARY_SCAN_SECONDS="0")
+    def test_overview_queue_and_metrics(self):
+        self.assertEqual(self.client.get("/overview.js").status_code,200)
+        for name in ("coast","city","lake","skyline","chip"):
+            self.assertEqual(self.client.get(f"/cover-{name}.webp").headers["content-type"],"image/webp")
+        for n in (3,1,6,2,4,5):
+            (d.INBOX/f"Harbor.S01E{n:02}.mkv").touch()
+        keys=[key for _,key,_ in d.media.queue(d.INBOX,d.STATE,{},d.EXCHANGE)]
+        self.assertEqual(len(keys),6)
+        self.assertEqual(self.state()["upcoming"],keys[:3])
+        now=time.time()
+        write(d.STATE/"controller.pulse",dict(ts=now,since=now,stage="Rendering",job=keys[0],
+              cpu=42,loadHistory=[[42,86]]))
+        write(d.STATE/"queue-skips.json",dict(videos=[keys[1]],series=[]))
+        write(d.STATE/f"{keys[2]}.error.json",dict(detail="Test failure"))
+        write(d.STATE/"queue-first.json",dict(keys=[keys[5]]))
+        state=self.state()
+        self.assertEqual(state["upcoming"],[keys[5],keys[3],keys[4]])
+        self.assertEqual(state["nodes"]["controller"]["loadHistory"],[[42,86]])
+        with patch.dict("os.environ",SETTLE_SECONDS="90"):
+            self.assertEqual(self.state()["upcoming"],[])
+
     def test_voice_samples(self):
         for voice in d.pulse.video.VOICES:
             response=self.client.get(f"/{voice}.mp3")
@@ -535,3 +557,13 @@ class Dashboard(TestCase):
         self.assertFalse(self.state()["settings"]["pulseConnection"]["token"])
         self.assertTrue(self.state()["settings"]["connection"]["token"])
         self.assertFalse(self.client.post("/api/settings/disconnect",json={}).json()["connection"]["token"])
+
+
+class CpuMetrics(TestCase):
+    def test_cpu_load(self):
+        from unittest.mock import mock_open
+        with patch.object(Path,"open",mock_open(read_data="cpu  20 1 4 60 10 2 2 1 12 1\n")):
+            self.assertEqual(t.cpu_sample(),(100,70))
+        self.assertEqual(t.cpu_load((100,70),(150,80)),80)
+        for previous in (None,(150,80),(175,90),(140,81)):
+            self.assertIsNone(t.cpu_load(previous,(150,80)))
