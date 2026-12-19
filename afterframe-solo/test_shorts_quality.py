@@ -126,12 +126,25 @@ class Editing(unittest.TestCase):
         self.assertEqual(close.fit([Face(.2, .1, 100), Face(.8, .1, 100)], 16/9)[0], 720)
 
     def test_holds_are_short(self):
-        tight, medium, changes = focus.rhythm(self.clip(), 16/9, [(0, 30, .5, 1920)], [])
+        clip = dict(self.clip(), framing="large")
+        tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 30, .5, 1920)], [])
         views = sorted(tight+medium)
         self.assertGreaterEqual(changes, 8)
         self.assertLessEqual(max(b-a for a, b, *_ in views), 3.4+1e-6)
-        self.assertTrue(any(len(v) > 3 and v[3] == 1920 for v in tight))
-        self.assertTrue(any(len(v) == 3 for v in tight))  # Alternates with a close-up.
+        self.assertEqual({v[3] for v in tight}, {1920, 1200})  # Full screen alternates with a close-up.
+
+    def test_medium_size_is_the_default(self):
+        self.assertEqual(close.levels({}), (1140, 960, 760))
+        sizes = close.levels({})
+        self.assertEqual(close.fit([Face(.5, .08, 100)], 16/9, sizes)[0], 1140)
+        self.assertEqual(close.fit([Face(.2, .1, 100), Face(.7, .1, 100)], 16/9, sizes)[0], 960)
+        tight, medium, _ = focus.rhythm(self.clip(), 16/9, [(0, 10, .5, 1140)], [(10, 20, .5, 760)])
+        heights = {v[3] for v in tight+medium}
+        self.assertTrue(heights <= {1140, 960, 760})
+        self.assertIn(960, heights)
+        graph = focus.graph(16/9, tight, medium)
+        self.assertIn("scale=-2:960,crop=1080:960", graph)
+        self.assertIn("overlay=0:480:", graph)
 
     def test_removed_pauses_change_the_view(self):
         clip = self.clip(10)
@@ -141,7 +154,7 @@ class Editing(unittest.TestCase):
         self.assertIn(2.5, bounds)
 
     def test_never_cuts_out_to_the_letterbox(self):
-        clip = self.clip(20)
+        clip = dict(self.clip(20), framing="large")
         tight, medium, _ = focus.rhythm(clip, 16/9, [(5, 12, .4, 1920)], [])
         covered = sorted((c[0], c[1]) for c in tight+medium)
         self.assertEqual(covered[0][0], 0)

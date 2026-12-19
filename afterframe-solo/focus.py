@@ -110,10 +110,12 @@ def position(a,x):
     return f"({x0:.5f}+{x1-x0:.5f}*{u}*{u}*(3-2*{u}))"
 
 
-# The view each framing cuts to. Nothing cuts out to a small letterboxed picture:
-# full screen and close-up alternate, and a wide two-shot cuts in to a close-up.
-WIDER = {1920: 1200, 1200: 1920, 720: 1200}
-OPEN = 1200  # Shots with no planned crop use a centred close-up instead of the letterbox.
+def views(clip):
+    """Which framing each view cuts to. Nothing cuts out to a small letterboxed picture:
+    the two tighter sizes alternate and the widest cuts in to the usual size."""
+    import close
+    top, usual, wide = close.levels(clip)
+    return {top: usual, usual: top, wide: usual}, usual
 
 
 def height(span, default):
@@ -123,8 +125,8 @@ def height(span, default):
 def rhythm(clip,ratio,tight,medium,cuts=()):
     """Cut between framings on speech beats so no view holds for long.
 
-    A full-screen crop alternates with a close-up and a wide two-shot cuts in to a
-    close-up. Stretches without a planned crop use a centred close-up, never the letterbox. Pauses removed by tighten() always change the view,
+    The two tighter sizes alternate and the widest cuts in to the usual size (see
+    close.SIZES). Stretches without a planned crop use the usual size, never the letterbox. Pauses removed by tighten() always change the view,
     so the jump is hidden behind a reframe instead of a visible skip."""
     if not clip.get("edit") or ratio<=1.51:
         return tight,medium,0
@@ -136,14 +138,14 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
     marks.extend((edit[k],2) for k in ("turn","payoff") if k in edit)
     # Removed pauses are on the output frame grid, measured from the original start.
     jumps=sorted(b/30 for a,b in cuts)
-    # A medium span may name the view it alternates with (a faceless shot punches in).
-    spans=sorted([(c[0],c[1],c[2],height(c,1200),WIDER[height(c,1200)]) for c in tight]
-                 +[(c[0],c[1],c[2],720,c[3] if len(c)>3 else WIDER[720]) for c in medium])
+    wider,usual=views(clip)
+    spans=sorted([(c[0],c[1],c[2],height(c,1200),wider.get(height(c,1200),usual)) for c in tight]
+                 +[(c[0],c[1],c[2],height(c,720),wider.get(height(c,720),usual)) for c in medium])
     segments=[]
     cursor=0
     for a,b,x,h,other in spans+[(length,length,.5,0,0)]:
         if a-cursor>.6 or (a>cursor and not segments):
-            segments.append((cursor,a,.5,OPEN,WIDER[OPEN]))
+            segments.append((cursor,a,.5,usual,wider[usual]))
         elif a>cursor:
             # Absorb a sliver between two crops instead of flashing another view.
             segments[-1]=(segments[-1][0],a,*segments[-1][2:])
@@ -183,21 +185,24 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
     framed=[r for r in result if r[3]]
     if len(framed)>140:
         return tight,medium,0
-    tight=[(a,b,x) if v==1200 else (a,b,x,v) for a,b,x,v in framed if v>=1200]
-    medium=[(a,b,x) for a,b,x,v in framed if v==720]
+    widest=min(wider)
+    tight=[(a,b,x,v) for a,b,x,v in framed if v>widest]
+    medium=[(a,b,x,v) for a,b,x,v in framed if v==widest]
     return tight,medium,changes
 
 
 def graph(ratio, crops, medium=(), mirror=False):
     """Compose the vertical frame. A blurred extension sits behind the uncropped fallback.
 
-    Crops are 1080 wide at 720, 1200 or 1920 pixels high (1920 fills the screen).
+    Crops are 1080 wide at any even height up to 1920 (1920 fills the screen).
     Mirroring flips the finished picture before captions, so text stays readable."""
     base = "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1"
     flip = "hflip," if mirror else ""
     if ratio <= .64:
         return base+",scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"+flip+"ass=cue.ass,"
-    groups = {720: list(medium)}
+    groups = {}
+    for c in medium:
+        groups.setdefault(height(c,720),[]).append(c)
     for c in crops:
         groups.setdefault(height(c,1200),[]).append(c)
     layers = [(h, groups[h]) for h in sorted(groups) if groups[h]]
