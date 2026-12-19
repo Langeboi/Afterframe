@@ -148,29 +148,26 @@ class Publishing(unittest.TestCase):
         self.assertFalse(ap.status(self.state)["enabled"])
         self.verify.assert_not_called()
 
-    def test_new_only(self):
+    def test_every_new_job_publishes(self):
         old=self.inbox/"old.mp4"
-        old.touch()
+        old.write_bytes(b"in the library before auto-upload")
         self.finish("a"*20)
         self.enable()
-        old.write_bytes(b"later")
-        self.assertIsNone(ap.admission(self.state,old))
-        test=self.inbox/"renamed.mp4"
-        test.write_bytes(Path("sample/Test.S01E01.mp4").read_bytes())
+        config=ap.configuration(self.state)
+        # A file that was already waiting is admitted when its job starts.
+        self.assertEqual(ap.admission(self.state,old),config["session"])
         fresh=self.inbox/"new.mp4"
         fresh.touch()
-        config=ap.configuration(self.state)
-        config["started"]-=2_000_000_000
-        write(self.state/"autopilot.json",config)
-        self.assertIsNone(ap.admission(self.state,test))
         self.assertEqual(ap.admission(self.state,fresh),config["session"])
+        # Bundled samples never publish automatically.
+        test=self.inbox/"renamed.mp4"
+        test.write_bytes(Path("sample/Test.S01E01.mp4").read_bytes())
+        self.assertIsNone(ap.admission(self.state,test))
+        # A job finished before auto-upload was switched on stays manual.
         self.run_scheduler()
         self.send.assert_not_called()
-        self.finish()
         ap.disable(self.state)
-        self.enable()
-        self.run_scheduler()
-        self.send.assert_not_called()
+        self.assertIsNone(ap.admission(self.state,fresh))
 
     def test_public_interval_and_metadata(self):
         self.enable()
@@ -327,7 +324,7 @@ class Publishing(unittest.TestCase):
         self.assertEqual(pick["genre"],"Comedy")
         self.assertEqual(pick["tags"],["comedy","fun"])
 
-    def test_baseline_covers_nested_network_library(self):
+    def test_nested_network_library_files_publish(self):
         tv=self.state.parent/"tv"
         movies=self.state.parent/"films"
         movies.mkdir()
@@ -340,7 +337,8 @@ class Publishing(unittest.TestCase):
             cfg=ap.configuration(self.state)
             cfg["started"]=1
             write(self.state/"autopilot.json",cfg)
-            self.assertIsNone(ap.admission(self.state,existing,self.inbox))
+            # Files already in the library publish once their job starts.
+            self.assertEqual(ap.admission(self.state,existing,self.inbox),cfg["session"])
             (movies/"New (2025).mp4").touch()
             self.assertEqual(ap.admission(self.state,movies/"New (2025).mp4",self.inbox),cfg["session"])
 

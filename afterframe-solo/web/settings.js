@@ -313,11 +313,11 @@ function refreshMode(){
  const a=state.settings.autopilot;
  const ready=!!state.settings.connection.channel.id&&!!state.settings.youtube.audience;
  const when=a.next_at>state.now?'Next slot · '+new Date(a.next_at*1000).toLocaleString():'Waiting for an eligible short';
- const scope=state.settings.pulse.pulseOnly?'News station':a.includeQueue?'New files and waiting jobs':'New files only';
+ const scope=state.settings.pulse.pulseOnly?'News station':'Every new Short';
  const info=!a.available?'This installation only supports manual uploads.':
  a.enabled?scope+(a.includeSecond?' · Two TV & movies channels':'')+(a.includePulse?' · Pulse → '+esc(state.settings.pulseConnection.channel.name):'')+' · '+esc(state.settings.youtube.privacy)+
    ' · Up to '+a.perDay+' a day per channel, one about every '+a.gapMinutes+' min. Save a draft to hold a Short.':
- ready?'Review the channel, visibility and eligible sources before turning this on. Finished Shorts stay manual.':
+ ready?'Review the channel, visibility and eligible sources before turning this on. Shorts that are already finished can be added with Add to upload queue.':
  'Connect a channel and save the audience under Video defaults to enable auto-upload.';
  const action='<button type="button" class="uploadSwitch" data-account="autopilot" role="switch" aria-label="YouTube auto-upload" aria-checked="'+a.enabled+'" '+
  ((!a.available||!ready)&&!a.enabled?'disabled':'')+'><span aria-hidden="true"></span>'+(a.enabled?'On':'Off')+'</button>';
@@ -335,14 +335,13 @@ function reviewMode(){
  const ch=state.settings.connection.channel,defaults=state.settings.youtube,pulse=state.settings.pulseConnection.channel,only=state.settings.pulse.pulseOnly;
  const second=!only&&state.settings.secondConnection?.channel.id?state.settings.secondConnection.channel:null;
  dialog('Turn on auto-upload?', '<p>'+esc(ch.name)+' · '+esc(ch.id)+'</p>'+
- (only?'<p>New Pulse editions can publish automatically. Finished and in-progress jobs stay manual.</p>':'<p>New movies and episodes added to your shares or inbox will upload automatically. The first verified Short can go live immediately. Finished and in-progress jobs stay manual.</p>')+
+ (only?'<p>New Pulse editions can publish automatically. Finished and in-progress jobs stay manual.</p>':'<p>Every Short from a movie or episode that starts processing from now on uploads automatically. The first verified Short can go live immediately. Shorts that are already finished or rendering stay manual. Add them with Add to upload queue in the Shorts library.</p>')+
  '<p>Each channel uploads at most the daily number below, spread evenly over 24 hours. Manual uploads count too.</p>'+
  '<p>Visibility · <b>'+esc(defaults.privacy)+'</b><br>Audience · '+(defaults.audience==='kids'?'Made for kids':'Not made for kids')+
  '<br>Notify subscribers · '+(defaults.notify?'Yes':'No')+'</p>'+
  '<form id="activate"><div class="fields">'+field('perDay','Shorts per day, per channel',state.settings.autopilot.perDay||25,'number','min="1" max="100" required')+
  '<small>25 a day means one about every hour. YouTube allows 100 uploads a day per Google project.</small>'+
  (second?field('includeSecond','Also publish to '+esc(second.name)+' · '+esc(second.id)+'. Each Short goes to one channel only.',true,'check'):'')+
- (only?'':field('includeQueue','Also include waiting files already in the media queue ('+fmt(state.jobs.filter(j=>!j.active&&j.stage==='Waiting').length)+' waiting).',false,'check'))+
  (pulse.id?field('includePulse','Publish future Pulse editions to '+esc(pulse.name)+' · '+esc(pulse.id),only,'check',only?'required':''):
  '<small>Pulse stays local. Connect the Pulse channel to include it.</small>')+
  field('rights','I have permission to publish all selected material.',false,'check','required')+

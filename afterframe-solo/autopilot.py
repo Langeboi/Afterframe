@@ -125,7 +125,7 @@ def enable(state, inbox, data):
         raise prefs.Invalid("Confirm the saved visibility, audience, channel and publishing rights.")
     if any((state/"uploads").glob("*.pending")):
         raise prefs.Invalid("Check unfinished uploads in YouTube Studio first.")
-    include_queue=data.get("includeQueue",False)
+    include_queue=data.get("includeQueue",True)
     include_pulse=data.get("includePulse",False)
     if type(include_queue) is not bool or type(include_pulse) is not bool:
         raise prefs.Invalid("Choose which sources to publish.")
@@ -147,11 +147,7 @@ def enable(state, inbox, data):
             raise prefs.Invalid("Connect and confirm the second TV and movies channel first.")
         youtube.verify(state,second,"media2")
     youtube.verify(state,channel,primary)
-    # Snapshot names too, so a partially copied file cannot become eligible as its size changes.
-    excluded = []
-    if not include_queue:
-        index=media.discover(inbox,strict=True)
-        excluded = [row["origin"]+"/"+row["relative"] for row in index["items"].values()]
+    excluded = []   # kept for older readers; admission no longer skips files already in the library
     roots={name:str(path) for name,path in media.roots(inbox).items()}
     config = dict(policy=1, pulseChannel=pulse_channel, includeQueue=include_queue, includePulse=include_pulse,
                   session=secrets.token_hex(16), channel=channel, defaults=defaults,
@@ -185,12 +181,8 @@ def admission(state,source,inbox=None):
     inbox=inbox or source.parent
     if config.get("roots")!={name:str(path) for name,path in media.roots(inbox).items()}:
         return None
-    origin,relative=media.location(source,inbox)
-    if origin+"/"+relative in config["excluded"]:
-        return None
+    # Every job that starts while auto-upload is on publishes, however long its file has been in the library.
     stat = source.stat()
-    if not config["includeQueue"] and stat.st_ctime_ns <= config["started"]:
-        return None
     if stat.st_size in SAMPLES and hashlib.sha256(source.read_bytes()).hexdigest() == SAMPLES[stat.st_size]:
         return None
     return config["session"]
