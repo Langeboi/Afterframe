@@ -112,7 +112,7 @@ class Following(unittest.TestCase):
         clip = dict(start=0, end=20, edit=dict(turn=6, payoff=12),
                     words=[[i*.5, i*.5+.4, "word."] for i in range(40)])
         tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 20, (.3, .7, .6))], [])
-        moving = [x for _, _, x in tight+medium if isinstance(x, tuple)]
+        moving = [c[2] for c in tight+medium if isinstance(c[2], tuple)]
         self.assertEqual(len(moving), 1)
 
 
@@ -139,6 +139,27 @@ class Editing(unittest.TestCase):
         tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 10, .5)], [], cuts=[(60, 75)])
         bounds = sorted(b for _, b, *_ in tight+medium)
         self.assertIn(2.5, bounds)
+
+    def test_never_cuts_out_to_the_letterbox(self):
+        clip = self.clip(20)
+        tight, medium, _ = focus.rhythm(clip, 16/9, [(5, 12, .4, 1920)], [])
+        covered = sorted((c[0], c[1]) for c in tight+medium)
+        self.assertEqual(covered[0][0], 0)
+        self.assertAlmostEqual(covered[-1][1], 20)
+        self.assertTrue(all(b == c for (_, b), (c, _) in zip(covered, covered[1:])))
+        self.assertEqual(medium, [])  # Full screen and close-ups only.
+
+    def test_some_captions_are_scaled(self):
+        clip = dict(start=0, end=12, captions=True, title="The key", edit=dict(turn=4, payoff=10, turn_word=6),
+                    words=[[i*.6, i*.6+.5, w] for i, w in enumerate(
+                        "I came back for the key you left. What? You heard me. It was never yours.".split())])
+        windows = list(focus.caption_windows(clip))
+        big = focus.scaled(clip, windows, set())
+        self.assertTrue(big)
+        self.assertLess(len(big), len(windows))
+        self.assertIn(len(windows)-1, big)  # The payoff line.
+        script = focus.overlay(clip, "", lambda t: f"{t:.2f}", lambda t: [t], (), 16/9)
+        self.assertIn(r"\fscx118", script)
 
     def test_graph_fill_layer_and_mirror(self):
         graph = focus.graph(16/9, [(0, 2, .5, 1920), (2, 4, .4)], [(4, 6, .5)], mirror=True)

@@ -280,8 +280,8 @@ def analyze(source, clip, ratio):
                 continue
             choice = framing([g for _,g in part], ratio)
             if choice and not any(g for _,g in part):
-                # A shot without faces (an insert or a wide action shot) punches in to the centre.
-                medium.append((start/FPS, stop/FPS, choice[1], 1200))
+                # A shot without faces (an insert or a wide action shot) uses a centred close-up.
+                tight.append((start/FPS, stop/FPS, choice[1]))
             elif choice:
                 height, x = choice
                 keep(tight, medium, start/FPS, stop/FPS, x, height)

@@ -110,7 +110,10 @@ def position(a,x):
     return f"({x0:.5f}+{x1-x0:.5f}*{u}*{u}*(3-2*{u}))"
 
 
-WIDER = {1920: 1200, 1200: 720, 720: 0, 0: 720}
+# The view each framing cuts to. Nothing cuts out to a small letterboxed picture:
+# full screen and close-up alternate, and a wide two-shot cuts in to a close-up.
+WIDER = {1920: 1200, 1200: 1920, 720: 1200}
+OPEN = 1200  # Shots with no planned crop use a centred close-up instead of the letterbox.
 
 
 def height(span, default):
@@ -120,8 +123,8 @@ def height(span, default):
 def rhythm(clip,ratio,tight,medium,cuts=()):
     """Cut between framings on speech beats so no view holds for long.
 
-    A full-screen crop alternates with a close-up, a close-up with a medium view and a
-    medium view with the full frame. A shot without faces alternates medium and close-up. Pauses removed by tighten() always change the view,
+    A full-screen crop alternates with a close-up and a wide two-shot cuts in to a
+    close-up. Stretches without a planned crop use a centred close-up, never the letterbox. Pauses removed by tighten() always change the view,
     so the jump is hidden behind a reframe instead of a visible skip."""
     if not clip.get("edit") or ratio<=1.51:
         return tight,medium,0
@@ -139,8 +142,11 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
     segments=[]
     cursor=0
     for a,b,x,h,other in spans+[(length,length,.5,0,0)]:
-        if a-cursor>3:
-            segments.append((cursor,a,.5,0,720))
+        if a-cursor>.6 or (a>cursor and not segments):
+            segments.append((cursor,a,.5,OPEN,WIDER[OPEN]))
+        elif a>cursor:
+            # Absorb a sliver between two crops instead of flashing another view.
+            segments[-1]=(segments[-1][0],a,*segments[-1][2:])
         if a<b:
             segments.append((a,b,x,h,other))
         cursor=b
@@ -369,6 +375,32 @@ def caption_windows(clip, max_chars=30):
         yield i,j,begin-offset,finish-offset
 
 
+BIG = 1.32
+
+
+def scaled(clip, windows, marks):
+    """Pick the caption phrases to enlarge: the turn, the payoff and short punchy lines.
+
+    About one phrase in four at most, never two in a row, so size stays a signal."""
+    words = clip["words"]
+    edit = clip.get("edit") or {}
+    turn = edit.get("turn_word", -1)
+    beats, others = [], []
+    for k,(i,j,_,_) in enumerate(windows):
+        text = " ".join(w[2] for w in words[i:j]).rstrip(' "”’\'')
+        if (i <= turn < j) or ("payoff" in edit and j == len(words)):
+            beats.append(k)
+        elif (j-i <= 3 and text.endswith(("!","?","！","？"))) or (j-i <= 4 and any(n in marks for n in range(i,j))):
+            others.append(k)
+    chosen = set(beats)
+    for k in others:
+        if len(chosen) >= max(1, len(windows)//4):
+            break
+        if k-1 not in chosen and k+1 not in chosen:
+            chosen.add(k)
+    return chosen
+
+
 def fontsize(text, limit, area=820):
     width = sum(.98 if c in "MW@" else .34 if c in " I'.,!:" else .74 for c in text)
     return min(limit, int(area/max(width,1)))
@@ -400,7 +432,9 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
         add(2,"Head",0,end,rf"\an5\move(535,{y},535,{y-36},{until-300},{until})\fad(0,250)\fs{size}"
             r"\bord3\blur1\shad2\c&HFFFFFF&\fscx94\fscy94\t(0,170,\fscx100\fscy100)",text)
 
-    for i,j,begin,finish in caption_windows(clip):
+    windows = list(caption_windows(clip))
+    big = scaled(clip, windows, marks)
+    for k,(i,j,begin,finish) in enumerate(windows):
         tokens = [clean(w[2],32).upper() for w in clip["words"][i:j]]
         tight = ratio < 1.35 or any(c[0]<=begin<c[1] for c in crops)
         y = 1272 if lower else (1060 if tight else 1120)
@@ -412,9 +446,16 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
             rows.append((split,len(tokens),y+32,True))
         for first,last,cy,accent in rows:
             text = " ".join(tokens[first:last])
-            size = fontsize(text, 78 if accent else 70 if kind in ("urgent","reveal") else 66,
-                            740 if face=="DejaVu Serif" else 820)
-            fx = rf"\an5\fs{size}\fn{face}\fsp1\i{int(slant or (accent and kind=="speech"))}"
+            limit = 78 if accent else 70 if kind in ("urgent","reveal") else 66
+            if k in big:
+                # A larger phrase pops in slightly oversized and settles.
+                size = fontsize(text, round(limit*BIG), 900 if face=="DejaVu Serif" else 980)
+                pop = r"\fscx118\fscy118\t(0,130,\fscx100\fscy100)"
+                cy = cy-10 if cy<y else cy+10 if cy>y else cy
+            else:
+                size = fontsize(text, limit, 740 if face=="DejaVu Serif" else 820)
+                pop = ""
+            fx = rf"\an5\fs{size}\fn{face}\fsp1\i{int(slant or (accent and kind=="speech"))}"+pop
             emphasis=any(i+n in marks for n in range(first,last))
             position=accents.motion(510,cy,0,emphasis)
             shown=accents.painted(tokens[first:last],i+first,marks)
