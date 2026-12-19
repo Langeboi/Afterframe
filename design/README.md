@@ -4,6 +4,12 @@ Control uses a near-black background with blue highlights. These screenshots sho
 
 [![Solo dashboard showing the current render, next episodes, Pulse retry and both YouTube channels](Afterframe-Midnight.png)](Afterframe-Midnight.png)
 
+## Pulse 3D animation
+
+[Watch the narrated MP4](Pulse-Motion.mp4) or [browse 16 examples of the updated lighting](Pulse-Gallery.jpg). The 3D video uses three motion samples per frame and the same recorded narration, estimated captions and script as the earlier example below.
+
+[![Six scenes show a picture splitting into packets, traveling along different routes and coming back together](Pulse-Motion.jpg)](Pulse-Motion.jpg)
+
 ## Pulse explainer
 
 [Download the narrated MP4](Pulse-Explainer.mp4) or select the storyboard to view all six shots. The sample uses a hand-written script and estimated caption timing. The illustration follows a photo from the sender’s screen to the receiver’s, including a lost packet.

@@ -19,12 +19,15 @@ uniform mat4 camera;
 uniform mat4 light;
 out vec3 N, P;
 out vec4 tint, shadow;
+out vec2 printUV;
 void main(){
     vec2 c=cos(angle), s=sin(angle);
     mat3 R=mat3(c.x,s.x,0, -s.x*c.y,c.x*c.y,s.y, s.x*s.y,-c.x*s.y,c.y);
     N=normalize(R*(normal/size));
     P=R*(position*size)+origin;
     tint=material;
+    // Material channels 2 through 5 identify strips of the same printed image.
+    printUV=vec2(position.x+.5,(material.w-2.+.5-position.y)*.25);
     gl_Position=camera*vec4(P,1);
     shadow=light*vec4(P,1);
 }
@@ -33,11 +36,13 @@ FRAGMENT = """
 #version 330
 in vec3 N,P;
 in vec4 tint,shadow;
-uniform vec3 eye;
+in vec2 printUV;
+uniform sampler2D postcard;
+uniform vec3 eye,lamp;
 uniform sampler2DShadow occlusion;
 out vec4 color;
 void main(){
-    vec3 n=normalize(N), v=normalize(eye-P), l=normalize(vec3(-4,-5,9));
+    vec3 n=normalize(N), v=normalize(eye-P), l=normalize(lamp);
     vec3 uvw=shadow.xyz*.5+.5;
     float sun=texture(occlusion,uvw-vec3(0,0,.0018));
     float spec=pow(max(0.,dot(n,normalize(v+l))),48.);
@@ -47,7 +52,13 @@ void main(){
     vec3 ink=tint.rgb*(.44+.72*sun*max(0.,dot(n,l))+.15*n.z);
     ink+=vec3(.39,.58,.72)*spec*sun+vec3(.07,.15,.22)*bands;
     ink+=vec3(.18,.44,.55)*rim+vec3(.07,.22,.29)*max(0.,n.y);
-    color=vec4(mix(ink,tint.rgb,tint.w),1.);
+    if(tint.w>=2.){
+        vec3 paper=texture(postcard,printUV).rgb;
+        ink=mix(ink,paper*(.82+.18*sun)+.12*spec,smoothstep(.86,.99,n.z));
+    }else{
+        ink=mix(ink,tint.rgb,tint.w);
+    }
+    color=vec4(ink,1.);
 }
 """
 
@@ -88,12 +99,31 @@ class Stage:
         tex.repeat_x=tex.repeat_y=False
         self.map=ctx.framebuffer(depth_attachment=tex)
         self.texture=tex
-        self.sun=np.diag([1/6,1/6,-1/16,1.])@view(np.array([-4.,-5.,9.]),np.zeros(3))
-        self.sun[2,3]=0
-        self.program["light"].write(self.sun.T.astype("f4").tobytes())
+        self.light_sample(0,1)
         self.program["occlusion"]=0
+        self.program["postcard"]=1
+        self.print_texture=None
         ctx.enable(gl.DEPTH_TEST)
         log.event("Loaded Pulse 3D kit",renderer=ctx.info["GL_RENDERER"],samples=self.target.samples)
+
+    def light_sample(self,index,count):
+        import numpy as np
+        # A fixed disk of light directions gives softer shadows without flicker.
+        radius=0 if count==1 else 1.18*((index+.5)/count)**.5
+        a=index*2.39996323
+        lamp=np.array([-4.+radius*cos(a),-5.+radius*sin(a),9.])
+        sun=np.diag([1/6,1/6,-1/16,1.])@view(lamp,np.zeros(3))
+        sun[2,3]=0
+        self.sun=sun
+        self.program["light"].write(sun.T.astype("f4").tobytes())
+        self.program["lamp"].value=tuple(lamp)
+
+    def print_image(self,image):
+        if self.print_texture is None:
+            self.print_texture=self.ctx.texture(image.size,3,image.tobytes())
+            self.print_texture.repeat_x=self.print_texture.repeat_y=False
+            self.print_texture.build_mipmaps()
+        self.print_texture.use(1)
 
     def put(self,mesh,pos,size,color,spin=0,tilt=0):
         self.batches.setdefault(mesh,[]).append((*pos,*size,spin,tilt,*color))

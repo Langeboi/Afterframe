@@ -47,7 +47,7 @@ function drawPulse(){
      '<div class="field"><span id="voiceLabel">Voice preview</span>'+
      '<audio controls preload="none" id="voicePreview" aria-labelledby="voiceLabel"></audio></div>'+
      field('cinematic','3D animation · moving parts and camera transitions',c.cinematic,'check')+
-     field('detail','High-detail animation · smoother edges and shadows',c.detail,'check')+
+     field('detail','High-detail animation · smoother motion, edges and shadows',c.detail,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
      '</div>'+head('News sources','<button type="button" id="pulseAllFeeds">Select all</button>')+'<div class="fields">'+
      '<small>Choose at least two publishers. Feeds from the same company count once. Include security, hardware and research feeds for a wider search.</small>'+
@@ -114,6 +114,9 @@ function drawPulse(){
    (s.editing?'<small>'+Number(s.editing.accepted)+' of '+Number(s.editing.attempts)+' rewrites passed review · '+
       (s.editing.selected==='original'?'Kept the original script':'Selected the '+esc(s.editing.selected)+' opening')+'</small>':'')+
    (s.visuals?.length?'<small>Scene order · '+s.visuals.map(esc).join(' → ')+'</small>':'')+
+   (s.timings?.animation?.scenes?'<small>'+Number(s.timings.animation.previews)+' camera previews · '+
+      Number(s.timings.animation.cuts)+' planned angle changes · '+Number(s.timings.animation.samples)+' samples per 3D frame'+
+      (s.timings.animation.fallback_frame!=null?' · Switched to illustrations at frame '+Number(s.timings.animation.fallback_frame):'')+'</small>':'')+
    (s.check?.length?'<p>Double-check speech in scene '+esc(s.check.join(', '))+'. Whisper heard differences in the selected take.</p>':'')+
    syncInfo(s.timings?.sync)+
    (s.timings?'<small>'+Object.entries(s.timings).filter(([,v])=>typeof v==='number').map(([k,v])=>esc(k)+' '+secondsLabel(v)).join(' · ')+'</small>':'')+

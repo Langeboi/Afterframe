@@ -204,7 +204,8 @@ def publish_local(out,state,key,date,settings,story,sources,started,session=None
         before=time.monotonic()
         stills=pulse_images.illustrate(story["title"],story["beats"])
         timings["illustrations"]=round(time.monotonic()-before,2)
-        duration,words=video.render(folder,story["beats"],settings,model_root,stills,timings)
+        render_settings=dict(settings,edition=key,deadline=started+14400 if settings["quality"] else None)
+        duration,words=video.render(folder,story["beats"],render_settings,model_root,stills,timings)
         elapsed=round(time.monotonic()-started,2)
         credit=("Official source · "+sources[0]["name"]+"\n\n") if len(sources)==1 else ""
         description=credit+story["description"]+"\n\nSources\n"+"\n".join(

@@ -319,7 +319,7 @@ def traffic(p,t,u):
     return (24-54*u,58+14*sin(pi*u),10.55-3.7*sin(pi*u)**2,(0,0,.15))
 
 
-def capture(stage,kind,t,u,view=None):
+def capture(stage,kind,t,u,view=None,camera=None):
     p=stage.put
     if kind in ("gpu","cooling","vram","rebuild"):
         params=card(p,kind,t,u)
@@ -336,7 +336,7 @@ def capture(stage,kind,t,u,view=None):
             params=(0,84,width,target)
         else:
             params=(az+18,el-8,width*(.82+.24*u),target)
-    return stage.capture(*params)
+    return stage.capture(*(camera(params) if camera else params))
 
 
 SCENES={"warehouse":warehouse,"traffic":traffic}

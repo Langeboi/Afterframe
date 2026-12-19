@@ -2,9 +2,9 @@
 
 Afterframe Solo creates 30–60 second information videos on the same host as TV and movie Shorts. Connect a separate **Pulse news** channel in YouTube settings to publish news. [Auto-upload](afterframe-solo/README.md#youtube-auto-upload) requires explicit approval for future editions.
 
-[Watch the 38-second postcard example](design/Pulse-Explainer.mp4) · [See the six scenes](design/Pulse-Explainer.jpg)
+[Watch the 38-second 3D postcard example](design/Pulse-Motion.mp4) · [See the six scenes](design/Pulse-Motion.jpg) · [Browse the animation gallery](design/Pulse-Gallery.jpg)
 
-This example uses a hand-written explanation, Michael’s local narration and the Pulse compositor. It demonstrates the visual style with estimated caption timings. A production edition uses current articles, the local writer and your saved voice settings.
+This example reuses the [earlier demo’s](design/Pulse-Explainer.mp4) hand-written explanation and recorded Michael narration. It uses three motion samples per frame. The gallery shows the newer nine-sample lighting pass. It demonstrates the visual style with estimated caption timings. A production edition uses current articles, the local writer and your saved voice settings.
 
 ## Daily order on one server
 
@@ -107,6 +107,12 @@ Kokoro narrates each scene separately. Sentence timings use the synthesized audi
 ### Illustrated explanations
 
 **3D animation** and **High-detail animation** are enabled by default. Pulse combines procedural diagrams with 3D subjects using a bundled kit of meshes made in Blender. It moves the camera through the scene and animates individual parts such as impellers, cooling fins, lenses and chip packages. The style is illustrative. Dimensions and component counts can differ from an actual product.
+
+With **Quality mode** and **3D animation** enabled, Pulse tries four camera paths at six points in each eligible scene. It scores movement, framing and edge clipping, favors different angles across scenes and uses the daily edition and spoken line to vary its choices. A change of angle can follow a phrase boundary in longer scenes. Captions stay sharp and in place. The review desk shows the preview count, planned angle changes and sampling level. Search Activity for **Pulse scene framed** to see a single choice. The Studio ZIP records the camera plan for each scene in `pulse.json`.
+
+A photo can break into strips, travel along separate paths, lose one piece and receive the missing data. A security story can use a scanner to find a fault and a mechanical arm to place a patch. Conveyors show a queue forming or parallel work. Pulse chooses from a library of animated examples. Charts, text examples and comparisons keep their illustrated presentation.
+
+Enable **High-detail animation** as well for up to nine lighting and motion samples per 3D frame. Pulse estimates cost from previews, checks encoding speed every second of video and cuts back on extra passes when time is short. It reserves an estimated four minutes for finishing and verification. The existing four-hour limit covers the entire attempt, including research and speech. Completion time depends on the story, hardware and model cache.
 
 The script determines the shots. For example, an explanation of full attention can show why doubling the input from four tokens to eight increases the number of scores from 16 to 64. FlashAttention scenes can illustrate memory transfers, processing one tile at a time and updating the running result. These example grids illustrate the arithmetic and do not represent measured speedups.
 

@@ -1,6 +1,7 @@
 """Local speech, motion graphics and sound design for Pulse."""
 import caption_sync
 import pulse_visuals
+import pulse_scenes
 import hashlib
 from functools import lru_cache
 import math
@@ -270,14 +271,16 @@ def feather():
     return Image.fromarray((255*f*f*(3-2*f)).astype("uint8"))
 
 
-def subject(image,stage,beat,t,u,detail):
+def subject(image,stage,beat,t,u,detail,samples=1):
     from PIL import Image,ImageChops,ImageFilter,ImageOps,ImageDraw
     kind=beat.get("shot",beat["art"])
     view=beat.get("visual",kind)
     # A close study holds the exploded pose. The closing shot builds inward.
-    pos={"macro":.36+.24*u,"assembly":.5+.5*pulse_explain.ease(u),
-         "inspect":.21+.08*u}.get(view,u)
-    model=pulse_motion.capture(stage,kind,t,pos,view) if stage else None
+    pos=pulse_scenes.position(view,u)
+    if stage and beat.get("motion"):
+        model=pulse_scenes.exposure(stage,beat,t,u,samples,FPS)
+    else:
+        model=pulse_motion.capture(stage,kind,t,pos,view) if stage else None
     if model is not None:
         model.putalpha(ImageChops.multiply(model.getchannel("A"),feather()))
         base=image.crop((0,470,1080,1294))
@@ -305,7 +308,7 @@ def subject(image,stage,beat,t,u,detail):
         image.paste(outline,(0,470),ImageChops.multiply(mask,feather()))
 
 
-def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=None):
+def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=None,samples=1):
     from PIL import Image,ImageDraw
     image=backdrop().copy()
     i=max(n for n,beat in enumerate(beats) if beat["start"]<=t)
@@ -315,8 +318,9 @@ def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=N
     u=min(1,age/max(.01,length))
     visual=beat.get("visual")
     insert=stills and i in stills and visual!="phrase" and age<min(1.7,.32*length)
-    if visual!="phrase" and not pulse_visuals.illustration(image,beat,pulse_visuals.progress(beat,u),fit):
-        subject(image,stage,beat,t,u,detail)
+    physical=stage and beat.get("motion")
+    if visual!="phrase" and (physical or not pulse_visuals.illustration(image,beat,pulse_visuals.progress(beat,u),fit)):
+        subject(image,stage,beat,t,u,detail,samples)
     if insert:
         art=backdrop().copy()
         art.paste(stills[i],(92,575))
@@ -389,16 +393,47 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
         with pulse_gl.renderer(settings.get("cinematic",True),detail) as stage, subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
             transition={}
             frames=round(duration*FPS)
+            deadline=settings.get("deadline")
+            samples=1
+            if settings.get("quality"):
+                before=time.monotonic()
+                try:
+                    stats=pulse_scenes.prepare(stage,beats,settings.get("edition",""),deadline,frames,detail)
+                except Exception as exc:
+                    log.event("Pulse camera previews failed, using illustrations",level="warn",error=str(exc)[:240])
+                    stage=None
+                    stats=pulse_scenes.prepare(None,beats,"",deadline,frames,detail)
+                timings["previews"]=round(time.monotonic()-before,2)
+                timings["animation"]=stats
+                samples=stats["samples"]
+                if stats["scenes"]:
+                    log.event("Pulse cameras selected",**stats)
+                    for i,b in enumerate(beats,1):
+                        if b.get("motion"):
+                            log.event("Pulse scene framed",scene=i,visual=b["visual"],
+                                      cut_at=b.get("cut_at"),**b["motion"])
+            clock=time.monotonic()
             for n in range(frames):
                 if n%FPS==0:
+                    if n and samples>1 and deadline:
+                        cost=(time.monotonic()-clock)/(FPS*samples)
+                        limit=pulse_scenes.sample_count(cost,frames-n,deadline)
+                        if limit<samples:
+                            log.event("Reduced Pulse rendering passes to stay within budget",
+                                      frame=n,samples=limit,remaining_s=round(deadline-time.monotonic()))
+                            samples=limit
+                            timings["animation"]["samples"]=samples
+                    clock=time.monotonic()
                     log.progress(54+42*n/frames,frame=n,frames=frames)
                 try:
-                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,stage,transition)
+                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,stage,transition,samples)
                 except Exception as exc:
                     if stage is None:
                         raise
                     log.event("Pulse 3D interrupted, switching to illustrations",level="warn",
-                              frame=n,error=type(exc).__name__)
+                              frame=n,error=str(exc)[:240])
+                    if "animation" in timings:
+                        timings["animation"]["fallback_frame"]=n
                     stage=None
                     img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,transition=transition)
                 if n==FPS:

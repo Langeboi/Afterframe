@@ -45,6 +45,7 @@ def direct(beats, words):
     used=set()
     offset=0
     for i,b in enumerate(beats):
+        b.pop("motion",None)
         line=b["line"]
         tokens=line.split()
         speech=words[offset:offset+len(tokens)]
@@ -99,6 +100,12 @@ def direct(beats, words):
             if idx<len(speech):
                 cue=max(.24,min(.76,(speech[idx][0]-b["start"])/duration))
         b["action_at"]=round(cue,3)
+        b.pop("cut_at",None)
+        for j,token in enumerate(tokens[:len(speech)-1]):
+            when=(speech[j+1][0]-b["start"])/duration
+            if duration>=4.5 and .29<=when<=.71 and token.rstrip('"”’').endswith((".","?","!",",",";")):
+                b["cut_at"]=round(when,3)
+                break
         if visual=="steps":
             marks=[]
             for step in board["labels"]:
