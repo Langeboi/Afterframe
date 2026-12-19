@@ -207,7 +207,8 @@ def publish_local(out,state,key,date,settings,story,sources,started,session=None
         before=time.monotonic()
         stills=pulse_images.illustrate(story["title"],story["beats"])
         timings["illustrations"]=round(time.monotonic()-before,2)
-        render_settings=dict(settings,edition=key,deadline=started+14400 if settings["quality"] else None)
+        render_settings=dict(settings,edition=key,deadline=started+14400 if settings["quality"] else None,
+                             story_model=story.get("model3d"))
         duration,words=video.render(folder,story["beats"],render_settings,model_root,stills,timings)
         elapsed=round(time.monotonic()-started,2)
         credit=("Official source · "+sources[0]["name"]+"\n\n") if len(sources)==1 else ""
@@ -221,7 +222,8 @@ def publish_local(out,state,key,date,settings,story,sources,started,session=None
         write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],
               voice=settings["voice"],quality=settings["quality"],pace=settings["pace"],cinematic=settings["cinematic"],
               detail=settings["detail"],backgrounds=settings["backgrounds"],
-              backgroundMotion=settings["backgroundMotion"],editing=editing,scenes=story["beats"],timings=timings,illustrated=list(stills)))
+              backgroundMotion=settings["backgroundMotion"],editing=editing,scenes=story["beats"],timings=timings,illustrated=list(stills),
+              story_model=story.get("model3d")))
         write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip],session=session))
         job=EXCHANGE/key
         job.mkdir(exist_ok=True)

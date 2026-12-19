@@ -65,9 +65,9 @@ def camera_cuts(tokens,speech,start,duration):
     return []
 
 
-def direct(beats, words):
+def direct(beats, words, story=None):
     """Make a single shot list after alignment, before rendering any frames."""
-    pulse_motion.plan(beats)
+    pulse_motion.plan(beats,story)
     topic=" ".join(b["line"] for b in beats).lower()
     packets=bool(re.search(r"\b(?:packets?|tcp)\b",topic))
     security=bool(re.search(r"\b(?:security|vulnerabilit\w*|cve|breach|attack\w*|software|bugs?|patch\w*)\b",topic))
@@ -90,7 +90,7 @@ def direct(beats, words):
             choices.append((board["kind"],re.search(board["kind"],line,re.I)))
         if packets and i==0 and re.search(r"\b(photo|picture|image|postcard)\b",line,re.I):
             choices.append(("postcard",re.search(r"lost|missing|loss|hole",line,re.I)))
-        if shot in TECHNICAL:
+        if shot in TECHNICAL or shot.startswith("story:"):
             choices.append((shot,None))
         # Prefer the part the viewer just heard over an abstract capacity
         # or price metaphor. Keep explicit packet demonstrations intact.

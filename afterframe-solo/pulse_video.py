@@ -19,6 +19,7 @@ import time
 import pulse_explain
 import pulse_parts
 import pulse_gl
+import pulse_models
 import pulse_motion
 import pulse_voice
 import resources
@@ -438,7 +439,14 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
         wav.writeframes(pcm)
     log.stage("Aligning Pulse captions")
     words,sync=caption_sync.review(audio,words,0,duration,pulse=True,pull=os.getenv("AUTO_PULL","1")=="1")
-    visuals=pulse_visuals.direct(beats,words)
+    story=settings.get("story_model")
+    if story:
+        try:
+            story=pulse_models.validate(story)
+        except pulse_models.Invalid as exc:
+            log.event("Pulse story model set aside",level="warn",reason=str(exc))
+            story=None
+    visuals=pulse_visuals.direct(beats,words,story)
     locations=pulse_sets.plan(beats,settings.get("backgrounds",True),settings.get("edition",""),
                               settings.get("backgroundMotion",True))
     joins=pulse_flow.plan(beats,stills)
@@ -468,6 +476,9 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
                     stage=None
                     stats=pulse_scenes.prepare(None,beats,"",deadline,frames,detail)
                 timings["previews"]=round(time.monotonic()-before,2)
+                if story:
+                    stats["story_model"]=dict(subject=story["subject"],parts=len(story["parts"]),
+                        scenes=[b["model"]["scene"] for b in beats if str(b.get("shot","")).startswith("story:")])
                 stats["connections"]=sum(
                     bool(a.get("motion") and b.get("motion") and b["join"]["kind"] not in ("wipe","dissolve"))
                     for a,b in zip(beats,beats[1:]))

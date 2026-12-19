@@ -8,6 +8,8 @@ from pulse_materials import (AQUA, BODY, COPPER, DIE, GOLD, GUN, HOT, INK, LIME,
 from pulse_hardware import (battery, camera, card, chip, clock, disk, laptop, modules,  # noqa: F401
                             phone, rack, screw, sound, traffic, warehouse, workers)
 from pulse_attention import accumulate, draw_math, flow, pairs
+import pulse_models
+import pulse_parts
 import pulse_rigs
 
 
@@ -46,12 +48,33 @@ def shot(beat,attention=False):
     return beat["art"]
 
 
-def plan(beats):
+# Precise demonstrations that a story model should not replace.
+EXACT={"pairs","tiles","accumulate","roundtrip","robot","warehouse","traffic","workers","cooling","vram","rebuild"}
+STORY={}
+
+
+def story_shot(b,spec):
+    """Use the edition's own model when the writer chose it for this scene."""
+    step=b.get("model")
+    if not spec or not isinstance(step,dict) or step.get("scene") not in pulse_models.SCENES:
+        return None
+    if pulse_models.step_for(spec,step["scene"]) is None:
+        return None
+    if b["shot"] in EXACT or pulse_parts.device(b["line"])==b["shot"]:
+        return None
+    kind="story:"+step["scene"]
+    SCENES[kind]=pulse_models.scene_function(spec,step["scene"])
+    STORY[kind]=(spec,step["scene"])
+    return kind
+
+
+def plan(beats,story=None):
     attention=any(ATTENTION.search(b["line"]) for b in beats)
     for i,b in enumerate(beats):
         b["shot"]=shot(b,attention)
         if b["shot"]=="gpu" and i==len(beats)-1 and beats[0]["shot"]=="gpu":
             b["shot"]="rebuild"
+        b["shot"]=story_shot(b,story) or b["shot"]
 
 
 def capture(stage,kind,t,u,view=None,camera=None):
@@ -93,6 +116,8 @@ def reference(kind,t,u):
         return "Graphics card",(-1.746,0,z+.55)
     if kind=="robot":
         return "Gripper",pulse_rigs.gripper(t,u)
+    if kind in STORY:
+        return pulse_models.label(*STORY[kind],t,u)
     return {
         "network":("Ethernet port",(-1.1685,-1.63,.02)),
         "battery":("Battery pack",(0,-1.49,.14)),
