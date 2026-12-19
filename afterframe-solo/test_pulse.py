@@ -755,6 +755,31 @@ class Cinematic(unittest.TestCase):
         with patch.dict("sys.modules",moderngl=fake),patch.dict("os.environ",{"PULSE_GL_DEVICE":"0"}):
             self.assertIs(pulse_gl.open_context(),devices[0])
 
+    def test_material_finishes(self):
+        import pulse_gl
+        from pulse_materials import GOLD,PCB
+        self.assertEqual(pulse_gl.finish(GOLD)[0],.85)
+        self.assertEqual(pulse_gl.finish(PCB)[0],0)
+        self.assertEqual(pulse_gl.finish((.3,.3,.3,0)),pulse_gl.DEFAULT_FINISH)
+        self.assertEqual(pulse_gl.finish((.3,.3,.3,0,1,.2)),(1,.2))
+
+    @unittest.skipUnless(__import__("os").getenv("SMOKE"),"set SMOKE=1 to run EGL")
+    def test_gpu_exposure_matches_single_sample(self):
+        import pulse_gl
+        import pulse_motion as motion
+        import pulse_scenes as scenes
+        from PIL import ImageChops
+        with pulse_gl.renderer(True,False) as stage:
+            single=motion.capture(stage,"chip",1,.5)
+            # Identical samples must average back to the single exposure.
+            blended=scenes.shutter(stage,3,30,lambda dt:motion.capture(stage,"chip",1,.5))
+            self.assertEqual(blended.size,(1080,824))
+            delta=ImageChops.difference(single,blended).convert("L")
+            self.assertLess(sum(delta.histogram()[12:]),1080*824*.01)
+            moving=scenes.shutter(stage,3,30,lambda dt:motion.capture(stage,"cooling",2+dt*20,.5))
+            self.assertTrue(moving.getchannel("A").getbbox())
+            self.assertIsNone(scenes.shutter(stage,3,30,lambda dt:None))
+
     @unittest.skipUnless(__import__("os").getenv("SMOKE"),"set SMOKE=1 to run EGL")
     def test_animated_kit(self):
         import pulse_motion as motion

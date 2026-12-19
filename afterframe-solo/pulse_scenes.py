@@ -428,6 +428,16 @@ def shutter(stage,count,fps,draw):
     from PIL import Image
     if count==1:
         return draw(0)
+    if getattr(stage,"accumulates",False) is True:
+        # Sum the samples in linear HDR on the GPU and read back once.
+        stage.begin(count)
+        try:
+            for i in range(count):
+                stage.light_sample(i,count)
+                draw((i/(count-1)-.5)*.42/fps)
+        finally:
+            stage.light_sample(0,1)
+        return stage.finish()
     result=None
     for i in range(count):
         dt=(i/(count-1)-.5)*.42/fps
