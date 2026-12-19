@@ -147,6 +147,20 @@ class Publishing(unittest.TestCase):
         self.assertEqual(self.send.call_count,4)
         self.assertEqual(ap.status(self.state)["channels"]["media"]["today"],4)
 
+    def test_daily_limit_changes_without_restarting(self):
+        with self.assertRaises(prefs.Invalid):
+            ap.set_limit(self.state,10)
+        self.enable()
+        session=ap.configuration(self.state)["session"]
+        for bad in (0,101,"10",2.5,True):
+            with self.assertRaises(prefs.Invalid):
+                ap.set_limit(self.state,bad)
+        ap.set_limit(self.state,48)
+        config=ap.configuration(self.state)
+        self.assertEqual(config["session"],session)
+        self.assertEqual(ap.status(self.state)["perDay"],48)
+        self.assertEqual(ap.status(self.state)["gapMinutes"],30)
+
     def test_off_and_on_again_cannot_burst(self):
         self.enable()
         self.finish(count=3)

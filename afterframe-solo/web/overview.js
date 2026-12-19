@@ -119,15 +119,17 @@ function newsPanel(){
 
 function channelsPanel(){
  const s=state.settings;
- function row(con,label,kind){
-    const ch=con.channel;
+ const a=s.autopilot;
+ function row(con,label,kind,dest){
+    const ch=con.channel,count=a.enabled&&a.channels?.[dest];
+    const sub=!ch.id?(con.token?'Check connection':'Connect YouTube'):count?label+' · '+count.today+' of '+a.perDay+' today':label;
     return '<a class="channelRow" href="#youtube"><span class="channelArt '+(kind==='pulse'?'violet':'blue')+'">'+icon(kind,22)+'</span>'+
-     '<span class="rowLabel"><b>'+esc(ch.name||label)+'</b><small>'+esc(ch.id?label:con.token?'Check connection':'Connect YouTube')+'</small></span>'+
+     '<span class="rowLabel"><b>'+esc(ch.name||label)+'</b><small>'+esc(sub)+'</small></span>'+
      pill(ch.id?'Verified':'Local only',ch.id?'good':'')+'</a>';
  }
  const mode=s.autopilot.enabled?'On · '+(s.pulse.pulseOnly?'Pulse':s.autopilot.includePulse||s.autopilot.includeSecond?'Several channels':'TV & movies'):'Off · Manual review';
  return '<section class="panel channelsPanel">'+head('YouTube channels',link('youtube','Manage'))+
-   (s.pulse.pulseOnly?'':row(s.connection,'TV & movies','shorts'))+(s.secondConnection?.token?row(s.secondConnection,'TV & movies · second','shorts'):'')+row(s.pulseConnection,'Pulse news','pulse')+
+   (s.pulse.pulseOnly?'':row(s.connection,'TV & movies','shorts','media'))+(s.secondConnection?.token?row(s.secondConnection,'TV & movies · second','shorts','media2'):'')+row(s.pulseConnection,'Pulse news','pulse','pulse')+
    '<div class="between"><small>Auto-upload</small><b>'+esc(mode)+'</b></div></section>';
 }
 function overview(){
