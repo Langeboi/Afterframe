@@ -24,6 +24,11 @@ import telemetry as log
 WRITERS=("auto","qwen2.5:3b","qwen2.5:7b","qwen3:4b","qwen3:8b")
 
 
+def automatic_writer(gpu_free):
+    """The writer "Automatic" picks: the 7B model with 8 GB of free GPU memory, else 3B."""
+    return "qwen2.5:7b" if (gpu_free or 0)>=8000 else "qwen2.5:3b"
+
+
 def defaults():
     return dict(enabled=True,pulseFirst=False,autoRetry=True,briefs=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,backgrounds=True,backgroundMotion=True,
                 model="auto",feeds=list(news.FEEDS))
@@ -295,7 +300,7 @@ def tick(state,out,now=None):
         if last.get("date")==date and (due is None or now.timestamp()<due):
             return False
     if settings["model"]=="auto":
-        settings["model"]="qwen2.5:7b" if resources.live().get("gpu_free",0)>=8000 else "qwen2.5:3b"
+        settings["model"]=automatic_writer(resources.live().get("gpu_free",0))
     retry=last.get("retry",0)+int(not recovering) if last.get("date")==date else 0
     def record(stage,note,**fields):
         if extra:

@@ -35,6 +35,15 @@ function age(ts){
  const s=Math.max(0,Math.floor(state.now-ts));
  return s<60?s+'s ago':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago';
 }
+// "qwen3:4b" -> "Qwen 3 · 4B", "qwen2.5:7b" -> "Qwen 2.5 · 7B". Other names pass through.
+function modelName(m){
+ const q=String(m||'').match(/^qwen([\d.]+):([\d.]+)b$/i);
+ return q?'Qwen '+q[1]+' · '+q[2].toUpperCase()+'B':String(m||'');
+}
+// Options for a model picker whose "auto" entry names what Automatic resolves to right now.
+function modelOptions(list,auto,name=modelName){
+ return Object.fromEntries(list.map(m=>[m,m==='auto'?(auto?'Automatic · '+name(auto):'Automatic'):name(m)]));
+}
 function pill(text,style=''){return '<span class="pill '+style+'"><i class="dot"></i>'+esc(text)+'</span>'}
 function title(name){return esc(titlePlain(name))}
 function titlePlain(name){return name.replace(/\.[^.]+$/,'').replace(/[._]/g,' ').replace(/(S\d+E\d+).*/i,' · $1')}
@@ -64,7 +73,8 @@ function host(key){
    if(h.memory)detail+=bar('Memory', (h.available/1024).toFixed(1)+' of '+(h.memory/1024).toFixed(1)+' GiB available',100-100*h.available/h.memory,'blue');
    if(h.gpu_name&&h.utilization!=null)detail+=bar(esc(h.gpu_name),h.utilization+'%',h.utilization,'mint');
    if(h.disk_total)detail+=bar('Storage',bytes(h.free)+' available',100-100*h.free/h.disk_total,'violet');
-   detail+=row('CPU threads',h.threads)+row('Encoder',encoder)+row('Transcription', (h.speech||'')+' · '+(h.device||'').toUpperCase())+row('Ranking',h.ranking||h.llm||'Dialogue rules');
+   detail+=row('CPU threads',h.threads)+row('Encoder',encoder)+row('Transcription', (h.speech||'')+' · '+(h.device||'').toUpperCase())+row('Ranking model',h.llm?modelName(h.llm)+(state.settings.processing.model==='auto'?' · automatic':''):'Dialogue rules only')+
+     (h.ranking&&h.ranking!==h.llm?row('Last ranked with',modelName(h.ranking)):'');
    if(h.gpu_total)detail+=row('GPU memory',h.gpu_free+' MiB free');
  }
  return '<div class="host">'+detail+'<small>Heartbeat · '+age(h.ts)+'</small></div>';
@@ -188,7 +198,7 @@ function editInfo(c){
  const filters=(e.bleeps||[]).map(([a])=>jump('Bleep',a));
  return '<div class="editBeats">'+jump('Opening',0)+jump(e.arc?'Setback':'Turn',e.turn)+jump(e.arc?'Payoff':'Closing line',e.payoff)+'</div>'+
  (filters.length?'<div class="editBeats">'+filters.join('')+'</div>':'')+
- '<small class="syncNote">'+esc((e.editor==='rules'?'Dialogue rules':'Local model')+
+ '<small class="syncNote">'+esc((e.editor==='rules'?'Dialogue rules':e.model?'Ranked by '+modelName(e.model):'Local model')+
  (e.arc?' · Three scenes':'')+(e.visual?' · Frames and dialogue':'')+(e.context?' · Extra context for '+e.context:'')+(e.reframes?' · '+e.reframes+' framing cuts':'')+
  ' · '+secondsLabel(e.tail)+' after closing line'+(e.fade?' · '+esc(e.fade)+'s fade':'')+
  (e.soundtrack&&e.soundtrack!=='off'?' · Music · '+esc(e.soundtrack):'')+(e.cuts?' · '+e.cuts+' trims ('+secondsLabel(e.trim_s)+' removed)':''))+'</small>';

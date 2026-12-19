@@ -105,9 +105,9 @@ def configure():
     card=cards[0] if cards else {}
     p=choose(threads,ram,card.get("free",0))
     p.update(memory=total,gpu_name=card.get("name",""),gpu_index=card.get("index",0))
-    AUTOMATIC.update(speech=p["speech"],llm=p["llm"])
     p["speech"]=os.getenv("WHISPER_MODEL") or p["speech"]
     p["llm"]=os.getenv("LLM_MODEL") or p["llm"]
+    AUTOMATIC.update(speech=p["speech"],llm=p["llm"])
     candidates=["NVENC"] if cards else []
     if not cpu_only:
         candidates.extend(str(d) for d in sorted(Path("/dev/dri").glob("renderD*")))
@@ -125,7 +125,7 @@ def configure():
 
 
 def live():
-    profile=dict(PROFILE)
+    profile=dict(PROFILE,automatic=dict(AUTOMATIC))
     _,_,ram=limits()
     profile["available"]=ram
     for gpu in nvidia() if profile.get("gpu_name") else []:
