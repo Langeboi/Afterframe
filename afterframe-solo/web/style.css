@@ -197,6 +197,7 @@ output:empty,.fields .line:empty{display:none}
 summary{cursor:pointer;font-size:13px;font-weight:600}
 details{padding-top:16px;border-top:1px solid var(--line)}
 details ol{padding-left:17px;font-size:13px;line-height:1.6;color:var(--sub)}
+ol.steps{padding-left:18px;font-size:13px;line-height:1.9;color:var(--sub)}ol.steps li.good{color:var(--mint)}
 details li{margin:8px 0}
 details code{display:block;margin:8px 0;padding:9px 10px;background:var(--page);border-radius:7px;overflow-wrap:anywhere;color:var(--text);font-size:12px}
 .fields .line{flex-wrap:wrap}

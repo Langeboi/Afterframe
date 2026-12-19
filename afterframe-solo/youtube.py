@@ -1,4 +1,8 @@
-"""Channel verification and shared single-video transfer ledger."""
+"""YouTube connection, channel verification and the shared single-video transfer ledger.
+
+Setup needs one Google OAuth client, pasted into the dashboard. A Desktop app client is the
+simplest: Google accepts any loopback redirect for it, so nothing has to be registered.
+"""
 import base64
 import hashlib
 import json
@@ -7,7 +11,7 @@ from pathlib import Path
 import secrets
 import threading
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
 
 from common import read, write
@@ -41,33 +45,105 @@ def destination(manifest):
     return "media"
 
 
+LOOPBACK = ("127.0.0.1","localhost","[::1]")
+PATH = "/youtube/callback"
+
+
+def client_kind(data=None):
+    data=stored(DIRECTORY/"client_secret.json",{}) if data is None else data
+    return next((kind for kind in ("installed","web") if isinstance(data.get(kind),dict)),None)
+
+
 def connection(destination="media"):
     key=prefix(destination)
     token=(DIRECTORY/(key+"token.json")).is_file()
-    return dict(callback=CALLBACK, configured=(DIRECTORY/"client_secret.json").is_file(),
+    data=stored(DIRECTORY/"client_secret.json",{})
+    kind=client_kind(data)
+    return dict(callback=CALLBACK, configured=bool(kind), client=kind,
+                clientId=(data.get(kind) or {}).get("client_id","") if kind else "",
                 token=token,channel=stored(DIRECTORY/(key+"verified.json"),{}) if token else {})
 
 
+def loopback(origin):
+    parts=urlsplit(origin or "")
+    return parts.scheme=="http" and parts.netloc.rsplit(":",1)[0] in LOOPBACK and not parts.path.strip("/")
+
+
+def callback_for(kind,origin=None):
+    """Desktop clients accept any loopback address, so they follow the address in the browser.
+
+    Web clients need the exact redirect URI registered in Google Cloud (YOUTUBE_CALLBACK).
+    """
+    origin=(origin or "").rstrip("/")
+    if kind=="installed":
+        if loopback(origin):
+            return origin+PATH
+        if loopback(CALLBACK.removesuffix(PATH)) and not origin:
+            return CALLBACK
+        raise Invalid("Desktop app clients only work on this computer or through an SSH tunnel. "
+                      "Open Solo at http://127.0.0.1 or use a Web application client.")
+    if origin and origin!=CALLBACK.removesuffix(PATH):
+        raise Invalid(f"Open Solo at {CALLBACK.removesuffix(PATH)} to connect, or switch to a Desktop app client.")
+    return CALLBACK
+
+
+def save_client(raw):
+    """Store a Google OAuth client from its downloaded JSON (pasted text or parsed object)."""
+    try:
+        data=json.loads(raw) if isinstance(raw,str) else raw
+    except ValueError:
+        raise Invalid("Paste the whole JSON file you downloaded from Google Cloud.") from None
+    if not isinstance(data,dict):
+        raise Invalid("Paste the whole JSON file you downloaded from Google Cloud.")
+    kind=client_kind(data)
+    entry=data.get(kind) if kind else None
+    if not entry or not str(entry.get("client_id","")).endswith(".apps.googleusercontent.com") or not entry.get("client_secret"):
+        raise Invalid("This is not a Google OAuth client file. Create a Desktop app client and download its JSON.")
+    if kind=="web" and CALLBACK not in entry.get("redirect_uris",[]):
+        raise Invalid(f"Add {CALLBACK} as an authorized redirect URI in Google Cloud, download the JSON again, "
+                      "or use a Desktop app client instead.")
+    keep=dict(client_id=entry["client_id"],client_secret=entry["client_secret"])
+    if kind=="web":
+        keep["redirect_uris"]=list(entry["redirect_uris"])
+    previous=connection("media").get("clientId")
+    path=DIRECTORY/"client_secret.json"
+    write(path,{kind:keep})
+    path.chmod(0o600)
+    changed=bool(previous) and previous!=keep["client_id"]
+    if changed:
+        # Tokens belong to the client that issued them.
+        for destination in ("media","pulse"):
+            disconnect(destination)
+    t.event("YouTube client saved",kind=kind)
+    return changed
+
+
 def client():
-    data=stored(DIRECTORY/"client_secret.json",{}).get("web",{})
-    if not data.get("client_id") or not data.get("client_secret") or CALLBACK not in data.get("redirect_uris",[]):
-        raise Invalid("Install the Web OAuth client JSON with this exact redirect URI.")
-    if not CALLBACK.startswith(("https://","http://127.0.0.1:","http://localhost:")):
+    data=stored(DIRECTORY/"client_secret.json",{})
+    kind=client_kind(data)
+    entry=data.get(kind) if kind else None
+    if not entry or not entry.get("client_id") or not entry.get("client_secret"):
+        raise Invalid("Add your Google OAuth client first.")
+    if kind=="web" and CALLBACK not in entry.get("redirect_uris",[]):
+        raise Invalid(f"Register {CALLBACK} as a redirect URI for the Web client, or use a Desktop app client.")
+    if kind=="web" and not CALLBACK.startswith(("https://","http://127.0.0.1:","http://localhost:")):
         raise Invalid("Use HTTPS or the local SSH tunnel for OAuth.")
-    return dict(client_id=data["client_id"],client_secret=data["client_secret"])
+    return dict(client_id=entry["client_id"],client_secret=entry["client_secret"]),kind
 
 
-def begin(destination="media"):
+def begin(destination="media",origin=None):
     prefix(destination)
-    config=client()
+    config,kind=client()
+    redirect=callback_for(kind,origin)
     state=secrets.token_urlsafe(32)
     verifier=secrets.token_urlsafe(64)
     challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-    write(DIRECTORY/"flow.json",dict(state=state,verifier=verifier,expires=time.time()+600,destination=destination))
-    query=urlencode(dict(client_id=config["client_id"],redirect_uri=CALLBACK,scope=" ".join(SCOPES),
+    write(DIRECTORY/"flow.json",dict(state=state,verifier=verifier,expires=time.time()+600,
+                                     destination=destination,callback=redirect))
+    query=urlencode(dict(client_id=config["client_id"],redirect_uri=redirect,scope=" ".join(SCOPES),
                          response_type="code",access_type="offline",prompt="consent",state=state,
                          code_challenge_method="S256",code_challenge=challenge))
-    return "https://accounts.google.com/o/oauth2/v2/auth?"+query,state
+    return "https://accounts.google.com/o/oauth2/v2/auth?"+query,state,redirect
 
 
 def identify(credentials):
@@ -96,13 +172,13 @@ def finish(state,nonce,cookie,code):
     if not nonce or nonce!=cookie or nonce!=flow.get("state") or time.time()>flow["expires"] or not code:
         raise Invalid("Authorization expired or cancelled.")
     path.unlink()
-    config=client()
+    config,_=client()
     body=urlencode(dict(**config,code=code,code_verifier=flow["verifier"],
-                        grant_type="authorization_code",redirect_uri=CALLBACK)).encode()
+                        grant_type="authorization_code",redirect_uri=flow.get("callback",CALLBACK))).encode()
     with urlopen(TOKEN_URL,body,timeout=25) as result:
         token=json.load(result)
     if not token.get("refresh_token") or not set(SCOPES)<=set(token.get("scope","").split()):
-        raise Invalid("Grant both permissions when connecting.")
+        raise Invalid("Tick both YouTube permissions on the Google consent screen.")
     credentials=Credentials(token["access_token"],**config,token_uri=TOKEN_URL,
                             refresh_token=token["refresh_token"],scopes=SCOPES)
     _,channel=identify(credentials)

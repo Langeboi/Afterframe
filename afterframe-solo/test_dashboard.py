@@ -597,6 +597,45 @@ class Dashboard(TestCase):
         self.assertFalse(self.client.post("/api/settings/disconnect",json={}).json()["connection"]["token"])
 
 
+    @patch("youtube.identify",return_value=(None,dict(id="abc",name="Sample",checked=123)))
+    @patch("youtube.urlopen")
+    def test_desktop_client_setup(self,fetch,identify):
+        import io
+        from urllib.parse import parse_qs,urlsplit
+        self.assertFalse(self.state()["settings"]["connection"]["configured"])
+        self.assertEqual(self.client.post("/api/settings/connect",json={}).status_code,400)
+        for bad in ("not json","[]",json.dumps(dict(installed=dict(client_id="x",client_secret="y")))):
+            self.assertEqual(self.client.post("/api/settings/client",json=dict(json=bad)).status_code,400)
+        web=dict(web=dict(client_id="1.apps.googleusercontent.com",client_secret="s",redirect_uris=["https://elsewhere/cb"]))
+        self.assertIn("redirect URI",self.client.post("/api/settings/client",json=dict(json=json.dumps(web))).json()["error"])
+        desktop=dict(installed=dict(client_id="1.apps.googleusercontent.com",client_secret="private-key",
+                                   project_id="p",redirect_uris=["http://localhost"]))
+        con=self.client.post("/api/settings/client",json=dict(json=json.dumps(desktop))).json()["connection"]
+        self.assertEqual((con["configured"],con["client"]),(True,"installed"))
+        self.assertNotIn("private-key",json.dumps(con))
+        saved=d.youtube.DIRECTORY/"client_secret.json"
+        self.assertEqual(saved.stat().st_mode&0o777,0o600)
+        self.assertNotIn("project_id",saved.read_text())
+        # Desktop clients follow whichever loopback address the browser uses.
+        url=self.client.post("/api/settings/connect",json=dict(origin="http://localhost:9000")).json()["url"]
+        query=parse_qs(urlsplit(url).query)
+        self.assertEqual(query["redirect_uri"],["http://localhost:9000/youtube/callback"])
+        error=self.client.post("/api/settings/connect",json=dict(origin="http://192.168.1.5:8787")).json()["error"]
+        self.assertIn("SSH tunnel",error)
+        url=self.client.post("/api/settings/connect",json=dict(origin="http://localhost:9000")).json()["url"]
+        state=parse_qs(urlsplit(url).query)["state"][0]
+        token=dict(access_token="a",refresh_token="r",scope=" ".join(d.youtube.SCOPES))
+        fetch.return_value=io.BytesIO(json.dumps(token).encode())
+        self.assertIn("connected",self.client.get("/youtube/callback?state="+state+"&code=c",follow_redirects=False).headers["location"])
+        self.assertIn(b"redirect_uri=http%3A%2F%2Flocalhost%3A9000%2Fyoutube%2Fcallback",fetch.call_args[0][1])
+        self.assertTrue(self.state()["settings"]["connection"]["token"])
+        # The same client keeps the channel; a different client drops tokens it did not issue.
+        self.client.post("/api/settings/client",json=dict(json=json.dumps(desktop)))
+        self.assertTrue(self.state()["settings"]["connection"]["token"])
+        desktop["installed"]["client_id"]="2.apps.googleusercontent.com"
+        self.assertFalse(self.client.post("/api/settings/client",json=dict(json=json.dumps(desktop))).json()["connection"]["token"])
+
+
 class CpuMetrics(TestCase):
     def test_cpu_load(self):
         from unittest.mock import mock_open
