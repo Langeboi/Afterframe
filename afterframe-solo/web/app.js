@@ -116,11 +116,17 @@ function learning(){
  return '<small>Learning from '+t.counts.kept+' uploaded and '+t.counts.deleted+' deleted Shorts'+
    (t.score!==base?' · minimum score '+base+' → '+t.score:'')+'</small>';
 }
+function queuedId(id){
+ const [k,n]=id.split('/');
+ return state.jobs.find(j=>j.key===k)?.clips.find(c=>c.index===Number(n))?.status==='Queued';
+}
 function pickBar(){
  if(!picking)return '<div class="pickBar"><button data-pick-mode="1">'+icon('check',16)+'Select Shorts</button>'+learning()+'</div>';
  const n=picking.size;
  return '<div class="pickBar active"><b>'+n+' selected</b><button data-pick-all="1">Select all shown</button>'+
    (n?'<button data-pick-none="1">Clear</button>':'')+
+   '<button data-pick-queue="1" '+(n?'':'disabled')+'>'+icon('youtube',16)+'Add to upload queue</button>'+
+   ([...picking].some(queuedId)?'<button data-pick-unqueue="1">Remove from queue</button>':'')+
    '<button class="danger" data-pick-delete="1" '+(n?'':'disabled')+'>'+icon('trash',16)+'Delete '+(n||'')+'</button><button data-pick-mode="1">Done</button></div>';
 }
 function library(){
@@ -494,6 +500,7 @@ document.addEventListener('click',async ev=>{
     draw();return;
  }
  if(d.pickNone){picking.clear();draw();return}
+ if(d.pickQueue||d.pickUnqueue){queueShorts([...picking],!!d.pickQueue);return}
  if(d.pickDelete){deleteShorts([...picking],()=>{picking=null;draw()});return}
  if(d.trash){deleteShorts([d.trash]);return}
  if(d.source){selectedSource=d.source;draw();return}

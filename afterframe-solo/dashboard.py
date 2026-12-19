@@ -89,7 +89,7 @@ def failure_details(value):
     return reason if isinstance(reason,dict) else {"detail":str(reason)[:800]}
 
 
-def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds=None):
+def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds=None, picked=None):
     job = EXCHANGE/key
     local = STATE/f"{key}.json"
     failure = STATE/f"{key}.error.json"
@@ -119,7 +119,11 @@ def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds
             ledger = STATE/"uploads"/f"{key}-{i}"
             status = "Uploaded" if ledger.with_suffix(".sent").exists() else (
                 "Check Studio" if ledger.with_suffix(".pending").exists() else "Local")
-            if status=="Local" and autopilot.eligible(STATE,config,key,details,i,holds):
+            if picked is None:
+                picked=set(autopilot.queue(STATE))
+            if status=="Local" and (key,i) in picked:
+                status="Queued"
+            elif status=="Local" and autopilot.eligible(STATE,config,key,details,i,holds,picked):
                 status="Scheduled"
             item["clips"].append(dict(index=i,sync=clip.get("sync"),edit=clip.get("edit"),genre=clip.get("genre"), poster=(STATE/"thumbnails"/f"{key}-{i}.jpg").is_file(), **prefs.draft(STATE,key,i,clip),
                                       render_s=clip.get("render_s"),elapsed_s=clip.get("elapsed_s"),score=clip.get("score"),seconds=clip["end"]-clip["start"], status=status))
@@ -174,6 +178,7 @@ def snapshot(request):
     entries=media.jobs(catalog["items"],history)
     keys.update({key:Path(row["relative"]).name for key,row in entries.items() if KEY.fullmatch(key)})
     config=autopilot.configuration(STATE)
+    picked=set(autopilot.queue(STATE))
     rules=media.exclusions(STATE)
     selected=media.run_first(STATE)
     jobs=[]
@@ -184,7 +189,7 @@ def snapshot(request):
         # versions remain viewable, with their own upload records and drafts.
         if info and info.get("superseded") and k not in manifests and k not in active:
             continue
-        item=episode(k,v,nodes,info,config,manifests,holds)
+        item=episode(k,v,nodes,info,config,manifests,holds,picked)
         if k in history:
             item["redo"]=history[k]
         if k in manifests and info and item.get("kind")!="news":
@@ -436,7 +441,14 @@ def mutate(params,data):
             for key,n,path,clip in targets:
                 delete_short(key,n,path,clip,why)
             return JSONResponse({"queued":len(targets)},202)
-        if op=="pulse":
+        if op=="upload-queue":
+            shorts=data.get("shorts")
+            add=data.get("add",True)
+            if (not isinstance(shorts,list) or not 1<=len(shorts)<=1000 or set(data)-{"shorts","add"} or type(add) is not bool
+                    or not all(isinstance(x,str) and re.fullmatch(r"[a-f0-9]{20}/([1-9]|10)",x) for x in shorts)):
+                raise prefs.Invalid("Select the Shorts to queue.")
+            return JSONResponse(autopilot.enqueue(STATE,shorts,clip_file,add))
+        elif op=="pulse":
             write(STATE/"pulse-settings.json",pulse.validate(data))
             t.event("Pulse settings saved")
         elif op=="pulse-run":

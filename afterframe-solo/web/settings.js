@@ -235,13 +235,13 @@ function buildSettings(){
  };
 }
 function showEditor(j,c,buttons){
- const key=j.key,n=c.index,target=key+'/'+n,local=['Scheduled','Local'].includes(c.status);
+ const key=j.key,n=c.index,target=key+'/'+n,local=['Scheduled','Queued','Local'].includes(c.status);
  const second=j.destination!=='pulse'&&state.settings.secondConnection?.channel.id?state.settings.secondConnection.channel:null;
  const channel=(j.destination==='pulse'?state.settings.pulseConnection:state.settings.connection).channel;
  const info='<div class="line">'+pill(c.status,local?'':'wait')+
  (c.genre?pill(c.genre):'')+(Number.isFinite(c.score)?pill('Score '+c.score):'')+
  clipTime(c,true)+jobLink(key)+'</div>'+editInfo(c)+syncInfo(c.sync);
- const formHtml=(c.status==='Scheduled'?'<p class="wait">Scheduled for Autopilot. Save a draft to switch this short to manual review.</p>':'')+'<form id="draftForm"><fieldset class="fields" '+(local?'':'disabled')+'>'+
+ const formHtml=(c.status==='Scheduled'?'<p class="wait">Scheduled for Autopilot. Save a draft to switch this short to manual review.</p>':c.status==='Queued'?'<p class="wait">In the upload queue. Auto-upload sends it in its next free slot.</p>':'')+'<form id="draftForm"><fieldset class="fields" '+(local?'':'disabled')+'>'+
  field('title','Video title',c.title,'text','maxlength="100" required')+
  field('description','Description',c.description,'textarea')+ytFields(c)+'</fieldset>'+
  '<div class="line">'+(local?'<button class="primary">Save draft</button>':'')+
@@ -389,4 +389,20 @@ function deleteShorts(targets,done){
      if(done)done();
    }catch(err){notice($('deleteStatus'),err.message,true);go.disabled=false}
  };
+}
+function queueShorts(targets,add){
+ if(!targets.length)return;
+ const ap=state.settings.autopilot||{};
+ post('settings/upload-queue',{shorts:targets,add}).then(async r=>{
+   await update();
+   let text;
+   if(!add)text='Removed '+r.removed+' from the upload queue.';
+   else{
+     const skipped=Object.entries(r.skipped||{}).map(([why,k])=>k+' '+why).join(', ');
+     text='Added '+r.added+' to the upload queue ('+r.queued+' waiting).'+(skipped?' Skipped: '+skipped+'.':'')+
+       (ap.enabled?' About one every '+ap.gapMinutes+' minutes per channel.':' Turn on Auto-upload under YouTube to start sending.');
+   }
+   picking=null;draw();
+   dialog(add?'Upload queue':'Removed from queue','<p>'+esc(text)+'</p><div class="line"><button data-close="1">OK</button></div>');
+ }).catch(err=>dialog('Could not update the upload queue','<p class="bad">'+esc(err.message)+'</p><div class="line"><button data-close="1">OK</button></div>'));
 }
