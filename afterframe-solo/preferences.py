@@ -10,7 +10,7 @@ DEFAULTS = {"privacy":"private", "audience":"", "category":"auto", "tags":"",
             "language":"", "license":"youtube", "notify":False, "footer":"#Shorts #Afterframe"}
 OPTIONS = {"privacy":("private","unlisted","public"), "category":CATEGORIES,
            "audience":("","kids","general"), "license":("youtube","creativeCommon")}
-MODELS = ("auto","qwen2.5:1.5b","qwen2.5:3b","qwen2.5:7b")
+MODELS = ("auto","qwen2.5:1.5b","qwen2.5:3b","qwen2.5:7b","qwen3:4b","qwen3:8b")
 SPEECH = ("auto","tiny","base","small","medium","turbo","large-v3")
 
 

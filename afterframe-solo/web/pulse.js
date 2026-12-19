@@ -41,7 +41,7 @@ function drawPulse(){
      '<small>Eligible announcements, research and advisories are labeled for review. Disputed claims still require two publishers.</small>'+
      field('quality','Quality mode · extended script and voice review',c.quality,'check')+
      '<small>Try three openings and plain-language examples, check each rewrite against its sources and review five readings per scene. The four-hour limit includes retries within this attempt.</small>'+
-     pair(field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'}),
+     pair(field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B','qwen3:4b':'Qwen 3 · 4B','qwen3:8b':'Qwen 3 · 8B'}),
           field('pace','Speech speed (%)',c.pace,'number','min="90" max="120" required'))+
      pair(field('voice','Narrator · US English',c.voice,p.voices),field('brand','Closing credit',c.brand,'text','required maxlength="24"'))+
      '<div class="field"><span id="voiceLabel">Voice preview</span>'+

@@ -1,6 +1,6 @@
 # Library setup
 
-Only the Solo machine or the Cluster controller needs the original files. The two Cluster workers need read/write access to the private exchange. Keep that exchange separate from the media shares. Use a separate read-only account on each source server.
+Only the Solo machine needs the original files. Use a separate read-only account on each source server.
 
 ## SMB and NFS
 
@@ -19,11 +19,8 @@ Check the underlying filesystem with `findmnt -T /mnt/afterframe/tv` and `findmn
 | --- | --- |
 | Root NVIDIA Compose | Edit TV_SHARE and MOVIE_SHARE in .env and run `python3 deploy.py up`. |
 | Auto-detected Docker Solo | From afterframe-solo export both TV_SHARE and MOVIE_SHARE and run `bash docker-up.sh`. |
-| Cluster Docker | In afterframe/nas.env set TV_SHARE and MOVIE_SHARE. Append `-f shares.yaml` after the NAS Compose files on every command. |
 | Native Solo | Set TV_ROOT and MOVIE_ROOT in /etc/afterframe-solo/solo.env and restart afterframe-solo-controller and afterframe-solo-dashboard. |
-| Native Cluster | Set TV_ROOT and MOVIE_ROOT in /etc/afterframe/controller.env and restart afterframe-controller and afterframe-dashboard. |
 
-For Cluster Docker, prepare the dashboard password as described in [DASHBOARD.md](afterframe/DASHBOARD.md). Start the NAS stack from afterframe with `docker compose --env-file nas.env -f nas.yaml -f arc.yaml -f shares.yaml up -d --build`. Omit arc.yaml for CPU rendering. The speech and ranking stacks have their own Compose files and need no changes for source libraries.
 
 ## Solo output folder
 
@@ -40,7 +37,7 @@ Each library is scanned recursively. The local inbox remains top-level only. Kee
 
 Use names such as `Harbor/Season 02/Harbor.S02E06.mkv` and `Crossing (2025)/Crossing (2025).mp4`. A matching .nfo sidecar can supply aired or premiered for TV, and premiered, releasedate or year for film. Movies also support movie.nfo. ISO dates in filenames and film years in filenames or parent folders provide fallbacks. Year-only films sort at January 1. Otherwise the file modification date is used. Preserve dates when copying.
 
-Solo ranks a series alongside movies using its most recent episode date. Within the series it processes the earliest available unfinished season and episode first. Season zero specials and unnumbered files follow regular seasons. Skipped, failed and finished episodes do not block later ones. A manual video selection takes priority. Set **System → TV episode order → Newest first** to restore the previous order. Cluster scheduling is unchanged.
+Solo ranks a series alongside movies using its most recent episode date. Within the series it processes the earliest available unfinished season and episode first. Season zero specials and unnumbered files follow regular seasons. Skipped, failed and finished episodes do not block later ones. A manual video selection takes priority. Set **System → TV episode order → Newest first** to restore the previous order.
 
 ## Reusing captions
 

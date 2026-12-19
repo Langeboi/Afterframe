@@ -1,6 +1,6 @@
 # Afterframe developer handover
 
-Start here if you received the project as a ZIP. The root contains two independent Python applications. The active target is **Afterframe Solo** in `afterframe-solo/`. Run commands from the indicated directory because both applications use local module names such as `controller`, `worker` and `common`.
+Start here if you received the project as a ZIP. The application is **Afterframe Solo** in `afterframe-solo/`. Run its commands from that directory because it uses local module names such as `controller`, `worker` and `common`. The older multi-host Cluster deployment (`afterframe/`) was retired; recover it from Git history if an existing Cluster installation needs maintenance.
 
 The upstream repository is [Langeboi/Afterframe](https://github.com/Langeboi/Afterframe). The ZIP is a source snapshot. It includes test fixtures, design references, the bundled face detector, 3D meshes and sample voices. It omits Git history, local credentials, runtime data, the owner’s media and downloaded language, speech and voice model caches. For collaboration, compare your snapshot with the latest upstream changes and work on a branch. If you have only the ZIP, return a patch or list the changed files and tests. The archive grants no server or GitHub access.
 
@@ -19,10 +19,9 @@ The upstream repository is [Langeboi/Afterframe](https://github.com/Langeboi/Aft
 | Installation | Root `README.md`, `deploy.py`, `compose.yaml`, `.env.example`, `rtx2060/README.md` and `LIBRARIES.md`. The separate `compose.pulse.yaml` runs a dedicated news station. |
 | Solo control | `controller.py` dispatches work. `media.py`, `preferences.py`, `resources.py`, `telemetry.py` and `status.py` handle libraries, settings, hardware, logs and status. |
 | Dashboard | `dashboard.py` serves the Starlette API and static `web/` HTML, JS and CSS. Pulse settings and review are in `web/pulse.js`. |
-| TV and movies | `speech.py`, `subtitles.py`, `worker.py`, `story_arc.py`, `short_metadata.py`, `render.py`, `close.py`, `screening.py` and `caption_sync.py`. |
+| TV and movies | `controller.produce` runs the per-source stages (inspect, audio, transcript, render, publish) as separate functions. Then `speech.py`, `subtitles.py`, `worker.py`, `story_arc.py`, `short_metadata.py`, `render.py`, `close.py`, `screening.py` and `caption_sync.py`. |
 | Publishing | `autopilot.py`, `delivery.py` and `youtube.py`. Check the Solo README for OAuth and channel separation. |
-| Pulse production | Root `PULSE.md`, then `pulse.py` for schedule, retries, budget and local output. `pulse_news.py` handles research and drafting. `pulse_voice.py` and `pulse_video.py` handle narration, composition and verification. |
-| Cluster | `afterframe/` has its own README, deployment and tests. The TrueNAS controller, RTX 2060 speech worker and RTX 3080 ranking worker are a separate deployment. Solo changes do not propagate automatically. |
+| Pulse production | Root `PULSE.md`, then `pulse.py` for schedule, retries, budget and local output. `pulse_feeds.py` reads the feeds and picks the article pair; `pulse_news.py` handles drafting and review with Ollama. `pulse_motion.py` chooses and captures 3D shots, built from `pulse_hardware.py` (devices), `pulse_attention.py` (attention-math scenes) and `pulse_materials.py` (shared colours). `pulse_voice.py` and `pulse_video.py` handle narration, composition and verification. |
 
 ## Continuing the animation work
 

@@ -151,7 +151,7 @@ def process(source, key, item=None, admitted=None):
             write(timer,dict(seconds=round(time.monotonic()-started,2)))
 
 
-def produce(source,key,item,admitted,job,final,started):
+def apply_settings(key):
     settings=preferences.pipeline(STATE)
     settings.pop("episodeOrder",None)  # Queue order does not invalidate verified clips.
     worker.SETTINGS.update(settings)
@@ -164,8 +164,11 @@ def produce(source,key,item,admitted,job,final,started):
             resources.PROFILE[field]=resources.AUTOMATIC[field]
     t.event("Processing settings applied",key,style=settings["style"],ranking=settings["ranking"],limit=settings["limit"],
             minimum=settings["minimum"],maximum=settings["maximum"],contextMax=settings["contextMax"],score=settings["score"])
-    redo=(item or {}).get("redo",{})
-    original=redo.get("source",key)
+    return settings
+
+
+def inspect_source(source,key,item,redo):
+    """Record the source's duration and queue metadata once. Returns (info, probe data or None)."""
     local = STATE/f"{key}.json"
     probe_data=None
     if not local.exists():
@@ -180,9 +183,11 @@ def produce(source,key,item,admitted,job,final,started):
         info["session"]=None if redo else autopilot.admission(STATE,source,INBOX)
         write(local,info)
         thumbnail(source, key, 0, duration * .23)
-    info = read(local)
-    if admitted and not admitted():
-        return
+    return read(local),probe_data
+
+
+def choose_audio(source,key,job,info,probe_data,settings):
+    """Pick the English dialogue track once and drop work made from another track."""
     if "englishAudio" not in info:
         t.stage("Inspecting media",key,phase="Selecting English audio")
         probe_data=probe_data or probe(source)
@@ -195,38 +200,127 @@ def produce(source,key,item,admitted,job,final,started):
             for stale in ("request.json","words.json","speech.flac","plan.json"):
                 (job/stale).unlink(missing_ok=True)
         info.update(englishAudio=audio,audioSelection=method)
-        write(local,info)
+        write(STATE/f"{key}.json",info)
+    t.event("Selected English audio",key,track=info["englishAudio"]+1,language="en",method=info["audioSelection"])
+    return probe_data
+
+
+def reuse_scene(key,job,info,redo):
+    # Copy the untrimmed selection. Caption timing and the mix are rebuilt later.
+    parent=EXCHANGE/redo["parent"]/"plan.json"
+    if parent.parent.is_symlink() or parent.is_symlink() or not parent.is_file():
+        raise ValueError("Original edit plan unavailable. Restart this episode instead.")
+    plan=validate(read(parent),info["duration"])
+    write(job/"plan.json",[plan[redo["clip"]-1]])
+    info["transcript"]="Saved scene"
+    write(STATE/f"{key}.json",info)
+    t.event("Reusing selected scene",key,clip=redo["clip"],original=redo["parent"])
+
+
+def prepare_transcript(source,key,job,info,probe_data,original):
+    """Reuse English subtitles or extract speech for Whisper, then publish the request marker."""
+    t.stage("Checking subtitles",key)
+    transcript,method=subtitles.reuse(source,probe_data or probe(source),info["duration"],key,english=True)
+    if transcript:
+        write(job/"words.json",transcript)
+    else:
+        # A crash before publishing a request may leave an uncommitted subtitle transcript.
+        (job/"words.json").unlink(missing_ok=True)
+        t.stage("Extracting audio", key, duration_s=info["duration"])
+        subprocess.run(FF + ["-i", str(source), "-map", f"0:a:{info['englishAudio']}", "-ac", "1", "-ar", "16000",
+                             "-af", "aresample=async=1:first_pts=0", "-sample_fmt", "s16", str(job/"speech.flac")],
+                       check=True, stderr=subprocess.PIPE)
+        t.finished("Audio ready", size_bytes=(job/"speech.flac").stat().st_size)
+    if identity(source) != original:
+        raise ValueError("File changed during extraction")
+    info["transcript"]=method
+    write(STATE/f"{key}.json",info)
+    # Request is the ready marker. Never expose a partially written transcript.
+    write(job/"request.json",{k:v for k,v in info.items() if k not in ("session","relative")})
+
+
+def render_checkpoint(job,staging,settings):
+    """Persist only verified clips. A changed plan or editing settings invalidates the checkpoint."""
+    checkpoint=job/"render-progress.json"
+    digest=hashlib.sha256((job/"plan.json").read_bytes()).hexdigest()
+    progress=read(checkpoint) if checkpoint.is_file() else {}
+    if progress and (progress.get("plan")!=digest or progress.get("settings")!=settings):
+        # Remove only unpublished renders owned by this checkpoint. An older title
+        # can otherwise leave a second unfiltered MP4 in the published episode folder.
+        for old in progress.get("clips",[]):
+            if re.fullmatch(r"(?:0[1-9]|10)-[\w-]*\.mp4",old.get("file","")):
+                (staging/old["file"]).unlink(missing_ok=True)
+        checkpoint.unlink(missing_ok=True)
+        progress={}
+    return checkpoint,digest,progress
+
+
+def render_clip(source,key,c,index,total,settings,series,staging,name,started):
+    """Render, caption-check and verify one clip. Returns (caption entry, metadata entry)."""
+    rendering=time.monotonic()
+    t.clip_progress(1,"Planning cuts")
+    with tempfile.TemporaryDirectory(dir=staging) as tmp:
+        working=source
+        if c.get("segments"):
+            t.clip_progress(2,"Joining three scenes")
+            working=Path(tmp)/"story.mkv"
+            story_arc.assemble(source,c["segments"],working,c["audio"])
+            c["audio"]=0  # The assembled intermediate contains only English.
+        c["_source"]=c.copy()
+        tighten(working,c,settings["minimum"])
+        t.clip_progress(4,"Framing shots")
+        encode_clip(working,staging/name,c,series,index)
+        t.clip_progress(62,"Checking speech")
+        timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
+        heard=sync.pop("heard_profanity",[])
+        c["words"]=timed
+        if sync["status"]=="aligned" and c["captions"]:
+            t.clip_progress(74,"Correcting captions")
+            reference=caption_sync.samples(staging/name)
+            c["_correcting"]=True
+            encode_clip(working,staging/name,c,series,index)
+            t.clip_progress(98,"Verifying audio")
+            caption_sync.verify(reference,staging/name,sync)
+        if settings["profanity"]:
+            spans=screening.windows(timed,c["start"],c["end"]-c["start"],heard)
+            if spans:
+                t.clip_progress(98,"Bleeping speech")
+                screening.bleep(staging/name,spans)
+                verify_output(probe(staging/name),c["_output_length"])
+            timed=screening.masked_words(timed)
+            t.event("Language filter complete",clip=index,bleeps=spans)
+            if c.get("edit"):
+                c["edit"]["bleeps"]=spans
+    if c["captions"]:
+        sync["lead_ms"]=c["captionLead"]
+    t.event("Caption timing checked",clip=index,level="info" if sync["status"] in ("aligned","checked") and not sync.get("partial") else "warn",**sync)
+    caption=dict(start=c["start"],words=timed,max_chars=20 if c["style"]=="poster" else 30)
+    t.clip_progress(99,"Saving Short")
+    render_s=round(time.monotonic()-rendering,2)
+    thumbnail(staging/name, key, index, 3)
+    elapsed=round(time.monotonic()-started,2)
+    t.event("Clip verified",key,clip=index,total=total,render_s=render_s,
+            elapsed_s=elapsed,size_bytes=(staging/name).stat().st_size)
+    entry=dict(**short_metadata.publication(c,series),elapsed_s=elapsed,sync=sync,
+               edit=c.get("edit"),style=settings["style"],kind=c["kind"],
+               genre=c.get("genre","Entertainment"),series=series,file=name,render_s=render_s,
+               start=c["start"], end=c["start"]+c["_output_length"] if "_output_length" in c else c["end"])
+    return caption,entry
+
+
+def produce(source,key,item,admitted,job,final,started):
+    settings=apply_settings(key)
+    redo=(item or {}).get("redo",{})
+    original=redo.get("source",key)
+    info,probe_data=inspect_source(source,key,item,redo)
+    if admitted and not admitted():
+        return
+    probe_data=choose_audio(source,key,job,info,probe_data,settings)
     audio=info["englishAudio"]
-    t.event("Selected English audio",key,track=audio+1,language="en",method=info["audioSelection"])
     if redo.get("clip") and not (job/"plan.json").exists():
-        # Copy the untrimmed selection. Caption timing and the mix are rebuilt below.
-        parent=EXCHANGE/redo["parent"]/"plan.json"
-        if parent.parent.is_symlink() or parent.is_symlink() or not parent.is_file():
-            raise ValueError("Original edit plan unavailable. Restart this episode instead.")
-        plan=validate(read(parent),info["duration"])
-        write(job/"plan.json",[plan[redo["clip"]-1]])
-        info["transcript"]="Saved scene"
-        write(local,info)
-        t.event("Reusing selected scene",key,clip=redo["clip"],original=redo["parent"])
+        reuse_scene(key,job,info,redo)
     if not redo.get("clip") and not (job/"request.json").exists():
-        t.stage("Checking subtitles",key)
-        transcript,method=subtitles.reuse(source,probe_data or probe(source),info["duration"],key,english=True)
-        if transcript:
-            write(job/"words.json",transcript)
-        else:
-            # A crash before publishing a request may leave an uncommitted subtitle transcript.
-            (job/"words.json").unlink(missing_ok=True)
-            t.stage("Extracting audio", key, duration_s=info["duration"])
-            subprocess.run(FF + ["-i", str(source), "-map", f"0:a:{audio}", "-ac", "1", "-ar", "16000",
-                                 "-af", "aresample=async=1:first_pts=0", "-sample_fmt", "s16", str(job/"speech.flac")],
-                           check=True, stderr=subprocess.PIPE)
-            t.finished("Audio ready", size_bytes=(job/"speech.flac").stat().st_size)
-        if identity(source) != original:
-            raise ValueError("File changed during extraction")
-        info["transcript"]=method
-        write(local,info)
-        # Request is the ready marker. Never expose a partially written transcript.
-        write(job/"request.json",{k:v for k,v in info.items() if k not in ("session","relative")})
+        prepare_transcript(source,key,job,info,probe_data,original)
     if not (job/"plan.json").exists():
         if admitted and not admitted():
             return
@@ -241,18 +335,7 @@ def produce(source,key,item,admitted,job,final,started):
     if staging.is_symlink():
         raise ValueError("Unexpected link in render staging")
     staging.mkdir(exist_ok=True)
-    # Persist only verified clips. A changed plan or editing settings invalidates the checkpoint.
-    checkpoint=job/"render-progress.json"
-    digest=hashlib.sha256((job/"plan.json").read_bytes()).hexdigest()
-    progress=read(checkpoint) if checkpoint.is_file() else {}
-    if progress and (progress.get("plan")!=digest or progress.get("settings")!=settings):
-        # Remove only unpublished renders owned by this checkpoint. An older title
-        # can otherwise leave a second unfiltered MP4 in the published episode folder.
-        for old in progress.get("clips",[]):
-            if re.fullmatch(r"(?:0[1-9]|10)-[\w-]*\.mp4",old.get("file","")):
-                (staging/old["file"]).unlink(missing_ok=True)
-        checkpoint.unlink(missing_ok=True)
-        progress={}
+    checkpoint,digest,progress=render_checkpoint(job,staging,settings)
     previous=progress.get("clips",[])
     metadata,captions = [],[]
     for index, c in enumerate(plan, 1):
@@ -266,7 +349,6 @@ def produce(source,key,item,admitted,job,final,started):
         c["profanity"]=settings["profanity"]
         if c["profanity"]:
             screening.clean_copy(c)
-        rendering=time.monotonic()
         t.stage("Rendering", key, clip=index, total=len(plan), start_s=c["start"], end_s=c["end"])
         slug = re.sub(r"[^\w]+", "-", c["title"]).strip("-")
         name = f"{index:02}-{slug}.mp4"
@@ -276,58 +358,18 @@ def produce(source,key,item,admitted,job,final,started):
             metadata.append(previous[index-1])
             t.event("Reusing verified clip",key,clip=index)
             continue
-        t.clip_progress(1,"Planning cuts")
-        with tempfile.TemporaryDirectory(dir=staging) as tmp:
-            working=source
-            if c.get("segments"):
-                t.clip_progress(2,"Joining three scenes")
-                working=Path(tmp)/"story.mkv"
-                story_arc.assemble(source,c["segments"],working,audio)
-                c["audio"]=0  # The assembled intermediate contains only English.
-            c["_source"]=c.copy()
-            tighten(working,c,settings["minimum"])
-            t.clip_progress(4,"Framing shots")
-            encode_clip(working,staging/name,c,series,index)
-            t.clip_progress(62,"Checking speech")
-            timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
-            heard=sync.pop("heard_profanity",[])
-            c["words"]=timed
-            if sync["status"]=="aligned" and c["captions"]:
-                t.clip_progress(74,"Correcting captions")
-                reference=caption_sync.samples(staging/name)
-                c["_correcting"]=True
-                encode_clip(working,staging/name,c,series,index)
-                t.clip_progress(98,"Verifying audio")
-                caption_sync.verify(reference,staging/name,sync)
-            if settings["profanity"]:
-                spans=screening.windows(timed,c["start"],c["end"]-c["start"],heard)
-                if spans:
-                    t.clip_progress(98,"Bleeping speech")
-                    screening.bleep(staging/name,spans)
-                    verify_output(probe(staging/name),c["_output_length"])
-                timed=screening.masked_words(timed)
-                t.event("Language filter complete",clip=index,bleeps=spans)
-                if c.get("edit"):
-                    c["edit"]["bleeps"]=spans
-        if c["captions"]:
-            sync["lead_ms"]=c["captionLead"]
-        t.event("Caption timing checked",clip=index,level="info" if sync["status"] in ("aligned","checked") and not sync.get("partial") else "warn",**sync)
-        captions.append(dict(start=c["start"],words=timed,max_chars=20 if c["style"]=="poster" else 30))
-        t.clip_progress(99,"Saving Short")
-        render_s=round(time.monotonic()-rendering,2)
-        thumbnail(staging/name, key, index, 3)
-        elapsed=round(time.monotonic()-started,2)
-        t.event("Clip verified",key,clip=index,total=len(plan),render_s=render_s,
-                elapsed_s=elapsed,size_bytes=(staging/name).stat().st_size)
-        metadata.append(dict(**short_metadata.publication(c,series),elapsed_s=elapsed,sync=sync,
-                             edit=c.get("edit"),style=settings["style"],kind=c["kind"],
-                             genre=c.get("genre","Entertainment"),series=series,file=name,render_s=render_s,
-                             start=c["start"], end=c["start"]+c["_output_length"] if "_output_length" in c else c["end"]))
+        caption,entry=render_clip(source,key,c,index,len(plan),settings,series,staging,name,started)
+        captions.append(caption)
+        metadata.append(entry)
         write(checkpoint,dict(plan=digest,settings=settings,total=len(plan),clips=metadata,captions=captions))
     if admitted and not admitted():
         return
     if identity(source) != original:
         raise ValueError("File changed during render")
+    publish_episode(source,key,job,final,staging,checkpoint,info,plan,metadata,captions,started)
+
+
+def publish_episode(source,key,job,final,staging,checkpoint,info,plan,metadata,captions,started):
     elapsed=round(time.monotonic()-started,2)
     t.progress(99,phase="Saving media",clipPercent=100)
     write(job/"caption-plan.json",captions)
