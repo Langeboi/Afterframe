@@ -47,8 +47,8 @@ class Close(unittest.TestCase):
         clip=dict(title="What?", start=8, end=45, words=[[8,9,"What?"]])
         cue = focus.overlay(clip,render.HEADER,render.stamp,render.headline,lower=True)
         self.assertIn(r"\move(510,1282,510,1272,0,140)",cue)
-        self.assertIn("0:00:05.20,Head",cue)
-        self.assertIn(r"\move(535,263",cue)
+        self.assertIn("0:00:00.00,0:00:37.00,Head",cue)  # Stays for the whole Short.
+        self.assertIn(r"\pos(535,263)",cue)
 
     @unittest.skipUnless(os.getenv("SMOKE"), "set SMOKE=1 to run FFmpeg")
     def test_real_detector_and_frame_boundaries(self):

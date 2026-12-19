@@ -43,7 +43,7 @@ class Focus(unittest.TestCase):
         def script():
             return focus.overlay(clip,render.HEADER,render.stamp,render.headline)
         text=script()
-        self.assertIn("0:00:05.20,Head",text)
+        self.assertIn("0:00:00.00,0:00:33.00,Head",text)
         rows = [line for line in text.splitlines() if ",Voice," in line]
         self.assertIn("WHO KNOWS",rows[0])
         self.assertIn("THE ANSWER?",rows[1])
