@@ -20,6 +20,24 @@ class Director(unittest.TestCase):
         visuals.direct([beat],words)
         self.assertNotIn("cut_at",beat)
 
+    def test_two_cuts_require_separated_narration_cues(self):
+        words="A file arrives. The scanner checks it. The patch follows.".split()
+        speech=[(i,i+1,w) for i,w in enumerate(words)]
+        self.assertEqual(visuals.camera_cuts(words,speech,0,10),[.3,.7])
+        self.assertEqual(visuals.camera_cuts(["word"]*10,speech,0,10),[])
+        speech[5]=(5,5.7,"word")
+        self.assertEqual(visuals.camera_cuts(["word"]*10,speech,0,10),[.6])
+
+    def test_angled_passes_are_distinct_and_keep_the_same_pose_time(self):
+        params=(0,35,10,(0,0,0))
+        paths=set()
+        for v in range(len(scenes.CAMERAS)):
+            poses=tuple(scenes.camera(params,v,u,[.3,.7]) for u in (.05,.22,.33,.68,.74,.98))
+            self.assertEqual(len(set(poses)),6)
+            self.assertTrue(all(13<=el<=86 and w>0 for _,el,w,_ in poses))
+            paths.add(poses)
+        self.assertEqual(len(paths),8)
+
     def test_budget_degrades_to_single_pass(self):
         with patch.object(scenes.time,"monotonic",return_value=1000):
             self.assertEqual(scenes.sample_count(.5,1000,15000),9)
@@ -49,6 +67,10 @@ class Director(unittest.TestCase):
             scenes.exposure(unittest.mock.Mock(),beat,3,.4,9,30)
         self.assertEqual(draw.call_count,9)
         self.assertTrue(all(call.args[3]>=.4 for call in draw.call_args_list))
+        beat["cuts"]=[.4,.7]
+        with patch.object(scenes,"capture",return_value=Image.new("RGBA",(4,3))) as draw:
+            scenes.exposure(unittest.mock.Mock(),beat,4.5,.7,9,30)
+        self.assertTrue(all(call.args[3]>=.7 for call in draw.call_args_list))
 
     def test_varied_repeatable_camera_selection(self):
         beats=[dict(line="Same topic",start=6*i,end=6*i+6,visual="patch") for i in range(4)]
@@ -56,7 +78,7 @@ class Director(unittest.TestCase):
         with patch.object(scenes,"capture",return_value=Image.new("RGBA",(30,24))):
             def plan(edition):
                 stats=scenes.prepare(object(),beats,edition,None,900,False)
-                self.assertEqual(stats["previews"],96)
+                self.assertEqual(stats["previews"],192)
                 self.assertNotIn("motion",beats[-1])
                 return [b["motion"]["variant"] for b in beats[:-1]]
             variants=plan("first")
@@ -78,6 +100,6 @@ class Director(unittest.TestCase):
         with pulse_gl.renderer(True,True) as stage:
             beat=dict(visual="postcard",start=0,end=6,line="What if your picture disappears?",missing=True)
             stats=scenes.prepare(stage,[beat],"",None,900,True)
-            self.assertEqual(stats["previews"],24)
+            self.assertEqual(stats["previews"],48)
             img=scenes.exposure(stage,beat,2,.333,stats["samples"],30)
             self.assertTrue(img.getbbox())

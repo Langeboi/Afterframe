@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from PIL import ImageChops
 
@@ -16,13 +17,15 @@ class Scenery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state=Path(tmp)
             old=dict(pulse.defaults(),brand="Custom brand",cinematic=False)
-            del old["backgrounds"]
+            del old["backgrounds"],old["backgroundMotion"]
             write(state/"pulse-settings.json",old)
-            self.assertEqual(pulse.config(state),dict(old,backgrounds=True))
+            self.assertEqual(pulse.config(state),dict(old,backgrounds=True,backgroundMotion=True))
             write(state/"pulse-settings.json",dict(old,backgrounds=False))
             self.assertFalse(pulse.config(state)["backgrounds"])
             with self.assertRaises(pulse.preferences.Invalid):
-                pulse.validate(dict(old,backgrounds="false"))
+                pulse.validate(dict(old,backgrounds="false",backgroundMotion=True))
+            with self.assertRaises(pulse.preferences.Invalid):
+                pulse.validate(dict(old,backgrounds=True,backgroundMotion="false"))
 
     def test_location_follows_action_and_survives_angle_changes(self):
         beats=[dict(visual=key,shot="gpu") for key in
@@ -59,6 +62,34 @@ class Scenery(unittest.TestCase):
             self.assertLess(sum(delta.histogram()[12:]),1080*1920*.01,name)
             for y in (350,1380):
                 self.assertIsNone(delta.crop((88,y-111,925,y+111)).getbbox(),name)
+
+    def test_each_scene_moves_locally_outside_text_bands(self):
+        self.assertEqual(pulse_sets.SETS.keys(),pulse_sets.MOVEMENT.keys())
+        for name in pulse_sets.SETS:
+            with self.subTest(setting=name):
+                base,_=video.scene_layers(name,78)
+                images=[]
+                for t in (1,2.1,1):
+                    img=base.copy()
+                    pulse_sets.animate(img,name,78,t)
+                    images.append(img)
+                self.assertIsNone(ImageChops.difference(images[0],images[2]).getbbox())
+                delta=ImageChops.difference(images[0],images[1]).convert("L")
+                changed=sum(delta.histogram()[3:])
+                self.assertGreater(changed,100)
+                self.assertLess(changed,1080*1920*.04)
+                for y in (350,1380):
+                    self.assertIsNone(delta.crop((88,y-111,925,y+111)).getbbox())
+
+    def test_background_motion_can_stop_independently(self):
+        beats=[dict(visual="routes",shot="network",art="network",start=0,end=6,line="Two paths.")]
+        pulse_sets.plan(beats,True,"daily",motion=False)
+        self.assertEqual(beats[0]["setting"],"city")
+        with patch.object(pulse_sets,"animate") as motion, patch.object(
+                pulse_sets,"illuminate") as lights:
+            video.frame(beats,[],1,"Pulse")
+            motion.assert_not_called()
+            lights.assert_not_called()
 
     def test_illustrated_fallback_keeps_the_set_still_and_cache_clean(self):
         beats=[dict(visual="routes",shot="network",art="network",start=0,end=6,line="Two paths.")]
@@ -98,7 +129,9 @@ class Hardware(unittest.TestCase):
             mesh=Mesh()
             mesh.put=mesh
             contacts=model.capture(mesh,kind,1.8,.3)
-            if kind=="gpu":
+            if kind=="network":
+                contacts=[(xyz,size) for xyz,size in contacts if xyz[1]==-1.63]
+            elif kind=="gpu":
                 contacts=[(xyz,size) for xyz,size in contacts if xyz[1]<-1.9]
             elif kind in ("ssd","memory"):
                 contacts=[(xyz,size) for xyz,size in contacts if size[2]>.01]

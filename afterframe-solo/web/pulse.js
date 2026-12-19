@@ -48,13 +48,18 @@ function drawPulse(){
      '<audio controls preload="none" id="voicePreview" aria-labelledby="voiceLabel"></audio></div>'+
      field('cinematic','3D animation · moving parts and camera transitions',c.cinematic,'check')+
      field('detail','High-detail animation · smoother motion, edges and shadows',c.detail,'check')+
-     field('backgrounds','Scene backgrounds · dim scenery with subtle blinking lights',c.backgrounds,'check')+
+     field('backgrounds','Scene backgrounds · dim scenery behind the subject',c.backgrounds,'check')+
+     field('backgroundMotion','Animate scenery and background lights',c.backgroundMotion,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
      '</div>'+head('News sources','<button type="button" id="pulseAllFeeds">Select all</button>')+'<div class="fields">'+
      '<small>Choose at least two publishers. Feeds from the same company count once. Include security, hardware and research feeds for a wider search.</small>'+
      '<div class="pulseFeeds">'+p.publishers.map((name,i)=>field('feed'+i,esc(name),c.feeds.includes(name),'check')).join('')+
      '</div></div><div class="save"><output role="status"></output><button class="primary">Save settings</button></div></form></div>';
    const form=$('pulseForm'),message=form.querySelector('output');
+   const scenery=form.elements.backgrounds;
+   const movement=form.elements.backgroundMotion;
+   scenery.onchange=()=>{movement.disabled=!scenery.checked};
+   scenery.onchange();
    const preview=$('voicePreview'),{voice,pace}=form.elements;
    function sampleSpeed(){
      if(!pace.validity.valid)return;

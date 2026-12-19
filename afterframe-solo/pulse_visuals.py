@@ -37,6 +37,34 @@ PACKET = {"gap","resend","packets","routes","reassemble"}
 TECHNICAL = {"pairs","tiles","accumulate","roundtrip","warehouse","traffic","workers","cooling","rebuild"}
 
 
+def camera_cuts(tokens,speech,start,duration):
+    """Use sentence ends, clause breaks or audible pauses with room to hold each view."""
+    if duration<4.5:
+        return []
+    choices=[]
+    for j,token in enumerate(tokens[:len(speech)-1]):
+        when=(speech[j+1][0]-start)/duration
+        if min(when,1-when)*duration<1.8:
+            continue
+        word=token.rstrip('"”’')
+        if word.endswith((".","?","!")):
+            priority=2
+        elif word.endswith((",",";",":")) or speech[j+1][0]-speech[j][1]>=.22:
+            priority=1
+        else:
+            continue
+        choices.append((round(when,3),priority))
+    if duration>=6.5:
+        pairs=[(p+q-abs(a-.33)-abs(b-.67),a,b)
+               for a,p in choices for b,q in choices if (b-a)*duration>=1.8]
+        if pairs:
+            _,a,b=max(pairs)
+            return [a,b]
+    if choices:
+        return [max(choices,key=lambda item:item[1]-abs(.5-item[0]))[0]]
+    return []
+
+
 def direct(beats, words):
     """Make a single shot list after alignment, before rendering any frames."""
     pulse_motion.plan(beats)
@@ -47,6 +75,8 @@ def direct(beats, words):
     offset=0
     for i,b in enumerate(beats):
         b.pop("motion",None)
+        b.pop("cuts",None)
+        b.pop("cut_at",None)
         line=b["line"]
         tokens=line.split()
         speech=words[offset:offset+len(tokens)]
@@ -105,12 +135,9 @@ def direct(beats, words):
             if idx<len(speech):
                 cue=max(.24,min(.76,(speech[idx][0]-b["start"])/duration))
         b["action_at"]=round(cue,3)
-        b.pop("cut_at",None)
-        for j,token in enumerate(tokens[:len(speech)-1]):
-            when=(speech[j+1][0]-b["start"])/duration
-            if duration>=4.5 and .29<=when<=.71 and token.rstrip('"”’').endswith((".","?","!",",",";")):
-                b["cut_at"]=round(when,3)
-                break
+        b["cuts"]=camera_cuts(tokens,speech,b["start"],duration)
+        if b["cuts"]:
+            b["cut_at"]=b["cuts"][0]
         if visual=="steps":
             marks=[]
             for step in board["labels"]:

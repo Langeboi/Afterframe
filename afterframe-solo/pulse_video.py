@@ -325,20 +325,23 @@ def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=N
     from PIL import Image,ImageDraw
     i=max(n for n,beat in enumerate(beats) if beat["start"]<=t)
     beat=beats[i]
-    background,lamps=scene_layers(beat.get("setting","plain"),beat.get("set_seed",0))
+    setting,seed=beat.get("setting","plain"),beat.get("set_seed",0)
+    background,lamps=scene_layers(setting,seed)
     image=background.copy()
-    pulse_sets.illuminate(image,lamps,t)
+    if beat.get("background_motion",True):
+        pulse_sets.illuminate(image,lamps,t)
+        pulse_sets.animate(image,setting,seed,t)
     age=t-beat["start"]
     length=beat["end"]-beat["start"]
     u=min(1,age/max(.01,length))
     visual=beat.get("visual")
     insert=stills and i in stills and visual!="phrase" and age<min(1.7,.32*length)
+    if insert:
+        art=image.copy()
     physical=stage and beat.get("motion")
     if visual!="phrase" and (physical or not pulse_visuals.illustration(image,beat,pulse_visuals.progress(beat,u),fit)):
         subject(image,stage,beat,t,u,detail,samples)
     if insert:
-        art=background.copy()
-        pulse_sets.illuminate(art,lamps,t)
         art.paste(stills[i],(92,575))
         image=Image.blend(image,art,pulse_explain.ease((min(1.7,.32*length)-age)/.26))
     # Dissolve only the outgoing artwork. Captions always follow the new speech.
@@ -393,7 +396,8 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
     log.stage("Aligning Pulse captions")
     words,sync=caption_sync.review(audio,words,0,duration,pulse=True,pull=os.getenv("AUTO_PULL","1")=="1")
     visuals=pulse_visuals.direct(beats,words)
-    locations=pulse_sets.plan(beats,settings.get("backgrounds",True),settings.get("edition",""))
+    locations=pulse_sets.plan(beats,settings.get("backgrounds",True),settings.get("edition",""),
+                              settings.get("backgroundMotion",True))
     log.stage("Animating Pulse",backgrounds=locations,duration_s=round(duration,2),detail=detail,visuals=visuals,
               subjects=[b["art"] for b in beats],
               diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
@@ -428,7 +432,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
                     for i,b in enumerate(beats,1):
                         if b.get("motion"):
                             log.event("Pulse scene framed",scene=i,visual=b["visual"],
-                                      cut_at=b.get("cut_at"),**b["motion"])
+                                      cuts=b.get("cuts",[]),**b["motion"])
             clock=time.monotonic()
             for n in range(frames):
                 if n%FPS==0:

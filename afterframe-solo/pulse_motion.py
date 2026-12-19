@@ -223,7 +223,7 @@ def card(p,kind,t,u):
         away=ease((u-.72)/.28)
         a=mix(26,-26,u)
     else:
-        gap=.34*sin(pi*u)**2
+        gap=.52*sin(pi*u)**2
         away=0
         a=mix(-33,26,ease(u))
     electronics(p,t,0,0)
@@ -571,6 +571,20 @@ def rack(p,t,u,switch=False):
             p("case",(side*3.427,-1.394,z),(.23,.081,.94),METAL)
             for dy in (-.29,.29):
                 p("pin",(side*3.427,-1.445,z+dy),(.126,.126,.022),INK,0,pi/2)
+    if switch:
+        # A plug approaches the labelled jack, then the link indicator comes on.
+        x=-1.1685
+        plug=ease((u-.17)/.54)
+        y=-3.43+1.79*plug
+        p("case",(x,y-.235,.01),(.55,.48,.325),METAL)
+        for i in range(8):
+            p("box",(x+(i-3.5)*.062,y-.133,.179),(.033,.237,.016),GOLD)
+        p("case",(x,y-.57,0),(.57,.343,.412),TEAL)
+        for j in range(4):
+            p("case",(x,y-.802-.085*j,0),(.45-.04*j,.063,.315-.03*j),TEAL)
+        p("pin",(x,y-2.87,0),(.183,.183,3.8),DIE,0,pi/2)
+        if plug>.99:
+            p("box",(x-.231,-1.64,.246),(.111,.04,.063),LIME)
     return (-23+43*u,24+9*cos(t),(9.8 if switch else 11.14),(0,-.55,0))
 
 
@@ -637,7 +651,7 @@ def reference(kind,t,u):
         z=.4+sin(pi*u)**2*(.77+.28*cos(t))
         return "Phone camera",(-.797,2.013,z+.2)
     if kind=="gpu":
-        z=1.21+2.94*.34*sin(pi*u)**2
+        z=1.21+2.94*.52*sin(pi*u)**2
         return "Graphics card",(-1.746,0,z+.55)
     return {
         "network":("Ethernet port",(-1.1685,-1.63,.02)),

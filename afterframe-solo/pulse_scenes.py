@@ -229,19 +229,50 @@ def production(p,t,u,kind,variant):
     return (-22+43*u,45+17*sin(pi*u),10.37,(0,0,.57))
 
 
-def camera(params,variant,u,cut):
+CAMERAS=("orbit","crane","overhead","push","reverse","reveal","tracking","low")
+# Change both elevation and direction at a new angle, preserving scene time.
+SEQUENCES=((0,2,7),(1,4,3),(2,7,0),(3,5,6),(4,1,2),(5,3,7),(6,2,4),(7,0,5))
+
+
+def cuts_for(beat):
+    if "cuts" in beat:
+        return beat["cuts"]
+    return [beat["cut_at"]] if beat.get("cut_at") is not None else []
+
+
+def camera(params,variant,u,cuts,focus=0):
     az,el,width,target=params
-    # Keep one continuous performance, even when cutting to a second angle.
-    second=cut is not None and u>=cut
-    q=ease((u-cut)/(1-cut) if second else u/(cut or 1))
-    rig=(variant+2*second)%4
-    pan,rise,zoom=(
-        (-14+18*q,5*q,1.08-.18*q),
-        (18-23*q,-9+14*q,.91+.15*q),
-        (6-16*q,15-7*q,1.04-.12*q),
-        (-7+24*q,-11+7*q,1-.08*sin(pi*q)),
-    )[rig]
-    return az+pan,max(13,min(86,el+rise)),width*zoom,target
+    index=sum(u>=mark for mark in cuts)
+    bounds=[0,*cuts,1]
+    q=ease((u-bounds[index])/(bounds[index+1]-bounds[index]))
+    sweep=sin(pi*q)
+    # Pan and tilt are relative to the component's own animated camera.
+    pan,rise,zoom,travel=(
+        (-30+54*q,9*sweep,1.08-.15*q,0),
+        (16-27*q,-19+39*q,.91+.19*q,.022*sweep),
+        (-17+31*q,78-el+6*sweep,1.1-.18*q,0),
+        (19-31*q,10-17*q,1.13-.29*q,.04*(1-q)),
+        (31-58*q,9-20*q,1+.11*sweep,0),
+        (-24+32*q,-12+23*q,.84+.29*q,-.041*(1-q)),
+        (9-20*q,-7+17*sweep,1.02-.14*sweep,.063*(2*q-1)),
+        (-27+36*q,24-el+10*q,1.03-.11*q,.035*sweep),
+    )[SEQUENCES[variant][index]]
+    x,y,z=target
+    offset=(travel+.085*focus)*width
+    return az+pan,max(13,min(86,el+rise)),width*zoom,(x+offset,y,z)
+
+
+def focus_offset(view,action):
+    """Pan partway with the moving subject, keeping its destination in frame."""
+    if view=="resend":
+        return 2*phase(action,.36,.91)-1
+    if view=="routes":
+        return 2*phase(action,.2,.86)-1
+    if view=="packets":
+        return (2*phase(action,.02,.45)-1)*(1-phase(action,.45,.72))
+    if view in ("flaw","patch","account","queue","match","access"):
+        return (2*phase(action,.06,.65)-1)*(1-phase(action,.65,.95))
+    return 0
 
 
 def position(view,u):
@@ -252,7 +283,15 @@ def capture(stage,beat,t,u,variant):
     view=beat["visual"]
     action=pulse_visuals.progress(beat,u)
     def rig(params):
-        return camera(params,variant,u,beat.get("cut_at"))
+        az,el,width,target=camera(params,variant,u,cuts_for(beat),focus_offset(view,action))
+        # A top view hides front-panel connectors and turns a screen edge-on.
+        if beat.get("shot") in ("network","stack","laptop","microphone","signal") and view in (
+                beat["shot"],"macro","assembly"):
+            az=max(-49,min(49,az))
+            el=min(38,el)
+        if view in ("postcard","records","gpu","reassemble"):
+            width*=1.08
+        return az,el,width,target
     if view in PACKETS:
         stage.print_image(pulse_visuals.landscape())
         params=photo(stage.put,t,action,view,variant,beat.get("missing"))
@@ -303,11 +342,13 @@ def prepare(stage,beats,edition,deadline,frames,detail):
                 kind not in pulse_motion.SCENES and kind not in ("gpu","cooling","vram","rebuild")):
                 continue
         length=beat["end"]-beat["start"]
-        cut=beat.get("cut_at")
-        marks=(.06,.24,(cut or .5)-.02,(cut or .5)+.02,.76,.95)
+        cuts=cuts_for(beat)
+        # Sample both sides of every camera change as well as the action.
+        marks=sorted({.04,.24,.5,.76,.96,beat.get("action_at",.42)}
+                     |{c+delta for c in cuts for delta in (-.01,.01)})
         seed=hashlib.blake2s((edition+beat["line"]).encode()).digest()
         candidates=[]
-        for variant in sorted(range(4),key=seed.__getitem__):
+        for variant in sorted(range(len(CAMERAS)),key=seed.__getitem__):
             elapsed=time.monotonic()-start
             cost=elapsed/max(1,stats["previews"])
             if deadline and time.monotonic()+240+cost*frames*1.3>=deadline:
@@ -318,15 +359,16 @@ def prepare(stage,beats,edition,deadline,frames,detail):
                 samples.append(img.resize((80,61),2))
                 stats["previews"]+=1
             score=framing(samples)+.09*seed[variant]/255
-            if variant in recent[-2:]:
+            if variant in recent[-3:]:
                 score-=.14
             candidates.append((score,variant))
         score,variant=max(candidates,default=(None,seed[0]%4))
         beat["motion"]=dict(variant=variant,score=round(score,3) if score is not None else None,
+                            cameras=[CAMERAS[k] for k in SEQUENCES[variant][:1+len(cuts)]],
                             previews=len(candidates)*len(marks))
         recent.append(variant)
         stats["scenes"]+=1
-        stats["cuts"]+=int(cut is not None)
+        stats["cuts"]+=len(cuts)
     if detail and stats["previews"]:
         stats["samples"]=sample_count((time.monotonic()-start)/stats["previews"],frames,deadline)
     return stats
@@ -336,13 +378,13 @@ def exposure(stage,beat,t,u,count,fps):
     """Short shutter on geometry only. Never blur captions or cross a cut."""
     from PIL import Image
     length=beat["end"]-beat["start"]
-    cut=beat.get("cut_at",1.)
+    cuts=cuts_for(beat)
     variant=beat["motion"]["variant"]
     result=None
     for i in range(count):
         du=(i-(count-1)/2)*.42/(max(1,count-1)*fps*length)
         q=max(0,min(1,u+du))
-        if (q<cut)!=(u<cut):
+        if any((q<cut)!=(u<cut) for cut in cuts):
             q=u
         if count>1:
             # Sample different points on a studio light across the shutter.
@@ -407,6 +449,12 @@ def sockets(p,t,u,kind,variant):
             p("case",(x+side*(.446+.12*opening),0,arm-.246),(.105,.44,.54),GUN)
         for i in range(6):
             p("box",(x+(i-2.5)*.136,-.255,arm),(.096,.018,.062),AQUA if i<6*placed else INK)
+        if opening:
+            # Release the gripper and ripple the status indicators outwards.
+            for j in range(15):
+                dx,dy=(j%5-2)*1.2-tx,(j//5-1)*1.16
+                if phase(u,.67,.98)*4.2>=hypot(dx,dy):
+                    p("box",(tx+dx,dy,.578),(.32,.048,.03),AQUA)
     return (-24+42*u,47+18*u,10.45-1.37*sin(pi*u),(0,0,.56))
 
 
@@ -436,10 +484,16 @@ def documents(p,t,u,kind,variant):
             x,y,z=(j-1.5)*1.52*q,.58*q*cos(j),.25*j
             w=3.12
         selected=(j==8 and u>.55) if search else j==3
-        p("case",(x,y,z),(w,w*1.31,.119),CERAMIC if selected else GUN)
-        p("box",(x-w*.2,y+w*.435,z+.071),(w*.43,w*.098,.029),TEAL if selected else GOLD)
+        # The top sheet rises clear as the file opens. Hold it for the payoff.
+        rise=phase(u,.54,.91) if selected and not search else 0
+        z+=rise*.88
+        angle=0 if search else (j-1.5)*.11*sin(pi*u)-rise*.16
+        def page(dx,dy,dz):
+            return x+dx*cos(angle)-dy*sin(angle),y+dx*sin(angle)+dy*cos(angle),z+dz
+        p("case",page(0,0,0),(w,w*1.31,.119),CERAMIC if selected else GUN,angle)
+        p("box",page(-w*.2,w*.435,.071),(w*.43,w*.098,.029),TEAL if selected else GOLD,angle)
         for k in range(6):
-            p("box",(x,y+(.194-k*.123)*w,z+.07),(w*(.76-.1*((j+k)%3)),w*.047,.026),BODY)
+            p("box",page(0,(.194-k*.123)*w,.07),(w*(.76-.1*((j+k)%3)),w*.047,.026),BODY,angle)
     if search:
         q=phase(u,.01,.68)
         x,y=-2.74+4.11*q,1.57*sin(tau*q)

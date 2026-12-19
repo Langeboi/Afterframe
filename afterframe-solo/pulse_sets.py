@@ -12,7 +12,7 @@ TEAL="#58d8db"
 WARM="#ffb965"
 
 
-def plan(beats,enabled,edition):
+def plan(beats,enabled,edition,motion=True):
     """Use a stable location across related shots, including camera changes."""
     seed=blake2s(edition.encode()).digest()[0]
     for b in beats:
@@ -34,6 +34,7 @@ def plan(beats,enabled,edition):
         else:
             name="board"
         b["setting"]=name
+        b["background_motion"]=motion and name!="plain"
         b["set_seed"]=seed
     return [b["setting"] for b in beats]
 
@@ -293,3 +294,127 @@ def illuminate(frame,lamps,t):
         level=round(30*(.5+.5*cos(tau*(t/period+phase)))**4)
         if level:
             frame.paste(color,(x-6*r,y-6*r,x+6*r+1,y+6*r+1),halo(r,level))
+
+
+def _river(d,t):
+    # A distant commuter train and its broken reflection in the river.
+    d.rectangle((0,1164,1080,1186),fill=(5,13,28,159))
+    d.line((0,1166,1080,1166),fill=(93,135,170,77),width=3)
+    for i in range(3):
+        x=round((t*102)%1570)-459+i*147
+        d.rounded_rectangle((x,1136,x+143,1163),7,fill=(16,32,55,219),outline=(81,118,148,106),width=2)
+        for k in range(8):
+            left=x+9+16*k
+            d.rectangle((left,1144,left+10,1153),fill=(255,200,130,73 if k%3 else 37))
+        if i==2:
+            dot(d,x+138,1156,4,(197,234,255,140))
+        for j in range(5):
+            dx=round(14*sin(2*t+j))
+            d.line((x+15+dx,1195+j*8,x+108-dx,1195+j*8),fill=(255,191,129,33-5*j),width=3)
+    for j in range(28):
+        x=round((j*197)%1080+12*sin(t+j))
+        y=1197+(j*29)%49
+        d.line((x,y,x+19,y),fill=(127,206,227,round(16+14*sin(1.7*t+j))),width=3)
+
+
+def _steam(d,t):
+    # Two thin, rising wisps above the coffee, outside the headline column.
+    for i in range(2):
+        for j in range(42):
+            q=j/42
+            a=t*1.35-8*q+3*i
+            x=984+31*i+sin(a)*(9+11*q)
+            y=361-224*q
+            r=5+q*7
+            opacity=round(29*sin(tau*q/2)**2*(.78+.22*cos(a)))
+            dot(d,x,y,r,(189,213,225,opacity))
+
+
+def _fans(d,t):
+    # The nearest racks show the fan blades through a narrow front grille.
+    for side in (-1,1):
+        cx=540+side*447
+        for j,cy in enumerate((603,693,1066)):
+            d.ellipse((cx-26,cy-39,cx+26,cy+39),fill=(7,17,31,230),outline=(65,99,124,145),width=3)
+            for k in range(6):
+                a=t*(1.1+.11*j)+k*tau/6
+                blade=[(cx+21*r*cos(a+b),cy+33*r*sin(a+b))
+                       for r,b in ((.17,0),(.86,.12),(1,.46),(.8,.66),(.17,.3))]
+                d.polygon(blade,fill=(96,166,182,89))
+            dot(d,cx,cy,6,(69,115,137,208))
+
+
+def _traces(d,t):
+    for side in (-1,1):
+        for k in (3,7):
+            x=540+side*(542-19*k)
+            z=630+12*k
+            end=540+side*(202-12*k)
+            path=((x,630),(x,z),(end+side*94,z+156),(end,z+156))
+            # Follow the same bends as the copper traces, fading at each end.
+            for j in range(15):
+                f=((t*.19+.31*side+k*.12)%1)*1.24-.009*j
+                if not 0<f<1:
+                    continue
+                seg=0 if f<.16 else 1 if f<.78 else 2
+                q=(f-(0,.16,.78)[seg])/(.16,.62,.22)[seg]
+                a,b=path[seg],path[seg+1]
+                pos=[v+(w-v)*q for v,w in zip(a,b)]
+                dot(d,*pos,4,(78,221,214,round(102*(1-j/15)*min(1,10*f,10*(1-f)))))
+
+
+def _vault_glint(d,t):
+    # A reflected highlight follows the bevel. The door stays shut.
+    for side in (0,180):
+        angle=side+26*sin(.57*t)
+        for k in range(-10,11):
+            a=(angle+k)*tau/360
+            b=a+1.3*tau/360
+            d.line((540+438*cos(a),855+438*sin(a),540+438*cos(b),855+438*sin(b)),
+                   fill=(139,197,225,round(68*(1-abs(k)/10))),width=7)
+
+
+def _hoist(d,t):
+    # Short trolley travel, then a cable payout as the carriage slows.
+    a=.49*t
+    x=round(534+272*sin(a))
+    y=round(688+48*sin(a)**4)
+    d.rounded_rectangle((x-47,510,x+47,564),8,fill=(16,32,46,220),outline=(93,123,143,154),width=4)
+    for sign in (-1,1):
+        dot(d,x+sign*28,528,10,(90,129,145,143))
+        d.line((x+sign*12,560,x+sign*6,y),fill=(4,13,22,209),width=5)
+    d.rounded_rectangle((x-21,y-10,x+21,y+24),5,fill=(172,114,52,157))
+    d.arc((x-16,y+14,x+16,y+55),-35,260,fill=(7,18,29,220),width=7)
+
+
+# Restrict drawing and defocus to each moving region. None overlaps the captions.
+MOVEMENT={
+    "city":((0,1124,1080,1255),_river,1.3),
+    "desk":((944,112,1080,392),_steam,6),
+    "board":((0,611,1080,899),_traces,1.8),
+    "factory":((180,488,880,820),_hoist,1.8),
+    "vault":((70,553,1010,1157),_vault_glint,2),
+    "aisle":((46,540,1034,1132),_fans,1.2),
+}
+
+
+def animate(frame,name,seed,t):
+    """Use the edition clock so camera cuts and repeated shots keep their phase."""
+    if name not in MOVEMENT:
+        return
+    region,draw,blur=MOVEMENT[name]
+    # Draw against a transparent layer. Blur premultiplied colors for clean edges.
+    layer=Image.new("RGBA",(region[2],region[3]))
+    draw(ImageDraw.Draw(layer),t+seed*.137)
+    # Large empty spaces between left and right props need no filtering.
+    x0,y0,x1,y1=region
+    halves=[(x0,540),(540,x1)] if name in ("board","aisle","vault") else [(x0,x1)]
+    for left,right in halves:
+        bounds=layer.crop((left,y0,right,y1)).getbbox()
+        if not bounds:
+            continue
+        x,y,w,h=bounds
+        pad=round(4*blur)
+        area=(max(left,left+x-pad),max(y0,y0+y-pad),min(right,left+w+pad),min(y1,y0+h+pad))
+        detail=layer.crop(area).convert("RGBa").filter(ImageFilter.GaussianBlur(blur)).convert("RGBA")
+        frame.paste(detail,area,detail)

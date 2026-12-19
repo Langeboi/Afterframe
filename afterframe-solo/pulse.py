@@ -22,14 +22,14 @@ import telemetry as log
 
 
 def defaults():
-    return dict(enabled=True,pulseFirst=False,autoRetry=True,briefs=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,backgrounds=True,
+    return dict(enabled=True,pulseFirst=False,autoRetry=True,briefs=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,backgrounds=True,backgroundMotion=True,
                 model="auto",feeds=list(news.FEEDS))
 
 
 def validate(data):
     if (not isinstance(data,dict) or data.keys()!=defaults().keys()
             or type(data["hour"])!=int or not 0<=data["hour"]<=23
-            or any(type(data[k])!=bool for k in ("enabled","pulseFirst","autoRetry","briefs","music","detail","quality","cinematic","backgrounds"))
+            or any(type(data[k])!=bool for k in ("enabled","pulseFirst","autoRetry","briefs","music","detail","quality","cinematic","backgrounds","backgroundMotion"))
             or type(data["pace"])!=int or not 90<=data["pace"]<=120
             or not isinstance(data["voice"],str) or data["voice"] not in video.VOICES
             or data["model"] not in ("auto","qwen2.5:3b","qwen2.5:7b")
@@ -55,7 +55,7 @@ def config(state):
         if ("briefs" not in saved and isinstance(saved.get("feeds"),list)
                 and all(isinstance(x,str) for x in saved["feeds"]) and set(saved["feeds"])==news.ORIGINAL_FEEDS):
             saved["feeds"]=list(news.FEEDS)
-        for key in ("pulseFirst","detail","zone","quality","cinematic","pace","briefs","autoRetry","backgrounds"):
+        for key in ("pulseFirst","detail","zone","quality","cinematic","pace","briefs","autoRetry","backgrounds","backgroundMotion"):
             saved.setdefault(key,defaults()[key])
     return validate(saved)
 
@@ -217,7 +217,8 @@ def publish_local(out,state,key,date,settings,story,sources,started,session=None
                   transcript="Kokoro",duration=duration,file=story["title"])
         write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],
               voice=settings["voice"],quality=settings["quality"],pace=settings["pace"],cinematic=settings["cinematic"],
-              detail=settings["detail"],backgrounds=settings["backgrounds"],editing=editing,scenes=story["beats"],timings=timings,illustrated=list(stills)))
+              detail=settings["detail"],backgrounds=settings["backgrounds"],
+              backgroundMotion=settings["backgroundMotion"],editing=editing,scenes=story["beats"],timings=timings,illustrated=list(stills)))
         write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip],session=session))
         job=EXCHANGE/key
         job.mkdir(exist_ok=True)

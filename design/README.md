@@ -4,6 +4,12 @@ Control uses a near-black background with blue highlights. These screenshots sho
 
 [![Solo dashboard showing the current render, next episodes, Pulse retry and both YouTube channels](Afterframe-Midnight.png)](Afterframe-Midnight.png)
 
+## Pulse camera and background motion
+
+[Watch six scenes in the silent motion reel](Pulse-Movement.mp4)
+
+The reel uses fixed angle changes to show three views of each subject and the subtle movements behind it. Daily editions time the cuts to narration. The preview uses a single motion sample at 432 × 768 and 30 fps. Finished Shorts retain the 1080 × 1920 output.
+
 ## Pulse scenes and hardware
 
 [Watch the 38-second preview with dim scenery and blinking lights](Pulse-Scenes.mp4) · [See the hardware close-ups](Pulse-Hardware.jpg)
