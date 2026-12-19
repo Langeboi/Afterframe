@@ -200,6 +200,16 @@ function buildSettings(){
      }catch(err){notice($('modeStatus'),err.message,true)}
      return;
    }
+   if(op==='limit'){
+     const perDay=$('perDayLimit').valueAsNumber;
+     if(!Number.isInteger(perDay)||perDay<1||perDay>100){notice($('modeStatus'),'Choose between 1 and 100 Shorts a day.',true);return}
+     try{
+       state.settings=await post('settings/autopilot',{perDay});
+       refreshMode();
+       notice($('modeStatus'),'Daily limit saved. Uploads now run about every '+state.settings.autopilot.gapMinutes+' min per channel.');
+     }catch(err){notice($('modeStatus'),err.message,true)}
+     return;
+   }
    const destination=ev.target.closest('button').dataset.destination;
    const panel=$('health'),out=$('accountStatus-'+(op==='client'?'client':destination));
    if(op==='client'&&!$('clientJson').value.trim()){notice(out,'Choose or paste the client JSON first.',true);return}
@@ -227,7 +237,7 @@ function showEditor(j,c,buttons){
  const second=j.destination!=='pulse'&&state.settings.secondConnection?.channel.id?state.settings.secondConnection.channel:null;
  const channel=(j.destination==='pulse'?state.settings.pulseConnection:state.settings.connection).channel;
  const info='<div class="line">'+pill(c.status,local?'':'wait')+
- (c.genre?pill(c.genre):'')+
+ (c.genre?pill(c.genre):'')+(Number.isFinite(c.score)?pill('Score '+c.score):'')+
  clipTime(c,true)+jobLink(key)+'</div>'+editInfo(c)+syncInfo(c.sync);
  const formHtml=(c.status==='Scheduled'?'<p class="wait">Scheduled for Autopilot. Save a draft to switch this short to manual review.</p>':'')+'<form id="draftForm"><fieldset class="fields" '+(local?'':'disabled')+'>'+
  field('title','Video title',c.title,'text','maxlength="100" required')+
@@ -310,7 +320,9 @@ function refreshMode(){
  const action='<button type="button" class="uploadSwitch" data-account="autopilot" role="switch" aria-label="YouTube auto-upload" aria-checked="'+a.enabled+'" '+
  ((!a.available||!ready)&&!a.enabled?'disabled':'')+'><span aria-hidden="true"></span>'+(a.enabled?'On':'Off')+'</button>';
  const html=head('Auto-upload',action)+'<div class="fields"><p>'+info+'</p>'+
- (a.enabled?'<small>'+esc(when)+'</small>'+channelCounts(a):'')+'<output id="modeStatus" role="status"></output></div>';
+ (a.enabled?'<small>'+esc(when)+'</small>'+channelCounts(a)+
+   '<div class="line"><label class="field">Shorts per day, per channel<input type="number" id="perDayLimit" min="1" max="100" value="'+Number(a.perDay)+'"></label>'+
+   '<button type="button" data-account="limit">Change limit</button></div>':'')+'<output id="modeStatus" role="status"></output></div>';
  if(panel._mode!==html){panel.innerHTML=html;panel._mode=html}
 }
 function channelCounts(a){

@@ -162,6 +162,20 @@ def enable(state, inbox, data):
             includeQueue=include_queue,includePulse=include_pulse,secondChannel=bool(second))
 
 
+def set_limit(state, daily):
+    """Change the daily limit of a running session without asking for its confirmations again."""
+    config = configuration(state)
+    if not config.get("session"):
+        raise prefs.Invalid("Turn on auto-upload first.")
+    if type(daily) is not int or not 1 <= daily <= 100:
+        raise prefs.Invalid("Choose between 1 and 100 Shorts a day.")
+    before = per_day(config)
+    config.update(perDay=daily)
+    config.pop("interval", None)
+    write(state/"autopilot.json", config)
+    t.event("Auto-upload daily limit changed", previous=before, perDay=daily)
+
+
 def admission(state,source,inbox=None):
     """Called once when the first local job record is created, never on a retry."""
     config = configuration(state)
