@@ -34,7 +34,7 @@ ACTIONS = (
     ("price", r"prices?|costs?|pricing|fees?|subscriptions?|pay(?:ing|ments?)?|revenue"),
 )
 PACKET = {"gap","resend","packets","routes","reassemble"}
-TECHNICAL = {"pairs","tiles","accumulate","roundtrip","warehouse","traffic","workers","cooling","rebuild"}
+TECHNICAL = {"pairs","tiles","accumulate","roundtrip","warehouse","traffic","workers","cooling","rebuild","robot"}
 
 
 def camera_cuts(tokens,speech,start,duration):

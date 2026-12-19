@@ -6,3 +6,4 @@
 !web/**
 !requirements.txt
 !pulse_meshes.npz
+!assets/*.glb

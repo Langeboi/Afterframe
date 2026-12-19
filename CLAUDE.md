@@ -21,7 +21,7 @@ The upstream repository is [Langeboi/Afterframe](https://github.com/Langeboi/Aft
 | Dashboard | `dashboard.py` serves the Starlette API and static `web/` HTML, JS and CSS. Pulse settings and review are in `web/pulse.js`. |
 | TV and movies | `controller.produce` runs the per-source stages (inspect, audio, transcript, render, publish) as separate functions. Then `speech.py`, `subtitles.py`, `worker.py`, `story_arc.py`, `short_metadata.py`, `render.py`, `close.py`, `screening.py` and `caption_sync.py`. |
 | Publishing | `autopilot.py`, `delivery.py` and `youtube.py`. Check the Solo README for OAuth and channel separation. |
-| Pulse production | Root `PULSE.md`, then `pulse.py` for schedule, retries, budget and local output. `pulse_feeds.py` reads the feeds and picks the article pair; `pulse_news.py` handles drafting and review with Ollama. `pulse_motion.py` chooses and captures 3D shots, built from `pulse_hardware.py` (devices), `pulse_attention.py` (attention-math scenes) and `pulse_materials.py` (shared colours). `pulse_voice.py` and `pulse_video.py` handle narration, composition and verification. |
+| Pulse production | Root `PULSE.md`, then `pulse.py` for schedule, retries, budget and local output. `pulse_feeds.py` reads the feeds and picks the article pair; `pulse_news.py` handles drafting and review with Ollama. `pulse_motion.py` chooses and captures 3D shots, built from `pulse_hardware.py` (devices), `pulse_attention.py` (attention-math scenes), `pulse_materials.py` (shared colours and finishes) and `pulse_rigs.py` (shots around rigged Blender assets loaded by `pulse_assets.py` from `assets/*.glb`). `pulse_voice.py` and `pulse_video.py` handle narration, composition and verification. |
 
 ## Continuing the animation work
 
