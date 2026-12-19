@@ -24,7 +24,7 @@ class Close(unittest.TestCase):
     def test_requires_consistent_speaker_evidence(self):
         left = Face(.3,.1,100,10)
         right = Face(.7,.1,100)
-        self.assertEqual(close.framing([[left,right]]*6,2.4), (1200,.3))
+        self.assertEqual(close.framing([[left,right]]*6,2.4), (1920,.3))
         self.assertEqual(close.framing([[left,Face(.7,.1,100,6)]]*6,2.4), (720,.5))
         self.assertEqual(close.framing([[left,right]]*3,2.4), (720,.5))
 

@@ -82,12 +82,17 @@ class Following(unittest.TestCase):
         spans = close.follow(part, 6*20, 2.4)
         self.assertEqual(len(spans), 2)
         (a0, b0, h0, x0), (a1, b1, h1, x1) = spans
-        self.assertEqual((h0, h1), (1200, 1200))
+        # Each speaker fills the screen. A change of speaker is a straight cut.
+        self.assertEqual((h0, h1), (1920, 1920))
         self.assertAlmostEqual(x0, .3, places=2)
-        self.assertIsInstance(x1, tuple)
-        self.assertAlmostEqual(x1[0], .3, places=2)
-        self.assertAlmostEqual(x1[1], .7, places=2)
+        self.assertAlmostEqual(x1, .7, places=2)
         self.assertEqual(b0, a1)
+
+    def test_small_reframe_eases(self):
+        talking_left = [Face(.40, .08, 100, 12), Face(.56, .08, 100, 1)]
+        talking_right = [Face(.40, .08, 100, 1), Face(.56, .08, 100, 12)]
+        spans = close.follow(self.samples([talking_left]*10 + [talking_right]*10), 120, 2.4)
+        self.assertIsInstance(spans[1][3], tuple)
 
     def test_ignores_short_replies_and_close_pairs(self):
         left = [Face(.3, .1, 100, 12), Face(.7, .1, 100, 1)]
@@ -109,6 +114,38 @@ class Following(unittest.TestCase):
         tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 20, (.3, .7, .6))], [])
         moving = [x for _, _, x in tight+medium if isinstance(x, tuple)]
         self.assertEqual(len(moving), 1)
+
+
+class Editing(unittest.TestCase):
+    def clip(self, length=30):
+        return dict(start=0, end=length, edit=dict(turn=8, payoff=20),
+                    words=[[i*.5, i*.5+.4, "word."] for i in range(int(length*2))])
+
+    def test_fill_crop_for_single_face(self):
+        self.assertEqual(close.fit([Face(.5, .08, 100)], 16/9)[0], 1920)
+        self.assertEqual(close.fit([Face(.2, .1, 100), Face(.8, .1, 100)], 16/9)[0], 720)
+
+    def test_holds_are_short(self):
+        tight, medium, changes = focus.rhythm(self.clip(), 16/9, [(0, 30, .5, 1920)], [])
+        views = sorted(tight+medium)
+        self.assertGreaterEqual(changes, 8)
+        self.assertLessEqual(max(b-a for a, b, *_ in views), 3.4+1e-6)
+        self.assertTrue(any(len(v) > 3 and v[3] == 1920 for v in tight))
+        self.assertTrue(any(len(v) == 3 for v in tight))  # Alternates with a close-up.
+
+    def test_removed_pauses_change_the_view(self):
+        clip = self.clip(10)
+        clip["words"] = [[0, .4, "word"], [9.5, 9.9, "word."]]
+        tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 10, .5)], [], cuts=[(60, 75)])
+        bounds = sorted(b for _, b, *_ in tight+medium)
+        self.assertIn(2.5, bounds)
+
+    def test_graph_fill_layer_and_mirror(self):
+        graph = focus.graph(16/9, [(0, 2, .5, 1920), (2, 4, .4)], [(4, 6, .5)], mirror=True)
+        self.assertIn("scale=-2:1920,crop=1080:1920", graph)
+        self.assertIn("overlay=0:0:", graph)
+        self.assertTrue(graph.endswith(",hflip,ass=cue.ass,"))
+        self.assertNotIn("hflip", focus.graph(16/9, [(0, 2, .5)]))
 
 
 class Feedback(unittest.TestCase):

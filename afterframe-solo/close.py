@@ -60,15 +60,20 @@ def detect(detector, frame, gray, previous, speaking):
     return sorted(faces, key=lambda f: f.x), patches
 
 
+FILL = 1920  # A full-height crop that fills the whole 9:16 frame.
+
+
 def fit(faces, ratio):
-    """Prefer a fixed 1080x1200 crop, then 1080x720, then original width."""
-    left = min(f.x - f.width*.50 for f in faces)
-    right = max(f.x + f.width*.50 for f in faces)
+    """Prefer a full-screen 1080x1920 crop, then 1080x1200, then 1080x720, then original width."""
     target = median(f.x for f in faces)
-    for height in (1200, 720):
+    for height in (FILL, 1200, 720):
         width = 1080/height/ratio
         if width >= 1:
             break
+        # A full-screen crop keeps extra room around faces so heads never touch the edge.
+        pad = .7 if height == FILL else .5
+        left = min(f.x - f.width*pad for f in faces)
+        right = max(f.x + f.width*pad for f in faces)
         if right-left <= width:
             half = width/2
             x = max(right-half, min(left+half, target))
@@ -89,7 +94,7 @@ def framing(groups, ratio):
             f.profile and f.width < .2 and abs(f.x-.5) > .16 for f in faces) > len(faces)*.65:
         return None
     together = fit(faces, ratio)
-    if together and together[0] == 1200:
+    if together and together[0] >= 1200:
         return together
     # Only prefer a speaker over a wide pair with repeated, clearly asymmetric
     # mouth movement during timed speech. Ambiguous reactions keep both actors.
@@ -105,8 +110,9 @@ def framing(groups, ratio):
     return together
 
 
-HOLD = 8     # Samples (1.6 s) a speaker must hold before the frame follows them.
-PAN = .6     # Seconds for an eased move between two speakers in the same shot.
+HOLD = 6     # Samples (1.2 s) a speaker must hold before the frame follows them.
+PAN = .6     # Seconds for an eased reframe within the same shot.
+SWING = .2   # Larger moves between speakers cut instead of panning.
 
 
 def settled(x):
@@ -133,8 +139,8 @@ def turns(samples, ratio):
             or not all(f.width >= .075 for g in pairs for f in g)):
         return None
     together = fit([f for g in pairs for f in g], ratio)
-    if together and together[0] == 1200:
-        return None  # Both already fit a close crop.
+    if together and together[0] == FILL:
+        return None  # Both already share the full screen.
     labels = [talker(g) for g in groups]
     # Majority over a one-second window ignores single-sample flicker.
     votes = []
@@ -165,7 +171,7 @@ def turns(samples, ratio):
         part = [g for g in groups[first:last+1] if len(g)==2]
         faces = [g[side] for g in part] if side is not None else [f for g in part for f in g]
         choice = fit(faces, ratio) if faces else None
-        if side is not None and (not choice or choice[0] != 1200):
+        if side is not None and (not choice or choice[0] < 1200):
             choice = fit([f for g in part for f in g], ratio)
         result.append((first, last, choice))
     return result
@@ -184,7 +190,9 @@ def follow(samples, stop, ratio):
             spans.append(None)
             continue
         height, x = choice
-        if spans and spans[-1] and spans[-1][2] == height and abs(settled(spans[-1][3])-x) > .01:
+        # A small reframe eases across; a change of speaker is a straight cut.
+        if (spans and spans[-1] and spans[-1][2] == height
+                and .01 < abs(settled(spans[-1][3])-x) <= SWING):
             x = (settled(spans[-1][3]), x, round(min(PAN, (end-start)/FPS*.4), 3))
         spans.append((start/FPS, end/FPS, height, x))
     return [s for s in spans if s]
@@ -205,6 +213,16 @@ def sections(samples, end):
             if abs(median(a)-median(b)) > .34 and max(a)-min(a)<.13 and max(b)-min(b)<.13:
                 return [(samples[:i], samples[i][0]), (after+samples[i+3:], end)]
     return [(samples, end)]
+
+
+def keep(tight, medium, a, b, x, height):
+    """Close-ups and full-screen crops share the tight list; a full-screen span names its height."""
+    if height == 720:
+        medium.append((a, b, x))
+    elif height == FILL:
+        tight.append((a, b, x, FILL))
+    else:
+        tight.append((a, b, x))
 
 
 def analyze(source, clip, ratio):
@@ -258,12 +276,15 @@ def analyze(source, clip, ratio):
             followed = follow(part, stop, ratio)
             if followed:
                 for a, b, height, x in followed:
-                    (tight if height == 1200 else medium).append((a, b, x))
+                    keep(tight, medium, a, b, x, height)
                 continue
             choice = framing([g for _,g in part], ratio)
-            if choice:
+            if choice and not any(g for _,g in part):
+                # A shot without faces (an insert or a wide action shot) punches in to the centre.
+                medium.append((start/FPS, stop/FPS, choice[1], 1200))
+            elif choice:
                 height, x = choice
-                (tight if height == 1200 else medium).append((start/FPS, stop/FPS, x))
+                keep(tight, medium, start/FPS, stop/FPS, x, height)
     # Bound filter expression size on high-motion footage.
     if len(tight)+len(medium)>90:
         raise RuntimeError("Too many crop transitions")

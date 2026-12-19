@@ -110,8 +110,19 @@ def position(a,x):
     return f"({x0:.5f}+{x1-x0:.5f}*{u}*{u}*(3-2*{u}))"
 
 
-def rhythm(clip,ratio,tight,medium):
-    """Cut between a detected crop and a wider view on speech beats within long holds."""
+WIDER = {1920: 1200, 1200: 720, 720: 0, 0: 720}
+
+
+def height(span, default):
+    return span[3] if len(span) > 3 else default
+
+
+def rhythm(clip,ratio,tight,medium,cuts=()):
+    """Cut between framings on speech beats so no view holds for long.
+
+    A full-screen crop alternates with a close-up, a close-up with a medium view and a
+    medium view with the full frame. A shot without faces alternates medium and close-up. Pauses removed by tighten() always change the view,
+    so the jump is hidden behind a reframe instead of a visible skip."""
     if not clip.get("edit") or ratio<=1.51:
         return tight,medium,0
     edit=clip["edit"]
@@ -120,63 +131,84 @@ def rhythm(clip,ratio,tight,medium):
     marks=[(word[0]-start,1 if prev[2].endswith((".","!","?")) or word[0]-prev[1]>.22 else 0)
            for prev,word in zip(clip["words"],clip["words"][1:]) if prev[2].endswith(BREAKS) or word[0]-prev[1]>.14]
     marks.extend((edit[k],2) for k in ("turn","payoff") if k in edit)
-    # No extra cut immediately before or after a source shot change.
-    spans=sorted([(a,b,x,2) for a,b,x in tight]+[(a,b,x,1) for a,b,x in medium])
+    # Removed pauses are on the output frame grid, measured from the original start.
+    jumps=sorted(b/30 for a,b in cuts)
+    # A medium span may name the view it alternates with (a faceless shot punches in).
+    spans=sorted([(c[0],c[1],c[2],height(c,1200),WIDER[height(c,1200)]) for c in tight]
+                 +[(c[0],c[1],c[2],720,c[3] if len(c)>3 else WIDER[720]) for c in medium])
     segments=[]
     cursor=0
-    for a,b,x,level in spans+[(length,length,.5,0)]:
-        if a-cursor>6:
-            segments.append((cursor,a,.5,0))
+    for a,b,x,h,other in spans+[(length,length,.5,0,0)]:
+        if a-cursor>3:
+            segments.append((cursor,a,.5,0,720))
         if a<b:
-            segments.append((a,b,x,level))
+            segments.append((a,b,x,h,other))
         cursor=b
-    result={0:[],1:[],2:[]}
-    cuts=0
+    result=[]
+    changes=0
     fast=edit.get("tone")=="urgent" or clip.get("genre") in ("Action","Thriller")
     # Prefer changes of framing at the turn and payoff, with shorter holds for tense scenes.
-    hold,target,minimum=(4.6,3.0,1.95) if fast else (5.6,3.8,2.35)
-    for a,b,x,level in segments:
-        other=max(0,level-1) if level else 1
-        view=other if level==2 and b-a>=6 else level
-        while b-a>=hold:
-            options=[(abs(t-a-target)-weight,t) for t,weight in marks if a+minimum<=t<=min(a+hold,b-1.6)]
-            if not options:
-                options=[(abs(w[0]-start-a-target),w[0]-start) for w in clip["words"]
-                         if a+minimum<=w[0]-start<=min(a+hold,b-1.6)]
-            if not options:
-                break
-            boundary=round(min(options)[1]*30)/30
-            result[view].append((a,boundary,x))
+    hold,target,minimum=(2.8,1.9,1.25) if fast else (3.4,2.4,1.5)
+    for a,b,x,h,other in segments:
+        view=other if h>=1200 and b-a>=hold*1.6 else h
+        while b-a>=hold or any(a+.8<=j<=b-.8 for j in jumps):
+            forced=[j for j in jumps if a+.8<=j<=min(a+hold,b-.8)]
+            if forced:
+                boundary=forced[0]
+            else:
+                options=[(abs(t-a-target)-weight,t) for t,weight in marks if a+minimum<=t<=min(a+hold,b-1.1)]
+                if not options:
+                    options=[(abs(w[0]-start-a-target),w[0]-start) for w in clip["words"]
+                             if a+minimum<=w[0]-start<=min(a+hold,b-1.1)]
+                if not options:
+                    later=[j for j in jumps if j>a+.8 and j<=b-.8]
+                    if not later:
+                        break
+                    boundary=later[0]
+                else:
+                    boundary=min(options)[1]
+            boundary=round(boundary*30)/30
+            result.append((a,boundary,x,view))
             a=boundary
             x=settled(x)  # A move happens once, at the start of the span.
-            view=other if view==level else level
-            cuts+=1
-        result[view].append((a,b,x))
-    if len(result[1])+len(result[2])>95:
+            view=other if view==h else h
+            changes+=1
+        result.append((a,b,x,view))
+    framed=[r for r in result if r[3]]
+    if len(framed)>140:
         return tight,medium,0
-    return result[2],result[1],cuts
+    tight=[(a,b,x) if v==1200 else (a,b,x,v) for a,b,x,v in framed if v>=1200]
+    medium=[(a,b,x) for a,b,x,v in framed if v==720]
+    return tight,medium,changes
 
 
-def graph(ratio, crops, medium=()):
-    """Make a low-resolution blurred extension behind the uncropped fallback."""
+def graph(ratio, crops, medium=(), mirror=False):
+    """Compose the vertical frame. A blurred extension sits behind the uncropped fallback.
+
+    Crops are 1080 wide at 720, 1200 or 1920 pixels high (1920 fills the screen).
+    Mirroring flips the finished picture before captions, so text stays readable."""
     base = "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1"
+    flip = "hflip," if mirror else ""
     if ratio <= .64:
-        return base+",scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,ass=cue.ass,"
-    layers = [(h, spans) for h, spans in ((720,medium), (1200,crops)) if spans]
+        return base+",scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"+flip+"ass=cue.ass,"
+    groups = {720: list(medium)}
+    for c in crops:
+        groups.setdefault(height(c,1200),[]).append(c)
+    layers = [(h, groups[h]) for h in sorted(groups) if groups[h]]
     graph = base+f",split={2+len(layers)}[bg][wide]"+"".join(f"[v{h}]" for h,_ in layers)+";"
     graph += ("[bg]scale=108:192:force_original_aspect_ratio=increase,crop=108:192,"
               "gblur=sigma=8,eq=brightness=-0.12:contrast=0.56:saturation=0.72,scale=1080:1920[matte];"
               "[wide]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2[full];"
               "[matte][full]overlay=(W-w)/2:(H-h)/2:shortest=1")
-    for height, spans in layers:
+    for h, spans in layers:
         # Evaluate both filters on the same integer output frame to avoid a flash at cuts.
-        intervals = [f"between(round(t*30),{round(a*30)},{round(b*30)-1})" for a,b,_ in spans]
+        intervals = [f"between(round(t*30),{round(a*30)},{round(b*30)-1})" for a,b,*_ in spans]
         xpos = "+".join(f"{active}*{position(c[0],c[2])}" for active,c in zip(intervals,spans))
         active = "+".join(intervals)
-        graph += (f"[base{height}];[v{height}]scale=-2:{height},"
-                  f"crop=1080:{height}:x='iw*({xpos})-ow/2':y=0[sub{height}];"
-                  f"[base{height}][sub{height}]overlay=0:{(1920-height)//2}:shortest=1:enable='{active}'")
-    return graph+",ass=cue.ass,"
+        graph += (f"[base{h}];[v{h}]scale=-2:{h},"
+                  f"crop=1080:{h}:x='iw*({xpos})-ow/2':y=0[sub{h}];"
+                  f"[base{h}][sub{h}]overlay=0:{(1920-h)//2}:shortest=1:enable='{active}'")
+    return graph+","+flip+"ass=cue.ass,"
 
 
 # Punctuation and tone control typography, never which words receive colour.
@@ -361,7 +393,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     # A compact opening headline slides away, leaving the scene unobstructed.
     end = min(duration,max(5.2,min(7.5,len(clip["title"].split())*.55)))
     until = round(end*1000)
-    top = 470 if not lower and ratio >= 1.5 and not any(a < end for a,_,_ in crops) else 263
+    top = 470 if not lower and ratio >= 1.5 and not any(c[0] < end for c in crops) else 263
     for n,part in enumerate(lines):
         y = int(top + (n-(len(lines)-1)/2)*size*.98)
         text=accents.headline(part,clip["words"],marks)
@@ -370,7 +402,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
 
     for i,j,begin,finish in caption_windows(clip):
         tokens = [clean(w[2],32).upper() for w in clip["words"][i:j]]
-        tight = ratio < 1.35 or any(a<=begin<b for a,b,_ in crops)
+        tight = ratio < 1.35 or any(c[0]<=begin<c[1] for c in crops)
         y = 1272 if lower else (1060 if tight else 1120)
         face,slant,kind = caption_face(clip,i,j)
         # Both rows enter together on the first word, even during rapid dialogue.
