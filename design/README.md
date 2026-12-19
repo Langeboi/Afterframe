@@ -4,6 +4,12 @@ Control uses a near-black background with blue highlights. These screenshots sho
 
 [![Solo dashboard showing the current render, next episodes, Pulse retry and both YouTube channels](Afterframe-Midnight.png)](Afterframe-Midnight.png)
 
+## Continuous Pulse animation
+
+[Watch the narrated photo demonstration](Pulse-Continuity.mp4)
+
+Follow the same four pieces from the phone to the scanner, across the network and back into a complete photo. The missing piece only reaches the receiver when the sender tries again. This example uses the earlier hand-written script and recorded narration with estimated caption timings. The download is scaled to 360 × 640 at 30 fps from the 1080 × 1920 render.
+
 ## Pulse camera and background motion
 
 [Watch six scenes in the silent motion reel](Pulse-Movement.mp4)

@@ -2,6 +2,7 @@
 import caption_sync
 import pulse_visuals
 import pulse_scenes
+import pulse_flow
 import pulse_sets
 import hashlib
 from functools import lru_cache
@@ -281,13 +282,15 @@ def feather():
     return Image.fromarray((255*f*f*(3-2*f)).astype("uint8"))
 
 
-def subject(image,stage,beat,t,u,detail,samples=1):
+def subject(image,stage,beat,t,u,detail,samples=1,linked=None,outline_opacity=1):
     from PIL import Image,ImageChops,ImageFilter,ImageOps,ImageDraw
     kind=beat.get("shot",beat["art"])
     view=beat.get("visual",kind)
     # A close study holds the exploded pose. The closing shot builds inward.
     pos=pulse_scenes.position(view,u)
-    if stage and beat.get("motion"):
+    if linked is not None:
+        model=linked
+    elif stage and beat.get("motion"):
         model=pulse_scenes.exposure(stage,beat,t,u,samples,FPS)
     else:
         model=pulse_motion.capture(stage,kind,t,pos,view) if stage else None
@@ -298,7 +301,7 @@ def subject(image,stage,beat,t,u,detail,samples=1):
             shadow=model.getchannel("A").reduce(8).filter(ImageFilter.GaussianBlur(3))
             base.paste("#030a15",(0,19,1080,843),shadow.point(lambda v:v*.58).resize(model.size))
         base.paste(model,(0,0),model)
-        if view==kind:
+        if linked is None and view==kind:
             pulse_motion.annotate(base,stage,kind,t,pos,fit)
         image.paste(base,(0,470))
     else:
@@ -318,20 +321,25 @@ def subject(image,stage,beat,t,u,detail,samples=1):
         pen.rectangle((x,0,1080,824),fill=255)
         pen.line((x,0,x,824),fill=0,width=5)
         outline.paste("#6febdd",(x+3,0,x+6,824))
+        if outline_opacity<1:
+            mask=mask.point(lambda value:round(value*outline_opacity))
         image.paste(outline,(0,470),ImageChops.multiply(mask,feather()))
 
 
-def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=None,samples=1):
-    from PIL import Image,ImageDraw
-    i=max(n for n,beat in enumerate(beats) if beat["start"]<=t)
-    beat=beats[i]
+def background_frame(beat,t):
     setting,seed=beat.get("setting","plain"),beat.get("set_seed",0)
     background,lamps=scene_layers(setting,seed)
     image=background.copy()
     if beat.get("background_motion",True):
         pulse_sets.illuminate(image,lamps,t)
         pulse_sets.animate(image,setting,seed,t)
-    age=t-beat["start"]
+    return image
+
+
+def artwork(beat,i,t,stills,detail,stage,samples):
+    from PIL import Image
+    image=background_frame(beat,t)
+    age=max(0,t-beat["start"])
     length=beat["end"]-beat["start"]
     u=min(1,age/max(.01,length))
     visual=beat.get("visual")
@@ -344,12 +352,47 @@ def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=N
     if insert:
         art.paste(stills[i],(92,575))
         image=Image.blend(image,art,pulse_explain.ease((min(1.7,.32*length)-age)/.26))
-    # Dissolve only the outgoing artwork. Captions always follow the new speech.
-    if transition is not None:
-        if transition.get("next")==i and age<.22:
-            image=Image.blend(transition["image"],image,pulse_explain.ease(age/.22))
-        if length-age<1.1/FPS:
-            transition.update(image=image.copy(),next=i+1)
+    return image,insert
+
+
+def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,samples=1):
+    from PIL import Image,ImageDraw
+    i=max(n for n,beat in enumerate(beats) if beat["start"]<=t)
+    beat=beats[i]
+    age=t-beat["start"]
+    length=beat["end"]-beat["start"]
+    visual=beat.get("visual")
+    crossing=pulse_flow.window(beats,i,t)
+    if not crossing:
+        image,insert=artwork(beat,i,t,stills,detail,stage,samples)
+    else:
+        j,fraction=crossing
+        a,b=beats[j-1],beats[j]
+        method=b["join"]["kind"]
+        q=pulse_explain.ease(fraction)
+        connected=method not in ("wipe","dissolve") and stage and a.get("motion") and b.get("motion")
+        if connected:
+            image=background_frame(a,t)
+            if a.get("setting")!=b.get("setting"):
+                image=Image.blend(image,background_frame(b,t),q)
+            model=pulse_flow.exposure(stage,a,b,t,samples,FPS)
+            view=b if b["visual"]=="inspect" else a
+            u=max(0,min(1,(t-view["start"])/(view["end"]-view["start"])))
+            subject(image,stage,view,t,u,detail,linked=model,outline_opacity=q if view is b else 1-q)
+            insert=False
+        else:
+            # Keep both scenes live, including on the CPU illustration path.
+            old,outgoing=artwork(a,j-1,t,stills,detail,stage,samples)
+            new,incoming=artwork(b,j,t,stills,detail,stage,samples)
+            insert=outgoing or incoming
+            if method=="dissolve":
+                image=Image.blend(old,new,q)
+            else:
+                edge=round((W+240)*q)-120
+                mask=Image.new("L",(W,1))
+                mask.putdata([round(255*pulse_explain.ease((edge+120-x)/240)) for x in range(W)])
+                image=Image.composite(new,old,mask.resize((W,H)))
+    # Draw captions exactly once, on the original narration clock.
     d=ImageDraw.Draw(image)
     caption=next((g for g in reversed(captions) if g[0][0]<=t<g[-1][1]+.13),None)
     if captions and t<captions[0][0][0]:
@@ -398,7 +441,8 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
     visuals=pulse_visuals.direct(beats,words)
     locations=pulse_sets.plan(beats,settings.get("backgrounds",True),settings.get("edition",""),
                               settings.get("backgroundMotion",True))
-    log.stage("Animating Pulse",backgrounds=locations,duration_s=round(duration,2),detail=detail,visuals=visuals,
+    joins=pulse_flow.plan(beats,stills)
+    log.stage("Animating Pulse",transitions=joins,backgrounds=locations,duration_s=round(duration,2),detail=detail,visuals=visuals,
               subjects=[b["art"] for b in beats],
               diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
     output=folder/"pulse.mp4"
@@ -412,7 +456,6 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
             *codec,"-threads",str(min(8,resources.PROFILE.get("threads",2))),"-c:a","aac",
             "-ar","48000","-b:a","160k","-movflags","+faststart",str(output)]
         with pulse_gl.renderer(settings.get("cinematic",True),detail) as stage, subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
-            transition={}
             frames=round(duration*FPS)
             deadline=settings.get("deadline")
             samples=1
@@ -425,6 +468,9 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
                     stage=None
                     stats=pulse_scenes.prepare(None,beats,"",deadline,frames,detail)
                 timings["previews"]=round(time.monotonic()-before,2)
+                stats["connections"]=sum(
+                    bool(a.get("motion") and b.get("motion") and b["join"]["kind"] not in ("wipe","dissolve"))
+                    for a,b in zip(beats,beats[1:]))
                 timings["animation"]=stats
                 samples=stats["samples"]
                 if stats["scenes"]:
@@ -447,7 +493,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
                     clock=time.monotonic()
                     log.progress(54+42*n/frames,frame=n,frames=frames)
                 try:
-                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,stage,transition,samples)
+                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,stage,samples)
                 except Exception as exc:
                     if stage is None:
                         raise
@@ -456,7 +502,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
                     if "animation" in timings:
                         timings["animation"]["fallback_frame"]=n
                     stage=None
-                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,transition=transition)
+                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail)
                 if n==FPS:
                     img.save(folder/"cover.jpg",quality=92)
                 proc.stdin.write(img.tobytes())

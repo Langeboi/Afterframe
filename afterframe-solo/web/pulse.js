@@ -121,6 +121,7 @@ function drawPulse(){
       (s.editing.selected==='original'?'Kept the original script':'Selected the '+esc(s.editing.selected)+' opening')+'</small>':'')+
    (s.visuals?.length?'<small>Scene order · '+s.visuals.map(esc).join(' → ')+'</small>':'')+
    (s.timings?.animation?.scenes?'<small>'+Number(s.timings.animation.previews)+' camera previews · '+
+      (s.timings.animation.connections?Number(s.timings.animation.connections)+' connected scene changes · ':'')+
       Number(s.timings.animation.cuts)+' planned angle changes · '+Number(s.timings.animation.samples)+' samples per 3D frame'+
       (s.timings.animation.fallback_frame!=null?' · Switched to illustrations at frame '+Number(s.timings.animation.fallback_frame):'')+'</small>':'')+
    (s.check?.length?'<p>Double-check speech in scene '+esc(s.check.join(', '))+'. Whisper heard differences in the selected take.</p>':'')+

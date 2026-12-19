@@ -27,12 +27,14 @@ def rail(p,a,b,z,w,h,color):
 
 def strip(p,i,x,y,z,width,angle=0):
     # A true surface on a depth-tested object. Adjacent strips share their UV edge.
+    p=pulse_motion.part(p,("strip",i))
     h=width*116/640
     p("case",(x,y,z),(width+.018,h+.01,.115),BODY,angle)
     p("box",(x,y,z+.064),(width,h,.018),(*SILVER[:3],2+i),angle)
 
 
 def handset(p,x,y,w,t):
+    p=pulse_motion.part(p,"handset" if x>=0 else "sender")
     h=w*.725
     p("key",(x,y,-.19),(w+.79,h+.53,.39),METAL)
     p("key",(x,y,.005),(w+.74,h+.48,.098),INK)
@@ -53,7 +55,7 @@ def parcel(p,i,x,y,z,w):
         p("box",(x+(j-1.5)*.11,y-w*.107-.068,z+.103),(.077,.047,.03),LIME if i==j else INK)
 
 
-def route_map(p,t,u,variant):
+def route_map(p,t,u,variant,lose=False):
     height=(1.68,2.1,1.87)[variant%3]
     for side in (-1,1):
         y=height*side
@@ -81,29 +83,42 @@ def route_map(p,t,u,variant):
         y0=(1.5-i)*.57
         y=mix(y0,direction*height,phase(f,0,.3)*(1-phase(f,.7,1)))
         x=mix(-3.46,3.46,f)
-        parcel(p,i,x,y,.38+.53*sin(pi*f),.93)
+        if lose and i==2:
+            # Drop this parcel in transit. It never arrives at the receiver.
+            drop=phase(f,.51,.73)
+            if drop>=1:
+                continue
+            y+=drop*1.6*direction
+            z=.38+.53*sin(pi*f)-6*drop
+        else:
+            z=.38+.53*sin(pi*f)
+        parcel(p,i,x,y,z,.93)
     return (-10+22*u,57+13*sin(pi*u),11.2,(0,0,.33))
 
 
-def photo(p,t,u,kind,variant,missing):
+def photo(p,t,u,kind,variant,missing,previous=None,following=None):
     if kind=="routes":
-        return route_map(p,t,u,variant)
+        return route_map(p,t,u,variant,following=="gap")
     if kind=="resend":
         # Sender retains a copy. A second strip travels across the gap.
         for x in (-2.32,2.32):
             handset(p,x,0,3.15,t)
             for i in range(4):
-                if x<0 or i!=2:
+                if x<0:
+                    # Keep the original in the sender. Only its copy travels.
+                    strip(pulse_motion.part(p,"sender"),i,x,(1.5-i)*.571,.134,3.15)
+                elif i!=2:
                     strip(p,i,x,(1.5-i)*.571,.134,3.15)
         q=phase(u,.36,.91)
         for j in range(2,17):
             v=j/18
             p("orb",(-2.32+4.64*v,-.285+1.57*sin(pi*v),.27+1.13*sin(pi*v)),(.078,)*3,
               AQUA if q>=v else GUN)
-        if 0<q<1:
-            strip(p,2,4.64*q-2.32,-.285+1.57*sin(pi*q),.27+1.47*sin(pi*q),3.15,.22*sin(tau*q))
-        elif q==1:
-            strip(p,2,2.32,-.285,.134,3.15)
+        if q>0:
+            # Leave the replacement just above its slot for the final snap.
+            hover=.48*q if following=="reassemble" else 0
+            strip(p,2,4.64*q-2.32,-.285+1.57*sin(pi*q),.134+hover+1.47*sin(pi*q),
+                  3.15,.22*sin(tau*q))
         return (15-29*u,52+19*u,11.28,(0,.28,.47))
     w=5.28
     h=w*116/640
@@ -150,10 +165,16 @@ def photo(p,t,u,kind,variant,missing):
                 for k in range(3):
                     disk(p,(k-1)*.39,y,.029,.162,.04,HOT if int(4*t)%3==k else COPPER)
                 continue
-            q=1-phase(u,.015+.124*i,.36+.14*i)
+            q=0 if previous=="routes" else 1-phase(u,.015+.124*i,.36+.14*i)
             x+=q*(-1)**i*2.15
             z+=q*1.58
             angle=q*.23
+        elif previous=="resend":
+            # The three delivered strips stay put while the last one seats.
+            if i==2:
+                q=1-phase(u,.1,.56)
+                z+=q*.81
+                angle=.083*sin(pi*q)
         else:
             q=1-phase(u,.035+.126*(2,0,3,1)[i],.52+.128*(2,0,3,1)[i])
             x+=q*(-1)**i*.89
@@ -167,10 +188,11 @@ def photo(p,t,u,kind,variant,missing):
 
 
 def conveyor(p,x,y,length,t):
+    p=pulse_motion.part(p,("belt",y))
     for side in (-1,1):
         p("case",(x,y+.44*side,0),(length,.091,.22),GUN)
         p("box",(x,y+.44*side,.127),(length,.031,.034),TEAL)
-    n=int(length/.25)
+    n=29
     for j in range(n):
         pos=x+length*((j+.5)/n-.5)
         p("pin",(pos,y,.035),(.188,.188,.8),METAL if j%3 else GUN,0,pi/2)
@@ -294,11 +316,12 @@ def capture(stage,beat,t,u,variant):
         return az,el,width,target
     if view in PACKETS:
         stage.print_image(pulse_visuals.landscape())
-        params=photo(stage.put,t,action,view,variant,beat.get("missing"))
+        params=photo(stage.put,t,action,view,variant,beat.get("missing"),
+                     beat.get("continues"),beat.get("leads_to"))
     elif view in {"queue","transfer","concurrent"}:
         params=production(stage.put,t,action,view,variant)
     elif view in MECHANISMS:
-        params=mechanism(stage.put,t,action,view,variant)
+        params=mechanism(stage.put,t,action,view,beat.get("socket_variant",variant))
     else:
         return pulse_motion.capture(stage,beat["shot"],t,position(view,u),view,rig)
     return stage.capture(*rig(params))
@@ -374,32 +397,38 @@ def prepare(stage,beats,edition,deadline,frames,detail):
     return stats
 
 
-def exposure(stage,beat,t,u,count,fps):
-    """Short shutter on geometry only. Never blur captions or cross a cut."""
+def shutter(stage,count,fps,draw):
+    """Sample a single geometry layer, leaving text and scenery sharp."""
     from PIL import Image
-    length=beat["end"]-beat["start"]
-    cuts=cuts_for(beat)
-    variant=beat["motion"]["variant"]
+    if count==1:
+        return draw(0)
     result=None
     for i in range(count):
-        du=(i-(count-1)/2)*.42/(max(1,count-1)*fps*length)
-        q=max(0,min(1,u+du))
-        if any((q<cut)!=(u<cut) for cut in cuts):
-            q=u
-        if count>1:
-            # Sample different points on a studio light across the shutter.
-            stage.light_sample(i,count)
-        image=capture(stage,beat,t+(q-u)*length,q,variant)
-        if count==1:
-            return image
-        image=image.convert("RGBa")
+        dt=(i/(count-1)-.5)*.42/fps
+        stage.light_sample(i,count)
+        image=draw(dt).convert("RGBa")
         result=image if i==0 else Image.blend(result,image,1/(i+1))
     stage.light_sample(0,1)
     return result.convert("RGBA")
 
 
+def exposure(stage,beat,t,u,count,fps):
+    length=beat["end"]-beat["start"]
+    cuts=cuts_for(beat)
+    variant=beat["motion"]["variant"]
+    def draw(dt):
+        q=max(0,min(1,u+dt/length))
+        if any((q<cut)!=(u<cut) for cut in cuts):
+            q=u
+        return capture(stage,beat,t+(q-u)*length,q,variant)
+    return shutter(stage,count,fps,draw)
+
+
 def sockets(p,t,u,kind,variant):
     # The scanner locates a vacant socket. Only the patch sequence fills it.
+    tools=p
+    if kind in ("flaw","patch"):
+        p=pulse_motion.part(p,"sockets")
     target=7+variant%2
     tx=1.2*(target%5-2)
     p("key",(0,0,-.21),(6.79,4.17,.43),PCB)
@@ -426,6 +455,7 @@ def sockets(p,t,u,kind,variant):
                 cartridge(p,x,y,.33+(1-q)*2.67,TEAL if j<10 else GOLD,(1-q)*pi/2)
         else:
             cartridge(p,x,y,.33,BODY)
+    p=tools
     if kind=="flaw":
         x=mix(-3.13,tx,phase(u,.03,.45))+1.68*phase(u,.46,.64)
         for side in (-1,1):
@@ -488,12 +518,13 @@ def documents(p,t,u,kind,variant):
         rise=phase(u,.54,.91) if selected and not search else 0
         z+=rise*.88
         angle=0 if search else (j-1.5)*.11*sin(pi*u)-rise*.16
+        sheet=pulse_motion.part(p,"document") if j==(8 if search else 3) else p
         def page(dx,dy,dz):
             return x+dx*cos(angle)-dy*sin(angle),y+dx*sin(angle)+dy*cos(angle),z+dz
-        p("case",page(0,0,0),(w,w*1.31,.119),CERAMIC if selected else GUN,angle)
-        p("box",page(-w*.2,w*.435,.071),(w*.43,w*.098,.029),TEAL if selected else GOLD,angle)
+        sheet("case",page(0,0,0),(w,w*1.31,.119),CERAMIC if selected else GUN,angle)
+        sheet("box",page(-w*.2,w*.435,.071),(w*.43,w*.098,.029),TEAL if selected else GOLD,angle)
         for k in range(6):
-            p("box",page(0,(.194-k*.123)*w,.07),(w*(.76-.1*((j+k)%3)),w*.047,.026),BODY,angle)
+            sheet("box",page(0,(.194-k*.123)*w,.07),(w*(.76-.1*((j+k)%3)),w*.047,.026),BODY,angle)
     if search:
         q=phase(u,.01,.68)
         x,y=-2.74+4.11*q,1.57*sin(tau*q)

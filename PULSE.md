@@ -106,6 +106,12 @@ Kokoro narrates each scene separately. Sentence timings use the synthesized audi
 
 ### Illustrated explanations
 
+[Watch the 38-second continuous photo demonstration](design/Pulse-Continuity.mp4)
+
+In **Quality mode** with **3D animation** enabled, Pulse can carry a shared object from one scene to the next. The camera moves between the two views while the same components change position. A photo can split into strips and become packets, a repair arm can fill the socket highlighted by a scanner, and a close-up can follow a component on the same graphics board. The compositor also connects compatible device, conveyor and document views.
+
+The transition straddles the narration boundary by up to 0.58 seconds on each side. Captions keep their original audio timing. Unrelated scenes and illustrated fallbacks use a soft wipe, while text-only moments and incoming AI stills use a dissolve. In **Review desk**, the connected scene count shows planned 3D handoffs. The **Animating Pulse** log lists the planned transitions in order. The Studio ZIP records the incoming transition and duration per side under each scene’s `join` in `pulse.json`.
+
 [Watch the camera and background motion reel](design/Pulse-Movement.mp4) · [See the earlier narrated example](design/Pulse-Scenes.mp4) · [See the six settings](design/Pulse-Settings.jpg) · [Inspect the hardware illustrations](design/Pulse-Hardware.jpg)
 
 **Pulse → Production → Scene backgrounds** is on by default, including after an upgrade. Turn it off to restore the plain gradient. The setting affects newly rendered Pulse Shorts. TV and movie edits are unchanged.

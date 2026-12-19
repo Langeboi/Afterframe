@@ -161,6 +161,8 @@ def electronics(p,t,lift,zoom):
 
 
 def cooler(p,t,h,f,heat,gap):
+    particles=p
+    p=part(p,"cooler")
     p("case",(0,0,h-.19),(1.96,1.67,.24),COPPER)
     for k in (-1,1):
         for j in range(39):
@@ -173,7 +175,7 @@ def cooler(p,t,h,f,heat,gap):
                 if heat:
                     for m in range(3):
                         x=((t*.57+m/3+i*.16)%1)*2.8
-                        p("orb",(s*x,y,h+.16),(.31,.14,.12),HOT)
+                        particles("orb",(s*x,y,h+.16),(.31,.14,.12),HOT)
     p("armor",(0,0,f),(7.22,3.41,.29),BODY)
     for side in (-1,1):
         x=side*1.746
@@ -208,11 +210,16 @@ def cooler(p,t,h,f,heat,gap):
         p("stripe",(0,.54-i*.36,f+.19),(.201,.26,.06),GUN)
 
 
+def part(p,name):
+    """Mark the same assembly in two shots when recording a transition."""
+    return p.group(name) if hasattr(p,"group") else p
+
+
 def card(p,kind,t,u):
     if kind=="vram":
         lift=ease(u*3.1)
         focus=ease((u-.32)/.68)
-        electronics(p,t,lift,focus)
+        electronics(part(p,"pcb"),t,lift,focus)
         return (mix(-26,12,u),mix(27,65,ease(u*2)),mix(11.35,1.56,focus),(0,-1.32*focus,.17+1.47*focus))
     if kind=="rebuild":
         gap=1-ease((u-.2)/.54)
@@ -226,7 +233,7 @@ def card(p,kind,t,u):
         gap=.52*sin(pi*u)**2
         away=0
         a=mix(-33,26,ease(u))
-    electronics(p,t,0,0)
+    electronics(part(p,"pcb"),t,0,0)
     cooler(p,t,.66+1.38*gap+6*away,1.21+2.94*gap+8*away,kind=="cooling",gap)
     if kind=="cooling" and gap>.12 and away<.6:
         # Rising pulses connect the hot die to the detached cooling assembly.
@@ -583,8 +590,7 @@ def rack(p,t,u,switch=False):
         for j in range(4):
             p("case",(x,y-.802-.085*j,0),(.45-.04*j,.063,.315-.03*j),TEAL)
         p("pin",(x,y-2.87,0),(.183,.183,3.8),DIE,0,pi/2)
-        if plug>.99:
-            p("box",(x-.231,-1.64,.246),(.111,.04,.063),LIME)
+        p("box",(x-.231,-1.64,.246),(.111,.04,.063),LIME if plug>.99 else TEAL)
     return (-23+43*u,24+9*cos(t),(9.8 if switch else 11.14),(0,-.55,0))
 
 

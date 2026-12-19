@@ -117,9 +117,11 @@ def direct(beats, words):
         # Never cut to irrelevant hardware just to vary the image. When the copy
         # keeps returning to one subject, change the demonstration or composition.
         choices.append((shot,None))
-        if i==3 or (board.get("kind") is None and i>1):
-            choices.append(("records",None))
-        choices.extend((key,None) for key in ("macro","inspect","phrase","assembly","records"))
+        # Keep the assembly on screen while the narration stays on the same
+        # component. Explicit document mentions still take precedence above.
+        if i and shot==beats[i-1]["shot"]:
+            choices.extend((key,None) for key in ("macro","inspect","assembly"))
+        choices.extend((key,None) for key in ("phrase","records","macro","inspect","assembly"))
         visual,match=next(pair for pair in choices if pair[0] not in used)
         used.add(visual)
         b["visual"]=visual
