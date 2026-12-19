@@ -138,6 +138,20 @@ Other scenes can show a memory package opening to reveal banks of cells or a sca
 
 The Docker and native installers include ModernGL and Mesa for headless rendering via EGL. Rebuild the image when upgrading. A separate Blender install is unnecessary. On an NVIDIA host the Compose files grant the container the `graphics` driver capability, so EGL can draw on the GPU. Pulse prefers a hardware EGL device and falls back to Mesa's CPU renderer (llvmpipe) when none is available. Recreate the controller container after upgrading (`docker compose up -d --build`) so the new capability takes effect. Activity logs record the active graphics renderer in **Loaded Pulse 3D kit**, and `timings.animation.renderer` in `pulse.json` keeps it with each edition. If an NVIDIA GPU is present but Pulse still draws on the CPU, Activity shows a warning with the fix. Set `PULSE_GL_DEVICE` to an EGL device index to pin a specific device. If EGL cannot initialize, Pulse logs a warning and uses the existing illustrated animations. Uncheck **3D animation** to use those illustrations by choice. 3D parts use physically based metal and roughness finishes lit by a key light and a dim studio environment, with screen-space ambient occlusion, bloom on glowing parts and a neutral tone curve that keeps the brand colours ([compare the lighting](design/Pulse-Lighting.jpg)). Motion blur and soft-shadow samples add up on the GPU in floating point and are read back once per frame. **High-detail animation** adds 4× multisampling and a 2048-pixel shadow map in 3D, plus 1.5× supersampling when a GPU renders, or 3× supersampling for drawn components. The renderer uses well under 300 MB of video memory. Both modes produce 1080 × 1920 video at 30 fps.
 
+### Story models
+
+[Watch an 18-second story model preview](design/Pulse-StoryModel.mp4)
+
+In **Quality mode** with **3D animation**, the local writer designs one 3D model for each edition once the script passes review. It describes the story's subject with 3 to 14 named parts from a fixed kit of shapes (block, slab, board, chip, cylinder, disc, ring, fan, sphere, light, screen, panel, cell, tower, packet, pipe and key), where each part sits relative to another (top, front, back, left, right, inside, around or below), and how parts repeat in a row, grid, stack or ring. It then picks up to three scenes and gives each one action: reveal, lift, open, spin, glow, flow, move to, grow, shrink, explode, assemble or isolate.
+
+`pulse_models.py` checks the description, drops anything outside the kit, lays the parts out so they rest on each other, scales the model to the frame and animates it on the scene clock. Parts placed inside another stay hidden until a scene opens a cutaway. Consecutive story-model scenes connect with a continuous camera move. The model replaces only general-purpose shots. Precise demonstrations such as the attention grids, the robot arm and a device named in the line keep their own shots. If the writer's description is unusable, Activity logs **Pulse story model skipped** and the edition renders as before. The review desk lists the model's subject, part count and scenes, and `pulse.json` keeps the full description under `story_model`. Designing the model adds one short writer call.
+
+The models are generic illustrations built from simple shapes. Check that a model suits the story before publishing. To try a description without running Pulse, render a contact sheet:
+
+```sh
+python tools/preview_story_model.py tools/story_models.json "stacked memory" sheet.jpg
+```
+
 ### Rigged Blender assets
 
 Newer subjects are authored in Blender as complete assets instead of coordinates in Python. Each asset is an armature with rigid, named parts on its bones and one keyframed action per motion. `tools/make_pulse_assets.py` builds them and exports glTF binaries to `afterframe-solo/assets/`. `pulse_assets.py` reads those files with NumPy at render time, evaluates any action at any moment, keeps each part's full orientation and takes its metal, roughness and glow from the Blender material. No Blender install is needed to render.

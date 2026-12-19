@@ -31,6 +31,8 @@ def connection(a,b):
         return "graphics card"
     if left==right and left in DEVICES:
         return "device"
+    if left.startswith("story:") and right.startswith("story:"):
+        return "device"
     return "wipe"
 
 

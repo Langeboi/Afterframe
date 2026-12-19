@@ -124,6 +124,8 @@ function drawPulse(){
       (s.timings.animation.connections?Number(s.timings.animation.connections)+' connected scene changes · ':'')+
       (s.timings.animation.moves!=null?Number(s.timings.animation.moves)+' smooth camera moves':
        Number(s.timings.animation.cuts||0)+' planned angle changes')+' · '+Number(s.timings.animation.samples)+' samples per 3D frame'+
+      (s.timings.animation.story_model?' · Story model: '+esc(s.timings.animation.story_model.subject)+' ('+
+        Number(s.timings.animation.story_model.parts)+' parts, '+(s.timings.animation.story_model.scenes||[]).map(esc).join(', ')+')':'')+
       (s.timings.animation.fallback_frame!=null?' · Switched to illustrations at frame '+Number(s.timings.animation.fallback_frame):'')+'</small>':'')+
    (s.check?.length?'<p>Double-check speech in scene '+esc(s.check.join(', '))+'. Whisper heard differences in the selected take.</p>':'')+
    syncInfo(s.timings?.sync)+
