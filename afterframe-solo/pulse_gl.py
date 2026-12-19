@@ -107,7 +107,9 @@ class Stage:
         self.program["postcard"]=1
         self.print_texture=None
         ctx.enable(gl.DEPTH_TEST)
-        log.event("Loaded Pulse 3D kit",renderer=ctx.info["GL_RENDERER"],samples=self.target.samples)
+        self.renderer=ctx.info["GL_RENDERER"]
+        self.hardware=not software(ctx)
+        log.event("Loaded Pulse 3D kit",renderer=self.renderer,hardware=self.hardware,samples=self.target.samples)
 
     def light_sample(self,index,count):
         import numpy as np
@@ -166,15 +168,56 @@ class Stage:
         return Image.frombytes("RGBa",self.size,raw,"raw","RGBa",0,-1).convert("RGBA")
 
 
+SOFTWARE=("llvmpipe","softpipe","swrast","lavapipe","software rasterizer")
+
+
+def software(ctx):
+    return any(name in ctx.info["GL_RENDERER"].lower() for name in SOFTWARE)
+
+
+def open_context():
+    """Prefer a hardware EGL device over Mesa's CPU renderer.
+
+    glvnd lists every vendor's devices, so device 0 can be llvmpipe even when the
+    NVIDIA EGL library is present. PULSE_GL_DEVICE pins an index for debugging."""
+    import moderngl
+    os.environ.setdefault("LP_NUM_THREADS","4")
+    forced=os.getenv("PULSE_GL_DEVICE","").strip()
+    if forced:
+        return moderngl.create_standalone_context(backend="egl",device_index=int(forced))
+    fallback=None
+    for index in range(8):
+        try:
+            ctx=moderngl.create_standalone_context(backend="egl",device_index=index)
+        except Exception:
+            if index==0:
+                # Older EGL stacks without device enumeration still offer a default display.
+                return moderngl.create_standalone_context(backend="egl")
+            break
+        if not software(ctx):
+            if fallback is not None:
+                fallback.release()
+            return ctx
+        if fallback is None:
+            fallback=ctx
+        else:
+            ctx.release()
+    if fallback is None:
+        raise RuntimeError("No EGL device")
+    if Path("/dev/nvidia0").exists():
+        log.event("Pulse 3D is drawing on the CPU although an NVIDIA GPU is present",level="warn",
+                  renderer=fallback.info["GL_RENDERER"],
+                  fix="Add graphics to NVIDIA_DRIVER_CAPABILITIES and recreate the controller container")
+    return fallback
+
+
 @contextmanager
 def renderer(enabled,detail):
     ctx=stage=None
     try:
         if enabled:
             try:
-                import moderngl
-                os.environ.setdefault("LP_NUM_THREADS","4")
-                ctx=moderngl.create_standalone_context(backend="egl")
+                ctx=open_context()
                 stage=Stage(ctx,detail)
             except Exception as exc:
                 log.event("3D unavailable, using illustrated animation",level="warn",error=type(exc).__name__)

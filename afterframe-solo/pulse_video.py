@@ -471,6 +471,8 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
                 stats["connections"]=sum(
                     bool(a.get("motion") and b.get("motion") and b["join"]["kind"] not in ("wipe","dissolve"))
                     for a,b in zip(beats,beats[1:]))
+                if stage is not None:
+                    stats["renderer"]=stage.renderer
                 timings["animation"]=stats
                 samples=stats["samples"]
                 if stats["scenes"]:

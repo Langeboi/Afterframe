@@ -732,6 +732,29 @@ class Cinematic(unittest.TestCase):
         with patch.dict("sys.modules",moderngl=None),pulse_gl.renderer(True,True) as stage:
             self.assertIsNone(stage)
 
+    def test_prefer_hardware_egl_device(self):
+        import pulse_gl
+        from unittest.mock import MagicMock
+        def context(name):
+            ctx=MagicMock()
+            ctx.info={"GL_RENDERER":name}
+            return ctx
+        devices=[context("llvmpipe (LLVM 20.1.2, 256 bits)"),context("NVIDIA GeForce RTX 2060/PCIe/SSE2")]
+        def create(backend,device_index=None):
+            if device_index is None or device_index>=len(devices):
+                raise RuntimeError("no device")
+            return devices[device_index]
+        fake=MagicMock(create_standalone_context=MagicMock(side_effect=create))
+        with patch.dict("sys.modules",moderngl=fake),patch.dict("os.environ",{"PULSE_GL_DEVICE":""}):
+            self.assertIs(pulse_gl.open_context(),devices[1])
+            devices[0].release.assert_called_once()
+            devices.pop()
+            with patch.object(pulse_gl.Path,"exists",return_value=True),patch.object(pulse_gl.log,"event") as event:
+                self.assertIs(pulse_gl.open_context(),devices[0])
+            self.assertIn("graphics",event.call_args.kwargs["fix"])
+        with patch.dict("sys.modules",moderngl=fake),patch.dict("os.environ",{"PULSE_GL_DEVICE":"0"}):
+            self.assertIs(pulse_gl.open_context(),devices[0])
+
     @unittest.skipUnless(__import__("os").getenv("SMOKE"),"set SMOKE=1 to run EGL")
     def test_animated_kit(self):
         import pulse_motion as motion
