@@ -75,7 +75,7 @@ services:
     depends_on:
       controller: {condition: service_started}
       initialize: {condition: service_completed_successfully}
-    volumes: [state:/state, work:/work, finished:/finished:ro, inbox:/inbox:ro, auth:/auth:ro, secrets:/secrets]
+    volumes: [state:/state, work:/work, finished:/finished:ro, inbox:/inbox:ro, auth:/auth, secrets:/secrets]
   ollama:
     image: ollama/ollama:0.11.10
     restart: unless-stopped

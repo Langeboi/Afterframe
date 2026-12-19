@@ -113,7 +113,10 @@ def storage():
     private_file(password, UID)
     if len(password.read_bytes().strip()) < 16:
         sys.exit(f"Check the existing dashboard password file at {password}")
-    print("Dashboard user admin. Read privately with sudo cat", password)
+    if password.read_bytes().startswith(b"$afterframe$"):
+        print("Dashboard user admin. Use your saved password.")
+    else:
+        print("Dashboard user admin. Read privately with sudo cat", password)
 
 
 def main():

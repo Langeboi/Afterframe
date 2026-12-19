@@ -38,7 +38,7 @@ git clone https://github.com/Langeboi/Afterframe.git
 cd Afterframe/afterframe-solo
 bash install.sh --with-ollama
 systemctl status afterframe-solo-controller afterframe-solo-dashboard --no-pager
-cat /etc/afterframe-solo/password
+cat /etc/afterframe-solo/auth/password
 ```
 
 The full install uses the official online Ollama installer if the command is missing. This runs as root in the guest and may attempt GPU driver setup. Use plain `bash install.sh` to skip this step, for example when managing Ollama separately. Both paths install FFmpeg, fonts, Python dependencies for Whisper and the Google client, and probe filesystem access and H.264 encoding. Packages, model weights, drivers and Google credentials are not bundled in the ZIP. Allow internet access for installation and first model use.
@@ -83,6 +83,12 @@ docker compose -f compose.yaml -f devices.yaml exec controller python preflight.
 Use the same ROOT and IDs on redeploy. On a network with a private certificate authority, BuildKit supports the optional pip_ca build secret for the pip step. Use a trusted CA bundle for your own network. Edit native/solo.env for initial model settings and the OAuth callback before rerunning the helper. Container paths are fixed by compose.yaml. Pass DASHBOARD_BIND or DASHBOARD_PORT in the invoking shell to change published port binding. If a hardware-enabled build fails, `CPU_ONLY=1 bash install.sh docker` omits GPU mappings and CUDA dependencies. A separate local Ollama model volume persists across restarts.
 
 ## Dashboard and first episode
+
+Change the generated **admin** password in **System → Dashboard access → Change password**. Enter the current password and type your new one twice. After a change only a hash is stored. To reset it from the Solo Compose directory run `docker compose exec dashboard python dashboard_password.py` in a terminal. On native Debian the installer preserves the old default password under `/etc/afterframe-solo/auth/password`. To reset it there, run
+
+```sh
+sudo -u afterframe-solo env DASHBOARD_PASSWORD_FILE=/etc/afterframe-solo/auth/password /opt/afterframe-solo/venv/bin/python /opt/afterframe-solo/dashboard_password.py
+```
 
 Both methods default to HTTP on the server's loopback interface, port 8787. From the same computer visit [http://127.0.0.1:8787](http://127.0.0.1:8787). From a workstation with SSH access use `ssh -N -L 8787:127.0.0.1:8787 user@server` and open that URL on the workstation. Use an HTTPS reverse proxy for permanent LAN access. Keep the username **admin** and generated password off unencrypted networks. Do not expose the HTTP listener publicly.
 

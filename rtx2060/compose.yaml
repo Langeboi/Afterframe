@@ -107,7 +107,7 @@ services:
       - /srv/afterframe-solo/finished:/finished:ro
       - /srv/afterframe-solo/state:/state
       - /srv/afterframe-solo/work:/work
-      - /srv/afterframe-solo/auth:/auth:ro
+      - /srv/afterframe-solo/auth:/auth
       - /srv/afterframe-solo/secrets:/secrets
 
   ollama:

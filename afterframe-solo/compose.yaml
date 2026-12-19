@@ -54,7 +54,7 @@ services:
         read_only: true
       - ${ROOT:?Set an absolute data directory}/state:/state
       - ${ROOT:?Set an absolute data directory}/work:/work
-      - ${ROOT:?Set an absolute data directory}/auth:/auth:ro
+      - ${ROOT:?Set an absolute data directory}/auth:/auth
       - ${ROOT:?Set an absolute data directory}/secrets:/secrets
   ollama:
     image: ollama/ollama:0.11.10

@@ -5,6 +5,10 @@ export PATH=/opt/afterframe-solo/venv/bin:/usr/bin:/bin
 export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 lib=$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/nvidia
 if [[ -d $lib ]]; then export LD_LIBRARY_PATH="$lib/cublas/lib:$lib/cudnn/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"; fi
+# Preserve existing solo.env files when upgrading the original native path.
+if [[ ${DASHBOARD_PASSWORD_FILE:-} == /etc/afterframe-solo/password ]]; then
+    export DASHBOARD_PASSWORD_FILE=/etc/afterframe-solo/auth/password
+fi
 case "$1" in
 dashboard) export YOUTUBE_DIR=/var/lib/afterframe-solo/secrets; exec uvicorn dashboard:app --no-access-log --host "$DASHBOARD_BIND" --port "$DASHBOARD_PORT" ;;
 controller) exec python controller.py ;;

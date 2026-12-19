@@ -69,7 +69,7 @@ docker compose -f compose.pulse.yaml ps -a
 docker compose -f compose.pulse.yaml exec dashboard cat /auth/password
 ```
 
-The initialization service should exit successfully and the three remaining services should keep running. Use the printed password privately. SSH from your workstation using the Docker host's address.
+The initialization service should exit successfully and the three remaining services should keep running. Use the printed password privately for initial sign-in. Change it under **System → Dashboard access**. After a change only a hash is stored. To reset it, run `docker compose -f compose.pulse.yaml exec dashboard python dashboard_password.py`. SSH from your workstation using the Docker host's address.
 
 ```sh
 ssh -N -L 8788:127.0.0.1:8788 user@DOCKER_HOST_IP

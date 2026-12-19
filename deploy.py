@@ -104,12 +104,15 @@ def prepare(root, uid, gid):
                 os.fchown(f.fileno(), uid, gid)
     if password.is_symlink() or not password.is_file() or len(password.read_bytes().strip()) < 16:
         sys.exit(f"Check the existing password file: {password}")
-    print(f"Dashboard user admin. Read {password} privately.")
+    if password.read_bytes().startswith(b"$afterframe$"):
+        print("Dashboard user admin. Use your saved password or reset with python3 deploy.py password.")
+    else:
+        print(f"Dashboard user admin. Read {password} privately.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check", "prepare", "up", "update", "reset"], nargs="?", default="up")
+    parser.add_argument("action", choices=["check", "prepare", "up", "update", "reset", "password"], nargs="?", default="up")
     parser.add_argument("--delete-shorts", action="store_true", help="Reset only. Delete Solo renders and restart the entire queue.")
     args = parser.parse_args()
     if (args.action == "reset") != args.delete_shorts:
@@ -120,6 +123,9 @@ def main():
     if not Path(".env").is_file():
         sys.exit("Copy .env.example to .env and edit the two library paths first.")
     compose = compose_command()
+    if args.action == "password":
+        subprocess.run([*compose, "exec", "dashboard", "python", "dashboard_password.py"], check=True)
+        return
     storage = settings(compose)
     if args.action == "check":
         return

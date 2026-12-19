@@ -62,4 +62,4 @@ if [[ ${CHECK_ONLY:-0} == 1 ]]; then exit; fi
 "${compose[@]}" build controller
 "${compose[@]}" up -d
 "${compose[@]}" exec -T controller python preflight.py
-echo "Dashboard username admin. Read $ROOT/auth/password privately."
+echo "Dashboard username admin. For first login only, read $ROOT/auth/password privately."

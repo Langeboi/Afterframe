@@ -9,9 +9,8 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import RedirectResponse
 import media
 import pulse
-import base64
+import dashboard_password as auth
 from contextlib import asynccontextmanager
-import hmac
 import json
 import os
 from pathlib import Path
@@ -27,7 +26,7 @@ from common import EXCHANGE, read, write
 from controller import INBOX, OUT, STATE, identity
 import telemetry as t
 
-PASSWORD = Path(os.getenv("DASHBOARD_PASSWORD_FILE","/auth/password"))
+PASSWORD = auth.PASSWORD
 KEY = re.compile("[0-9a-f]{20}")
 ASSETS = Path(__file__).with_name("web")
 VOICE_SAMPLES = {f"{voice}.mp3" for voice in pulse.video.VOICES}
@@ -497,6 +496,16 @@ async def edit(request):
             raise ValueError()
     except (ValueError,RecursionError):
         return Response(status_code=400)
+    if request.path_params=={"op":"password"}:
+        try:
+            await run_in_threadpool(auth.change, PASSWORD, data.get("new"), data.get("confirm"),
+                                    current=data.get("current"))
+        except auth.Invalid as exc:
+            return JSONResponse({"error":str(exc)},400)
+        except (OSError,ValueError):
+            return JSONResponse({"error":"Could not save the password. Check the dashboard auth folder and permissions."},503)
+        t.event("Dashboard password changed")
+        return JSONResponse({"changed":True})
     return await run_in_threadpool(mutate,request.path_params,data)
 
 
@@ -565,14 +574,11 @@ app = Starlette(lifespan=startup,routes=[
 
 async def access(request,call_next):
     try:
-        password=PASSWORD.read_bytes().strip()
+        authorized=await run_in_threadpool(auth.authenticate,PASSWORD,request.headers.get("authorization",""))
     except OSError:
-        password=b""
-    if len(password)<16:
-        return Response("Set a dashboard password of 16 or more characters on the NAS.",503)
-    expected=b"Basic "+base64.b64encode(b"admin:"+password)
-    if not hmac.compare_digest(request.headers.get("authorization","").encode(),expected):
-        return Response(status_code=401,headers={"WWW-Authenticate":'Basic realm="Afterframe"'})
+        return Response("Check the dashboard password file on the server.",503)
+    if not authorized:
+        return Response(status_code=401,headers={"WWW-Authenticate":'Basic realm="Afterframe", charset="UTF-8"'})
     if request.method=="POST" and (request.headers.get("x-afterframe")!="console" or request.headers.get("sec-fetch-site","same-origin")!="same-origin"):
         return Response(status_code=403)
     try:

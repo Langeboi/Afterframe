@@ -37,11 +37,17 @@ Use Linux x86-64, Python 3.10+, Git, Docker Engine with BuildKit, Docker Compose
 
 The check resolves Compose and checks the directories. The installer initializes missing data folders and a random password, builds the local CUDA image, runs a storage and encoder check, and starts the controller, dashboard and Ollama. The first build and model downloads need internet access and several GB of disk space. Only the dashboard publishes a port. Use `python3 deploy.py prepare` for storage initialization alone. After that, a direct Compose deployment is `docker compose build controller && docker compose up -d --no-build`.
 
-Read `ROOT/auth/password` privately, for example `cat /srv/afterframe-solo/auth/password`. From your workstation run the tunnel below. Open [the dashboard](http://127.0.0.1:8787/) and sign in as **admin**. Use HTTPS if you configure LAN access. Keep the default localhost binding for the tunnel.
+For the initial sign-in, read `ROOT/auth/password` privately, for example `cat /srv/afterframe-solo/auth/password`. From your workstation run the tunnel below. Open [the dashboard](http://127.0.0.1:8787/) and sign in as **admin**. Use HTTPS if you configure LAN access. Keep the default localhost binding for the tunnel.
 
 ```sh
 ssh -N -L 8787:127.0.0.1:8787 user@SERVER_IP
 ```
+
+### Change or reset the dashboard password
+
+Open **System → Dashboard access → Change password**. Enter the current password and the new password twice. Use 16 to 128 characters. Sign back in as **admin**. Use HTTPS or the SSH tunnel above to protect your credentials.
+
+After a change the file holds a salted scrypt hash. Save the new password in a password manager. If you forget it or prefer to set it directly on the VM, run `python3 deploy.py password` in the checkout with the dashboard running. This prompts privately in the terminal and requires Docker access. It changes only the dashboard password. Updates preserve your choice.
 
 ### If Docker reports `unknown flag: --env-file`
 

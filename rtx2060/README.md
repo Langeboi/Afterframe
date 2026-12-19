@@ -39,6 +39,8 @@ The controller checks for both SMB mounts, tests the encoder and prints detected
 
 ## Dashboard
 
+To change the dashboard password, open **System → Dashboard access → Change password**. After a change only a hash is stored. For a terminal reset, run `docker compose exec dashboard python dashboard_password.py` in the RTX 2060 package directory.
+
 On the Docker host open http://127.0.0.1:8787 and log in as **admin** with the generated password. From a different computer, first run this command there with the Docker host's SSH login and address.
 
 ```sh

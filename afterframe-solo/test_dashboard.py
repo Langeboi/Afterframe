@@ -80,6 +80,44 @@ class Dashboard(TestCase):
             self.assertEqual(self.client.get(path).status_code,401)
         self.assertEqual(self.client.post("/api/publishing/resume").status_code,401)
 
+    def test_password_change(self):
+        path="/api/settings/password"
+        new="A new påssword with spaces!"
+        data=dict(new=new,confirm=new,current=self.password)
+        for override in (dict(current="wrong"),dict(current=None,reset=True),dict(confirm="oops"),
+                         dict(new="short",confirm="short"),dict(new=self.password,confirm=self.password)):
+            self.assertEqual(self.client.post(path,json={**data,**override}).status_code,400)
+        self.assertEqual(self.client.post(path,json=data,headers={"Sec-Fetch-Site":"cross-site"}).status_code,403)
+        self.assertEqual(d.PASSWORD.read_text(),self.password)
+        with patch.object(d.auth.os,"replace",side_effect=PermissionError()):
+            self.assertEqual(self.client.post(path,json=data).status_code,503)
+        self.assertEqual(d.PASSWORD.read_text(),self.password)
+        self.assertEqual(self.client.post(path,json=data).json(),{"changed":True})
+        stored=d.PASSWORD.read_text().strip()
+        self.assertNotIn(new,stored)
+        self.assertEqual(d.PASSWORD.stat().st_mode & 0o777,0o600)
+        self.assertEqual(self.client.get("/api/state").status_code,401)
+        self.client.auth=("admin",stored)
+        self.assertEqual(self.client.get("/").status_code,401)
+        self.client.auth=("admin",new)
+        for url in ("/api/state","/api/logs","/diagnostics"):
+            response=self.client.get(url)
+            self.assertEqual(response.status_code,200)
+            for value in (stored,new,self.password):
+                self.assertNotIn(value.encode(),response.content)
+        # A later change works from a hash, and a terminal reset invalidates the cache.
+        data=dict(current=new,new=self.password,confirm=self.password)
+        self.assertEqual(self.client.post(path,json=data).status_code,200)
+        self.client.auth=("admin",self.password)
+        self.assertEqual(self.client.get("/").status_code,200)
+        with patch.object(d.auth,"PASSWORD",d.PASSWORD), patch("sys.stdin.isatty",return_value=True), \
+                patch("getpass.getpass",side_effect=[new,new]), patch("builtins.print"):
+            d.auth.main()
+        self.assertNotEqual(d.PASSWORD.read_text().strip(),stored)
+        self.assertEqual(self.client.get("/").status_code,401)
+        self.client.auth=("admin",new)
+        self.assertEqual(self.client.get("/").status_code,200)
+
     def test_pause(self):
         for name,path in d.PAUSES.items():
             url=f"/api/{name}/pause"

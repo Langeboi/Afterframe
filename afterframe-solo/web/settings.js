@@ -99,6 +99,40 @@ function notice(el,text,err=false){
  el.textContent=text;
  el.className=err?'bad':'good';
 }
+let passwordChanged=false;
+function passwordDialog(){
+ const warning=window.isSecureContext?'':'<p class="wait">This HTTP connection is unencrypted. Use HTTPS or an SSH tunnel to localhost before entering a password.</p>';
+ dialog('Change password',warning+
+   '<form id="passwordForm" method="post"><div class="fields">'+
+   '<input type="hidden" name="username" autocomplete="username" value="admin">'+
+   '<label class="field">Current password<input type="password" name="current" autocomplete="current-password" required></label>'+
+   '<label class="field">New password<input type="password" name="new" autocomplete="new-password" minlength="16" maxlength="128" required></label>'+
+   '<small>Use 16 to 128 characters. Save this password in your password manager. The server will store only its hash.</small>'+
+   '<label class="field">Confirm new password<input type="password" name="confirm" autocomplete="new-password" required></label></div>'+
+   '<output role="status"></output><div class="line"><button type="button" data-close="1">Cancel</button>'+
+   '<button type="submit" class="primary">Change password</button></div></form>');
+ const form=$('passwordForm'),status=form.querySelector('output');
+ form.elements.current.focus();
+ form.onsubmit=async ev=>{
+    ev.preventDefault();
+    const {current,new:next,confirm}=values(form);
+    if(next!==confirm){notice(status,'The new passwords do not match.',true);return}
+    const button=form.querySelector('[type=submit]');
+    button.disabled=true;
+    try{
+       await post('settings/password',{current,new:next,confirm});
+       passwordChanged=true;
+       form.reset();
+       dialog('Password changed','<p>Sign in again as <b>admin</b> with your new password. Other devices will need it too.</p>'+
+         '<div class="line"><button id="signInAgain" class="primary">Sign in again</button></div>');
+       $('signInAgain').onclick=()=>location.reload();
+       $('modal').addEventListener('close',()=>location.reload(),{once:true});
+    }catch(err){
+       notice(status,err.message,true);
+       button.disabled=false;
+    }
+ };
+}
 function buildSettings(){
  const yt=page==='youtube',d=state.settings.youtube;
  const body=yt?head('Video defaults')+'<div class="fields">'+ytFields(d)+
@@ -118,6 +152,9 @@ function buildSettings(){
        await update();
     }catch(err){notice(status,err.message,true)}
     finally{btn.disabled=false}
+ };
+ if(!yt)$('health').onclick=ev=>{
+    if(ev.target.closest('#changePassword'))passwordDialog();
  };
  if(yt)$('health').onclick=async ev=>{
    const op=ev.target.closest('button')?.dataset.account;

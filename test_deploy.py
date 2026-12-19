@@ -67,6 +67,15 @@ class Deployment(unittest.TestCase):
             self.assertEqual(calls[4],["run","--rm","--no-deps","controller","python","reset_queue.py","--delete-shorts"])
             self.assertEqual(calls[5:],[] if fail else [["up","-d","--no-build"],["ps"]])
 
+    def test_password_runs_in_dashboard_only(self):
+        from unittest.mock import patch
+        with patch.object(deploy,"HERE",self.repo), patch.object(deploy.os,"chdir"), \
+                patch.object(deploy.Path,"is_file",return_value=True), \
+                patch.object(deploy,"compose_command",return_value=["docker","compose"]), \
+                patch.object(sys,"argv",["deploy.py","password"]), patch.object(subprocess,"run") as run:
+            deploy.main()
+        run.assert_called_once_with(["docker","compose","exec","dashboard","python","dashboard_password.py"],check=True)
+
     def test_prepare_twice(self):
         self.deploy("check")
         self.assertFalse(self.data.exists())
@@ -77,6 +86,10 @@ class Deployment(unittest.TestCase):
         self.assertEqual(password.stat().st_mode & 0o777, 0o600)
         self.assertNotIn(saved.strip(), self.deploy("prepare").stdout)
         self.assertEqual(saved, password.read_text())
+        record="$afterframe$scrypt$v1$"+"A"*64
+        password.write_text(record)
+        self.assertIn("saved password",self.deploy("prepare").stdout)
+        self.assertEqual(password.read_text(),record)
         self.assertFalse(any(self.tv.iterdir()))
         self.assertFalse(any(self.movies.iterdir()))
 
@@ -91,6 +104,10 @@ class Deployment(unittest.TestCase):
         services = json.loads(subprocess.check_output([*deploy.compose_command(),"config","--format","json"],
                                                      cwd=self.repo,env=self.env))["services"]
         for name in ("controller","dashboard"):
+            auth = [v for v in services[name]["volumes"] if v["target"]=="/auth"]
+            self.assertEqual(len(auth),int(name=="dashboard"))
+            if auth:
+                self.assertFalse(auth[0].get("read_only",False))
             mount = next(v for v in services[name]["volumes"] if v["target"]=="/finished")
             self.assertEqual(mount["source"],str(target))
             self.assertEqual(mount.get("read_only",False),name=="dashboard")

@@ -302,7 +302,8 @@ function clips(j,items){
  return items.map(c=>'<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="tile">'+icon('play')+'</div><div><b>'+esc(c.title)+'</b><small>Cut '+c.index+' · '+Math.round(c.seconds)+'s</small>'+clipTime(c,true)+syncInfo(c.sync)+'</div>'+pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait')+'</button>').join('');
 }
 function system(){
- return '<div class="settings">'+sources()+nodes(false)+
+ return '<div class="settings"><section class="panel">'+head('Dashboard access')+
+ '<div class="between"><b>admin</b><button id="changePassword">Change password</button></div></section>'+sources()+nodes(false)+
  '<section class="panel">'+head('Finished Shorts')+'<div class="fields"><code class="outputPath">'+esc(state.settings.finishedDir)+'</code>'+
  (state.settings.pulse.pulseOnly?'':'<small>To change the folder in Docker, set FINISHED_DIR in .env to an existing writable host folder and run python3 deploy.py up. Copy previous outputs first to keep them in the library.</small>')+
  '</div></section><div class="panel">'+head('Controls')+
@@ -395,7 +396,7 @@ async function request(path,method='GET'){
  return r.status===204?null:r.json();
 }
 async function update(){
- if(loading)return;
+ if(loading||passwordChanged)return;
  loading=true;
  try{
    const [s,e]=await Promise.all([request('/api/state'),request('/api/logs')]);

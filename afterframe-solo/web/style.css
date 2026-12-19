@@ -202,6 +202,8 @@ details code{display:block;margin:8px 0;padding:9px 10px;background:var(--page);
 .fields .line{flex-wrap:wrap}
 .player>*{min-width:0}
 .player .fields{padding:0;gap:12px}
+#passwordForm .fields{padding:18px 0 0}
+#passwordForm .line{justify-content:flex-end}
 .player .pill{margin-top:0}
 .player .line{gap:7px}
 .player a.button:not([href]){opacity:.5;pointer-events:none}
