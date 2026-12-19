@@ -31,10 +31,19 @@ def primary():
     return "pulse" if os.getenv("PULSE_ONLY")=="1" else "media"
 
 
+# TV and movie Shorts can go to one or two channels; Pulse has its own.
+DESTINATIONS = ("media","media2","pulse")
+
+
 def prefix(destination):
-    if destination not in ("media","pulse"):
-        raise Invalid("Choose TV and movies or Pulse.")
+    if destination not in DESTINATIONS or (destination=="media2" and primary()=="pulse"):
+        raise Invalid("Choose a TV and movies channel or Pulse.")
     return "" if destination==primary() else destination+"-"
+
+
+def channels_for(kind):
+    """Destinations that may carry a Short of this kind ("media" or "pulse")."""
+    return ("pulse",) if kind=="pulse" else ("media","media2")
 
 
 def destination(manifest):
@@ -112,8 +121,9 @@ def save_client(raw):
     changed=bool(previous) and previous!=keep["client_id"]
     if changed:
         # Tokens belong to the client that issued them.
-        for destination in ("media","pulse"):
-            disconnect(destination)
+        for destination in DESTINATIONS:
+            if destination!="media2" or primary()!="pulse":
+                disconnect(destination)
     t.event("YouTube client saved",kind=kind)
     return changed
 
@@ -160,9 +170,9 @@ def check_binding(state,channel,destination="media"):
     bound=stored(state/"uploads"/(prefix(destination)+"channel.json"),None)
     if bound and channel["id"]!=bound:
         raise Invalid("This destination is bound to another channel.")
-    other="media" if destination=="pulse" else "pulse"
-    if connection(other)["channel"].get("id")==channel["id"]:
-        raise Invalid("Choose a different channel for Pulse and for TV and movies.")
+    for other in DESTINATIONS:
+        if other!=destination and (other!="media2" or primary()!="pulse") and connection(other)["channel"].get("id")==channel["id"]:
+            raise Invalid("Use a different YouTube channel for each destination.")
 
 
 def finish(state,nonce,cookie,code):
@@ -237,17 +247,20 @@ def upload(api,path,data,key,n):
 
 def send_one(state,key,n,path,draft,confirmation):
     data=validate(dict(draft),clip=True)
-    target=destination(read(path.parent/"episode.json"))
+    kind=destination(read(path.parent/"episode.json"))
+    target=confirmation.get("destination",kind)
+    if target not in channels_for(kind):
+        raise Invalid("Choose a channel for this kind of Short.")
     channel=connection(target)["channel"].get("id")
     if not channel or not data["audience"]:
         raise Invalid("Verify the channel and set the audience first.")
     if (confirmation.get("confirm") is not True or confirmation.get("channel")!=channel
             or confirmation.get("draft")!=data):
         raise Invalid("Review the current saved draft and confirm this clip.")
-    return transfer(state,key,n,path,data,channel,automatic=False)
+    return transfer(state,key,n,path,data,channel,automatic=False,target=target)
 
 
-def transfer(state,key,n,path,data,channel,*,automatic):
+def transfer(state,key,n,path,data,channel,*,automatic,target=None):
     if automatic:
         import edition
         if not edition.RELEASE:
@@ -260,11 +273,14 @@ def transfer(state,key,n,path,data,channel,*,automatic):
     pending=sent.with_suffix(".pending")
     if sent.exists() or pending.exists():
         raise Invalid("Already sent or awaiting a check in YouTube Studio.")
-    target=destination(read(path.parent/"episode.json"))
+    kind=destination(read(path.parent/"episode.json"))
+    target=target or kind
+    if target not in channels_for(kind):
+        raise Invalid("This Short belongs on a different channel.")
     api=verify(state,channel,target)
     save_draft(state,key,n,data)
     write(ledger/(prefix(target)+"channel.json"),channel)
-    receipt=dict(destination=target,automatic=automatic,file=path.name,channel=channel,visibility=data["privacy"])
+    receipt=dict(destination=target,automatic=automatic,file=path.name,channel=channel,visibility=data["privacy"],started=time.time())
     with pending.open("x") as f:
         json.dump(receipt,f)
         f.flush()
@@ -273,5 +289,5 @@ def transfer(state,key,n,path,data,channel,*,automatic):
     video_id=upload(api,path,data,key,n)
     write(pending,dict(receipt,id=video_id))
     pending.replace(sent)
-    t.event("Upload confirmed",key,clip=n)
+    t.event("Upload confirmed",key,clip=n,destination=target)
     return dict(id=video_id)

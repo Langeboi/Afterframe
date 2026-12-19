@@ -360,7 +360,8 @@ def taste(base):
 def settings():
     processing=prefs.pipeline(STATE)
     return dict(reasons=feedback.REASONS,taste=taste(processing["score"]),finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),pulse=pulse.status(STATE,OUT),autopilot=autopilot.status(STATE),processing=processing,youtube=prefs.defaults(STATE),
-                connection=youtube.connection(youtube.primary()),pulseConnection=youtube.connection("pulse"),categories=prefs.CATEGORIES,
+                connection=youtube.connection(youtube.primary()),pulseConnection=youtube.connection("pulse"),
+                secondConnection=youtube.connection("media2") if youtube.primary()=="media" else None,categories=prefs.CATEGORIES,
                 models=prefs.MODELS,speech=prefs.SPEECH)
 
 

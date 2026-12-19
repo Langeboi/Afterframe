@@ -104,8 +104,10 @@ function connectionPanel(){
  const feedback=oauth==='failed'?'<p class="bad">Connection failed. Tick both permissions, and pick a different channel for each destination. Activity logs have the details.</p>':
    oauth==='connected'?'<p class="good">Channel connected.</p>':'';
  return setupSteps()+feedback+'<section class="panel" id="publishMode"></section>'+clientPanel()+
- (state.settings.pulse.pulseOnly?'':channelCard('media',state.settings.connection,'TV & movies'))+channelCard('pulse',state.settings.pulseConnection,'Pulse news')+
- '<section class="panel"><div class="fields"><p>Pulse stays local until its own channel is connected. Connecting, switching or disconnecting a channel turns off auto-upload.</p></div></section>'+
+ (state.settings.pulse.pulseOnly?'':channelCard('media',state.settings.connection,'TV & movies'))+
+ (state.settings.secondConnection&&(state.settings.connection.channel.id||state.settings.secondConnection.token)?channelCard('media2',state.settings.secondConnection,'TV & movies · second channel'):'')+
+ channelCard('pulse',state.settings.pulseConnection,'Pulse news')+
+ '<section class="panel"><div class="fields"><p>Pulse stays local until its own channel is connected. A second TV & movies channel shares the same Shorts with the first, and each Short goes to only one of them. Connecting, switching or disconnecting a channel turns off auto-upload.</p></div></section>'+
  '<section class="panel">'+head('Local exports')+'<div class="fields"><p>Open a finished short to review its title, description and audience. Download the video and metadata as a Studio ZIP.</p>'+link('shorts','Open Shorts library')+'</div></section>';
 }
 function values(form){
@@ -220,6 +222,7 @@ function buildSettings(){
 }
 function showEditor(j,c,buttons){
  const key=j.key,n=c.index,target=key+'/'+n,local=['Scheduled','Local'].includes(c.status);
+ const second=j.destination!=='pulse'&&state.settings.secondConnection?.channel.id?state.settings.secondConnection.channel:null;
  const channel=(j.destination==='pulse'?state.settings.pulseConnection:state.settings.connection).channel;
  const info='<div class="line">'+pill(c.status,local?'':'wait')+
  (c.genre?pill(c.genre):'')+
@@ -267,13 +270,14 @@ function showEditor(j,c,buttons){
  if(review)review.onclick=()=>{
    const draft=values(form);
    if(!draft.audience){notice(out,'Choose an audience and save the draft first.',true);return}
-   dialog('Confirm one upload','<p>'+esc(channel.name)+' · '+esc(channel.id)+'</p><pre>'+esc(draft.title)+'\n\n'+esc(draft.description)+'</pre>'+
+   const choice=second&&channel.id?'<div class="fields">'+field('destination','Channel','media',{media:channel.name+' · '+channel.id,media2:second.name+' · '+second.id})+'</div>':'<p>'+esc(channel.name)+' · '+esc(channel.id)+'</p>';
+   dialog('Confirm one upload',choice+'<pre>'+esc(draft.title)+'\n\n'+esc(draft.description)+'</pre>'+
      '<p>Visibility · <b>'+esc(draft.privacy)+'</b><br>Audience · '+(draft.audience==='kids'?'Made for kids':'Not made for kids')+
      '<br>Notify subscribers · '+(draft.notify?'Yes':'No')+'</p>'+
      '<p>This sends the selected video to Google now. Private videos are also transferred.</p>'+
      '<div class="fields">'+field('rights','I have permission to publish this clip.',false,'check')+'</div>'+
      '<div class="line"><button id="back">Back</button><button class="primary" id="sendOne" disabled>Upload this short</button></div><output role="status" id="transfer"></output>');
-   const send=$('sendOne'),back=$('back'),check=$('detail').querySelector('input'),msg=$('transfer');
+   const send=$('sendOne'),back=$('back'),check=$('detail').querySelector('input[name=rights]'),msg=$('transfer'),pick=$('detail').querySelector('select[name=destination]');
    back.onclick=()=>player(key,n);
    check.onchange=()=>{send.disabled=!check.checked};
    send.onclick=async()=>{
@@ -281,7 +285,8 @@ function showEditor(j,c,buttons){
       send.disabled=back.disabled=check.disabled=true;
       notice(msg,'Uploading… Keep this window open.');
       try{
-        const result=await post(base+'upload',{draft,channel:channel.id,confirm:true});
+        const destination=pick?pick.value:(j.destination==='pulse'?'pulse':'media');
+        const result=await post(base+'upload',{draft,destination,channel:(destination==='media2'?second:channel).id,confirm:true});
         notice(msg,'YouTube accepted the video. Video ID · '+result.id);
       }catch(err){notice(msg,err.message+' Check Studio before retrying.',true)}
       await update();
@@ -296,23 +301,31 @@ function refreshMode(){
  const when=a.next_at>state.now?'Next slot · '+new Date(a.next_at*1000).toLocaleString():'Waiting for an eligible short';
  const scope=state.settings.pulse.pulseOnly?'News station':a.includeQueue?'New files and waiting jobs':'New files only';
  const info=!a.available?'This installation only supports manual uploads.':
- a.enabled?scope+(a.includePulse?' · Pulse → '+esc(state.settings.pulseConnection.channel.name):'')+' · '+esc(state.settings.youtube.privacy)+' · One upload every '+a.interval+' min. Save a draft to hold a Short.':
+ a.enabled?scope+(a.includeSecond?' · Two TV & movies channels':'')+(a.includePulse?' · Pulse → '+esc(state.settings.pulseConnection.channel.name):'')+' · '+esc(state.settings.youtube.privacy)+
+   ' · Up to '+a.perDay+' a day per channel, one about every '+a.gapMinutes+' min. Save a draft to hold a Short.':
  ready?'Review the channel, visibility and eligible sources before turning this on. Finished Shorts stay manual.':
  'Connect a channel and save the audience under Video defaults to enable auto-upload.';
  const action='<button type="button" class="uploadSwitch" data-account="autopilot" role="switch" aria-label="YouTube auto-upload" aria-checked="'+a.enabled+'" '+
  ((!a.available||!ready)&&!a.enabled?'disabled':'')+'><span aria-hidden="true"></span>'+(a.enabled?'On':'Off')+'</button>';
  const html=head('Auto-upload',action)+'<div class="fields"><p>'+info+'</p>'+
- (a.enabled?'<small>'+esc(when)+'</small>':'')+'<output id="modeStatus" role="status"></output></div>';
+ (a.enabled?'<small>'+esc(when)+'</small>'+channelCounts(a):'')+'<output id="modeStatus" role="status"></output></div>';
  if(panel._mode!==html){panel.innerHTML=html;panel._mode=html}
+}
+function channelCounts(a){
+ const names={media:state.settings.connection,media2:state.settings.secondConnection,pulse:state.settings.pulseConnection};
+ return Object.entries(a.channels||{}).map(([k,c])=>'<small>'+esc(names[k]?.channel.name||k)+' · '+c.today+' of '+a.perDay+' in the last 24 hours</small>').join('');
 }
 function reviewMode(){
  const ch=state.settings.connection.channel,defaults=state.settings.youtube,pulse=state.settings.pulseConnection.channel,only=state.settings.pulse.pulseOnly;
+ const second=!only&&state.settings.secondConnection?.channel.id?state.settings.secondConnection.channel:null;
  dialog('Turn on auto-upload?', '<p>'+esc(ch.name)+' · '+esc(ch.id)+'</p>'+
  (only?'<p>New Pulse editions can publish automatically. Finished and in-progress jobs stay manual.</p>':'<p>New movies and episodes added to your shares or inbox will upload automatically. The first verified Short can go live immediately. Finished and in-progress jobs stay manual.</p>')+
- (pulse.id&&!only?'<p>Both channels share one interval. If both have uploads waiting, they take turns.</p>':'')+
+ '<p>Each channel uploads at most the daily number below, spread evenly over 24 hours. Manual uploads count too.</p>'+
  '<p>Visibility · <b>'+esc(defaults.privacy)+'</b><br>Audience · '+(defaults.audience==='kids'?'Made for kids':'Not made for kids')+
  '<br>Notify subscribers · '+(defaults.notify?'Yes':'No')+'</p>'+
- '<form id="activate"><div class="fields">'+field('interval','Minutes between uploads',300,'number','min="1" max="10080" required')+
+ '<form id="activate"><div class="fields">'+field('perDay','Shorts per day, per channel',state.settings.autopilot.perDay||25,'number','min="1" max="100" required')+
+ '<small>25 a day means one about every hour. YouTube allows 100 uploads a day per Google project.</small>'+
+ (second?field('includeSecond','Also publish to '+esc(second.name)+' · '+esc(second.id)+'. Each Short goes to one channel only.',true,'check'):'')+
  (only?'':field('includeQueue','Also include waiting files already in the media queue ('+fmt(state.jobs.filter(j=>!j.active&&j.stage==='Waiting').length)+' waiting).',false,'check'))+
  (pulse.id?field('includePulse','Publish future Pulse editions to '+esc(pulse.name)+' · '+esc(pulse.id),only,'check',only?'required':''):
  '<small>Pulse stays local. Connect the Pulse channel to include it.</small>')+
@@ -325,7 +338,7 @@ function reviewMode(){
     const button=form.querySelector('button');
     button.disabled=true;
     try{
-       state.settings=await post('settings/autopilot',{...values(form),enabled:true,channel:ch.id,pulseChannel:pulse.id,defaults});
+       state.settings=await post('settings/autopilot',{...values(form),enabled:true,channel:ch.id,pulseChannel:pulse.id,secondChannel:second?.id,defaults});
        $('modal').close();
        refreshMode();
        await update();

@@ -11,6 +11,8 @@ import telemetry as t
 import youtube
 from common import read, write
 
+DAY = 86400
+PER_DAY = 25    # default daily limit; YouTube allows 100 API uploads per project per day
 SAMPLES = {430432:"e45b447f67bc5384c69277537b7ca57244e1c5c833ba413a56665c5bfa00db1c",
            6070196:"c5398e40cd21b14f8597fedac4689054c07ebe6a0a275b90723616436ebf99f6"}
 
@@ -29,11 +31,73 @@ def configuration(state):
     return config if not config.get("session") or config.get("policy")==1 else {}
 
 
+def per_day(config):
+    if config.get("perDay"):
+        return config["perDay"]
+    # Sessions started before the daily limit used a fixed gap in minutes.
+    return max(1,min(100,round(1440/config.get("interval",1440/PER_DAY))))
+
+
+def gap(config):
+    """Seconds between upload starts, so the daily limit is spread evenly over 24 hours."""
+    return DAY/per_day(config) if config.get("perDay") or not config.get("interval") else 60*config["interval"]
+
+
+def recent_uploads(state,now=None):
+    """{channel id: [start times]} for manual and automatic uploads in the last 24 hours."""
+    now=now or time.time()
+    ledger=state/"uploads"
+    found={}
+    if not ledger.is_dir():
+        return found
+    for path in ledger.iterdir():
+        # A receipt's file time is when it last changed, never before its upload started.
+        if path.suffix not in (".sent",".pending") or path.is_symlink() or path.stat().st_mtime<=now-DAY:
+            continue
+        try:
+            receipt=read(path)
+        except (OSError,ValueError):
+            receipt={}
+        when=receipt.get("started") or path.stat().st_mtime
+        if when>now-DAY:
+            found.setdefault(receipt.get("channel",""),[]).append(when)
+    return {channel:sorted(times) for channel,times in found.items()}
+
+
+def targets(config):
+    """Destination name -> channel id for every channel this session may publish to."""
+    found={}
+    if youtube.primary()=="media":
+        found["media"]=config.get("channel")
+        if config.get("secondChannel"):
+            found["media2"]=config["secondChannel"]
+    if config.get("includePulse") and config.get("pulseChannel"):
+        found["pulse"]=config["pulseChannel"]
+    return found
+
+
+def next_slot(config,destination,recent):
+    """When this channel may start its next upload: evenly spaced, at most per_day in any 24 hours."""
+    times=recent.get(targets(config).get(destination),[])
+    limit=per_day(config)
+    slots=config.get("slots") or {}
+    return max(slots.get(destination,config.get("next_at",0)),
+               times[-1]+gap(config) if times else 0,
+               times[-limit]+DAY if len(times)>=limit else 0)
+
+
 def status(state):
     config = configuration(state)
-    return dict(available=edition.RELEASE, enabled=bool(config.get("session")),
-                interval=config.get("interval",300), next_at=config.get("next_at",0),
+    recent=recent_uploads(state)
+    on=bool(config.get("session"))
+    channels={name:dict(channel=channel,today=len(recent.get(channel,[])),
+                        next_at=next_slot(config,name,recent)) for name,channel in targets(config).items()} if on else {}
+    return dict(available=edition.RELEASE, enabled=on,
+                perDay=per_day(config) if on else PER_DAY,
+                gapMinutes=round((gap(config) if on else DAY/PER_DAY)/60),
+                channels=channels, next_at=min((c["next_at"] for c in channels.values()),default=0),
                 includeQueue=config.get("includeQueue",False), includePulse=config.get("includePulse",False),
+                includeSecond=bool(config.get("secondChannel")),
                 stopped=config.get("stopped",""))
 
 
@@ -50,9 +114,9 @@ def enable(state, inbox, data):
     primary=youtube.primary()
     channel = youtube.connection(primary)["channel"].get("id")
     defaults = prefs.validate(prefs.defaults(state))
-    interval = data.get("interval")
-    if type(interval) is not int or not 1 <= interval <= 10080:
-        raise prefs.Invalid("Enter an interval of 1–10080 minutes.")
+    daily = data.get("perDay",PER_DAY)
+    if type(daily) is not int or not 1 <= daily <= 100:
+        raise prefs.Invalid("Choose between 1 and 100 Shorts a day.")
     if not channel or not defaults["audience"]:
         raise prefs.Invalid("Verify a channel and save the correct audience first.")
     if (data.get("channel") != channel or data.get("defaults") != defaults
@@ -74,6 +138,13 @@ def enable(state, inbox, data):
         if not pulse_channel or pulse_channel==channel or data.get("pulseChannel")!=pulse_channel:
             raise prefs.Invalid("Connect and confirm a separate Pulse channel first.")
         youtube.verify(state,pulse_channel,"pulse")
+    second=None
+    if data.get("includeSecond",False) is not False:
+        second=youtube.connection("media2")["channel"].get("id") if primary=="media" else None
+        if (data.get("includeSecond") is not True or not second or second==channel
+                or data.get("secondChannel")!=second):
+            raise prefs.Invalid("Connect and confirm the second TV and movies channel first.")
+        youtube.verify(state,second,"media2")
     youtube.verify(state,channel,primary)
     # Snapshot names too, so a partially copied file cannot become eligible as its size changes.
     excluded = []
@@ -83,10 +154,12 @@ def enable(state, inbox, data):
     roots={name:str(path) for name,path in media.roots(inbox).items()}
     config = dict(policy=1, pulseChannel=pulse_channel, includeQueue=include_queue, includePulse=include_pulse,
                   session=secrets.token_hex(16), channel=channel, defaults=defaults,
-                  interval=interval, next_at=0, excluded=excluded, roots=roots, started=time.time_ns())
+                  secondChannel=second, perDay=daily, next_at=0,
+                  # Offset the second channel by half a gap so the two don't upload together.
+                  slots=dict(media=0,pulse=0,media2=time.time()+DAY/daily/2 if second else 0), excluded=excluded, roots=roots, started=time.time_ns())
     write(state/"autopilot.json",config)
-    t.event("Autopilot enabled for new episodes",visibility=defaults["privacy"],interval=interval,
-            includeQueue=include_queue,includePulse=include_pulse)
+    t.event("Autopilot enabled for new episodes",visibility=defaults["privacy"],perDay=daily,
+            includeQueue=include_queue,includePulse=include_pulse,secondChannel=bool(second))
 
 
 def admission(state,source,inbox=None):
@@ -140,49 +213,66 @@ def tick(state,out,clip_file):
         return
     if any((state/"uploads").glob("*.pending")):
         raise prefs.Invalid("An upload needs checking in Studio.")
-    if config["next_at"] > time.time():
+    now=time.time()
+    channels=targets(config)
+    slots=config.get("slots") or {}
+    if min((slots.get(name,config.get("next_at",0)) for name in channels),default=now+1) > now:
+        return
+    # Count every upload, manual ones and earlier sessions included, so switching
+    # auto-upload off and on again can't burst past the daily limit.
+    recent=recent_uploads(state,now)
+    due={name:next_slot(config,name,recent) for name in channels}
+    ready=sorted((when,name) for name,when in due.items() if when<=now)
+    if not ready:
+        config["slots"]={**slots,**due}
+        write(state/"autopilot.json",config)
         return
     if (youtube.connection(youtube.primary())["channel"].get("id") != config["channel"]
             or prefs.defaults(state) != config["defaults"]):
         raise prefs.Invalid("Channel or YouTube settings changed.")
+    for name,channel in channels.items():
+        if youtube.connection(name)["channel"].get("id")!=channel:
+            raise prefs.Invalid("A connected channel changed. Review the YouTube page.")
     manifests = [p for p in out.glob("*/episode.json") if re.fullmatch("[0-9a-f]{20}",p.parent.name)
                  and not p.is_symlink() and not p.parent.is_symlink()]
-    # A busy TV library can otherwise keep news (which lacks episode
-    # priority metadata) at the bottom of the list indefinitely.
-    preferred="pulse" if config.get("lastDestination")=="media" else "media"
     def priority(path):
         item=read(path)
-        turn=config.get("includePulse",False) and youtube.destination(item)==preferred
-        return (turn,item.get("media",{}).get("priority",[0]*4),-path.stat().st_mtime_ns)
+        return (item.get("media",{}).get("priority",[0]*4),-path.stat().st_mtime_ns)
+    ordered=sorted(manifests,key=priority,reverse=True)
     holds=redo_holds(media.revisions(state))
-    for path in sorted(manifests,key=priority,reverse=True):
+    # The channel that has waited longest goes first. Each Short is sent once, to one channel:
+    # the shared upload ledger rules out the same Short on both TV and movie channels.
+    for _,name in ready:
+        found=next_short(state,config,ordered,name,holds)
+        if not found:
+            continue
+        key,n,manifest=found
+        item=clip_file(key,n)
+        if not item:
+            raise prefs.Invalid("Expected a verified local video.")
+        video,clip=item
+        data=prefs.validate(prefs.draft(state,key,n,clip),clip=True)
+        if data["privacy"]!=config["defaults"]["privacy"] or data["audience"]!=config["defaults"]["audience"]:
+            raise prefs.Invalid("Review visibility and audience.")
+        # Reserve the slot before starting. The upload ledger also blocks ambiguous retries.
+        config["slots"]={**slots,**due,name:time.time()+gap(config)}
+        write(state/"autopilot.json",config)
+        youtube.transfer(state,key,n,video,data,channels[name],automatic=True,target=name)
+        config["slots"][name]=time.time()+gap(config)
+        write(state/"autopilot.json",config)
+        return
+
+
+def next_short(state,config,ordered,destination,holds):
+    for path in ordered:
         key=path.parent.name
         manifest=read(path)
-        if manifest.get("session") != config["session"]:
+        if manifest.get("session") != config["session"] or destination not in youtube.channels_for(youtube.destination(manifest)):
             continue
         for n in range(1,len(manifest["clips"])+1):
-            if not eligible(state,config,key,manifest,n,holds):
-                continue
-            item=clip_file(key,n)
-            if not item:
-                raise prefs.Invalid("Expected a verified local video.")
-            video,clip=item
-            data=prefs.validate(prefs.draft(state,key,n,clip),clip=True)
-            if data["privacy"]!=config["defaults"]["privacy"] or data["audience"]!=config["defaults"]["audience"]:
-                raise prefs.Invalid("Review visibility and audience.")
-            # Reserve the slot before starting. The upload ledger also blocks ambiguous retries.
-            config["next_at"]=time.time()+60*config["interval"]
-            write(state/"autopilot.json",config)
-            channel=config["channel"]
-            if youtube.destination(manifest)=="pulse":
-                channel=config["pulseChannel"]
-                if youtube.connection("pulse")["channel"].get("id")!=channel:
-                    raise prefs.Invalid("Pulse channel changed. Review the connected channels.")
-            youtube.transfer(state,key,n,video,data,channel,automatic=True)
-            config["lastDestination"]=youtube.destination(manifest)
-            config["next_at"]=time.time()+60*config["interval"]
-            write(state/"autopilot.json",config)
-            return
+            if eligible(state,config,key,manifest,n,holds):
+                return key,n,manifest
+    return None
 
 
 def run_once(state,out,clip_file):
