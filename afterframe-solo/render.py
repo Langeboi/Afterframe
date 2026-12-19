@@ -101,21 +101,27 @@ def overlay(clip, series, index):
     return "".join(events)
 
 
+MAX_CUTS=30
+
+
 def tighten(source,clip,minimum):
     """Trim measured quiet stretches between lines. All offsets are on the 30 fps output grid."""
     start=clip["start"]
     budget=int((clip["end"]-start-minimum)*30)
     words=clip["words"]
     edit=clip.get("edit")
-    if not edit or budget<7:
+    if not edit or budget<5:
         return
-    gaps=[(w[1]-start+.28,v[0]-start-.20) for w,v in zip(words,words[1:])
-          if v[0]-w[1]>=.78 and w[2].endswith((".","!",",")) and v[0]-start<edit["payoff"]-.1]
+    # Keep a short breath after each line and before the next one. Mid-sentence pauses
+    # also go when they are long and truly quiet.
+    gaps=[(w[1]-start+.14,v[0]-start-.10) for w,v in zip(words,words[1:])
+          if (v[0]-w[1]>=.42 if w[2].endswith((".","!","?",",",":","…")) else v[0]-w[1]>=.75)
+          and v[0]-start<edit["payoff"]-.1]
     if not gaps:
         return
     try:
         log=subprocess.run(FF+["-v","info","-ss",str(start),"-i",str(source),"-t",str(clip["end"]-start),
-            "-map",f"0:a:{clip.get('audio',0)}","-af","silencedetect=n=-33dB:d=0.32","-f","null","-"],
+            "-map",f"0:a:{clip.get('audio',0)}","-af","silencedetect=n=-33dB:d=0.22","-f","null","-"],
             check=True,stderr=subprocess.PIPE,timeout=20).stderr.decode(errors="replace")
     except (OSError,subprocess.SubprocessError):
         telemetry.event("Silence check unavailable, keeping pauses",level="warn")
@@ -124,9 +130,9 @@ def tighten(source,clip,minimum):
     cuts=[]
     for a,b in gaps:
         for x,y in quiet:
-            lo=math.ceil(max(a,float(x)+.10)*30)
-            hi=min(math.floor(min(b,float(y)-.10)*30),lo+budget)
-            if hi-lo>=7 and len(cuts)<10:
+            lo=math.ceil(max(a,float(x)+.06)*30)
+            hi=min(math.floor(min(b,float(y)-.06)*30),lo+budget)
+            if hi-lo>=5 and len(cuts)<MAX_CUTS:
                 cuts.append((lo,hi))
                 budget-=hi-lo
                 break
@@ -210,7 +216,7 @@ def render(source, dest, clip, series, index):
                     crops,medium=close.plan(source,original,ratio)
                 else:
                     crops,medium=focus.plan(source,original,ratio),[]
-                crops,medium,changes=focus.rhythm(original,ratio,crops,medium)
+                crops,medium,changes=focus.rhythm(original,ratio,crops,medium,clip.get("cuts",()))
                 if clip.get("edit"):
                     clip["edit"]["reframes"]=changes
                     telemetry.event("Dialogue framing planned",reframes=changes)
@@ -218,11 +224,11 @@ def render(source, dest, clip, series, index):
             crops,medium=clip["_framing"]
             script = focus.overlay(display, HEADER, stamp, headline, crops, ratio, lower=style=="close")
             Path(tmp, "cue.ass").write_text(script)
-            filters = focus.graph(ratio,crops,medium)+output+"[v]"
+            filters = focus.graph(ratio,crops,medium,clip.get("mirror",False))+output+"[v]"
         else:
             Path(tmp, "cue.ass").write_text(overlay(display, series, index))
             filters = (
-                "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1,scale=1080:608:force_original_aspect_ratio=decrease:"
+                "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1,"+("hflip," if clip.get("mirror") else "")+"scale=1080:608:force_original_aspect_ratio=decrease:"
                 "force_divisible_by=2,pad=1080:608:(ow-iw)/2:(oh-ih)/2:black,"
                 "pad=1080:1920:0:650:0x0F151E,"
                 "drawbox=x=0:y=0:w=1080:h=650:c=0x131E2B:t=fill,"
