@@ -80,7 +80,7 @@ docker compose -f compose.yaml -f devices.yaml logs --tail 100 controller dashbo
 docker compose -f compose.yaml -f devices.yaml exec controller python preflight.py
 ```
 
-Use the same ROOT and IDs on redeploy. On a network with a private certificate authority, BuildKit supports the optional pip_ca build secret for the pip step. Use a trusted CA bundle for your own network. Edit native/solo.env for initial model settings and the OAuth callback before rerunning the helper. Container paths are fixed by compose.yaml. Pass DASHBOARD_BIND or DASHBOARD_PORT in the invoking shell to change published port binding. If a hardware-enabled build fails, `CPU_ONLY=1 bash install.sh docker` omits GPU mappings and CUDA dependencies. A separate local Ollama model volume persists across restarts.
+Use the same ROOT and IDs on redeploy. On a network with a private certificate authority, BuildKit supports the optional pip_ca build secret for the pip step. Use a trusted CA bundle for your own network. Edit native/solo.env for initial model settings before rerunning the helper. Container paths are fixed by compose.yaml. Pass DASHBOARD_BIND or DASHBOARD_PORT in the invoking shell to change published port binding. If a hardware-enabled build fails, `CPU_ONLY=1 bash install.sh docker` omits GPU mappings and CUDA dependencies. A separate local Ollama model volume persists across restarts.
 
 ## Dashboard and first episode
 
@@ -207,21 +207,17 @@ Fix the reported problem and use **Retry video**. Completed transcripts and plan
 
 ## Connect a YouTube channel
 
-1. Enable YouTube Data API v3 in Google Cloud, configure the OAuth consent screen and add your account as a test user if needed. Create a **Web application** OAuth client. Register exactly `http://127.0.0.1:8787/youtube/callback` for the default SSH tunnel. Use this same origin to open Solo. For an HTTPS proxy, set YOUTUBE_CALLBACK to the public HTTPS origin plus /youtube/callback and register that URL instead. Disable query logging for the callback and allow enough time for a complete video transfer.
-2. Securely transfer the downloaded client JSON to the server. In a native guest run the first command below as root. For Docker use the second as the owner of the secrets directory, adjusting the path and app IDs if needed. File permissions must allow the dashboard to read the file and write private tokens to its directory.
+Everything happens in the dashboard under **YouTube**. A **Set up YouTube** checklist at the top shows what is left. You need a free Google Cloud project once. No files have to be copied to the server and no redirect URI has to be registered.
 
-```sh
-# Native Debian
-install -o afterframe-solo -g afterframe-solo -m 600 client_secret.json /var/lib/afterframe-solo/secrets/client_secret.json
-# Docker when installed as the current non-root user
-install -m 600 client_secret.json solo-data/secrets/client_secret.json
-# Root installer on the RTX 2060 VM with default ROOT and app IDs
-install -o 568 -g 568 -m 600 client_secret.json /srv/afterframe-solo/secrets/client_secret.json
-```
+1. In Google Cloud, enable **YouTube Data API v3**. In **Google Auth Platform**, choose **External** and add your Google account as a test user. Testing-mode connections expire after seven days, so set the publishing status to **In production** to stay connected. Google then shows an unverified-app warning, which is fine for your own channel.
+2. Under **Clients**, create a client of type **Desktop app** and download its JSON.
+3. In Solo, open **YouTube → Google client**, choose the downloaded file (or paste its contents) and click **Save client**. Solo stores only the client ID and secret, readable by the dashboard alone.
+4. Click **Connect YouTube** under **TV & movies**, sign in, pick the media channel and tick both permissions. Repeat under **Pulse news** with a different channel if you want Pulse uploads. Solo checks the channel during sign-in. **Check connection** rechecks it later, **Switch channel** signs in again and **Disconnect** deletes the local token. To revoke access at Google, use your Google account permissions page. Connecting, switching or disconnecting either channel turns off auto-upload. Saving a different Google client disconnects both channels, because tokens belong to the client that issued them.
+5. Save **Video defaults** with an audience, then open one Short. Choose **Review upload**, check the channel, visibility and audience, confirm you have publishing rights and click **Upload this short**. This sends that single MP4 and its metadata. Private uploads still send data to Google. The SRT and preview are not sent. Check YouTube Studio for processing, restrictions and final visibility. Google may restrict uploads to private for unaudited API projects.
 
-3. Reload **YouTube**. Use **Connect YouTube** under **TV & movies** and select the media channel and grant read-only channel and upload permissions. Repeat under **Pulse news** using the same OAuth client and redirect URI, selecting a different channel. Confirm both names and IDs. Solo keeps the existing media connection on upgrade. Pulse stays local if its channel is missing. Connecting or disconnecting either channel disables auto-upload. A standalone Pulse station keeps its original connection. **Check channel** rechecks credentials. **Disconnect** deletes the local token. To revoke access at Google, use your Google account permissions page. Protect the secrets folder, dashboard password and backups. Any dashboard administrator can authorize uploads.
-4. Save the settings and open one short. Choose **Review upload**, check the channel, visibility and audience, confirm you have publishing rights, then click **Upload this short**. This sends that single MP4 and its metadata. Private uploads still send data to Google. This path does not send the SRT or preview. Check YouTube Studio for processing, restrictions and final visibility. Google may restrict uploads to private for unaudited API projects. Testing-mode refresh tokens can expire.
-5. The first transfer for each destination binds it to its verified channel. Solo routes uploads using the saved output manifest. The same receipt ledger prevents duplicate uploads across both destinations. A .pending marker blocks resending that clip after an uncertain transfer. Check Studio before changing it. The controller never scans for uploads or uses Google credentials. Legacy UPLOAD_MODE, ALL_SOURCES_CLEARED and interval values have no effect.
+A Desktop app client works wherever Solo is opened on a loopback address, such as `http://127.0.0.1:8787` on the server, `http://localhost:<port>` or an SSH tunnel (`ssh -N -L 8787:127.0.0.1:8787 user@server`). The port does not matter, so a dedicated Pulse station on 8788 works the same way. For a permanent HTTPS reverse proxy, use a **Web application** client instead: set YOUTUBE_CALLBACK to the public HTTPS origin plus `/youtube/callback`, register that exact URL in Google Cloud, open Solo at that origin and disable query logging for the callback. Existing `client_secret.json` files in the secrets folder keep working.
+
+The first transfer for each destination binds it to its verified channel. Solo routes uploads using the saved output manifest. The same receipt ledger prevents duplicate uploads across both destinations. A .pending marker blocks resending that clip after an uncertain transfer. Check Studio before changing it. The controller never scans for uploads or uses Google credentials. Protect the secrets folder, dashboard password and backups. Any dashboard administrator can authorize uploads. Legacy UPLOAD_MODE, ALL_SOURCES_CLEARED and interval values have no effect.
 
 ## Upgrade from Solo 0.4, 0.5, 0.6 or 0.7
 

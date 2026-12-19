@@ -65,24 +65,47 @@ function pipelineFields(d){
 function channelCard(destination,con,label){
  const ch=con.channel;
  const button=(op,text,primary=false)=>'<button data-account="'+op+'" data-destination="'+destination+'" class="'+(primary?'primary':'')+'">'+text+'</button>';
- return '<section class="panel">'+head(label,pill(ch.id?'Verified':'Local only',ch.id?'good':''))+
- '<div class="fields"><div class="channel"><span>'+icon('youtube',29)+'</span><div><h3>'+esc(ch.name||'No channel connected')+'</h3><small>'+esc(ch.id||'Studio exports are available offline.')+'</small></div></div>'+
- (ch.checked?'<small>Verified '+esc(new Date(ch.checked*1000).toLocaleString())+'</small>':'')+
- '<div class="line">'+(con.configured?button('connect',ch.id?'Reconnect':'Connect YouTube',!ch.id):'')+
- (con.token?button('verify','Check channel')+button('disconnect','Disconnect'):'')+'</div>'+
+ return '<section class="panel">'+head(label,pill(ch.id?'Connected':'Local only',ch.id?'good':''))+
+ '<div class="fields"><div class="channel"><span>'+icon('youtube',29)+'</span><div><h3>'+esc(ch.name||'No channel connected')+'</h3><small>'+esc(ch.id||(con.configured?'Sign in with Google and pick the channel for these videos.':'Add your Google client first. Studio exports work without it.'))+'</small></div></div>'+
+ (ch.checked?'<small>Checked '+esc(new Date(ch.checked*1000).toLocaleString())+'</small>':'')+
+ '<div class="line">'+(con.configured?button('connect',ch.id?'Switch channel':'Connect YouTube',!ch.id):'')+
+ (con.token?button('verify','Check connection')+button('disconnect','Disconnect'):'')+'</div>'+
  '<output role="status" id="accountStatus-'+destination+'"></output></div></section>';
 }
+function setupSteps(){
+ const con=state.settings.connection,only=state.settings.pulse.pulseOnly;
+ const main=only?state.settings.pulseConnection:con;
+ const steps=[['Add your Google client',con.configured],['Connect your '+(only?'Pulse':'YouTube')+' channel',!!main.channel.id],
+   ['Choose the audience under Video defaults',!!state.settings.youtube.audience]];
+ if(steps.every(([,done])=>done))return '';
+ return '<section class="panel">'+head('Set up YouTube',pill(steps.filter(([,d])=>d).length+' of 3 done'))+'<div class="fields"><ol class="steps">'+
+ steps.map(([text,done])=>'<li class="'+(done?'good':'')+'">'+(done?'✓ ':'')+esc(text)+'</li>').join('')+'</ol>'+
+ '<small>Then upload a Short by hand from the Shorts library, or turn on auto-upload.</small></div></section>';
+}
+function clientPanel(){
+ const con=state.settings.connection;
+ const kind=con.client==='installed'?'Desktop app client':con.client==='web'?'Web application client':'';
+ const guide='<ol><li>In <a class="link" target="_blank" rel="noreferrer" href="https://console.cloud.google.com/apis/library/youtube.googleapis.com">Google Cloud</a>, create or pick a project and enable <b>YouTube Data API v3</b>.</li>'+
+ '<li>Open <a class="link" target="_blank" rel="noreferrer" href="https://console.cloud.google.com/auth/audience">Google Auth Platform</a>, choose <b>External</b> and add your own Google account as a test user. To stay connected for more than seven days, set the publishing status to <b>In production</b>. Google then warns that the app is unverified, which is fine for your own channel.</li>'+
+ '<li>Under <a class="link" target="_blank" rel="noreferrer" href="https://console.cloud.google.com/auth/clients">Clients</a>, create a client of type <b>Desktop app</b> and download its JSON. No redirect URI is needed.</li>'+
+ '<li>Choose that file below, or paste its contents, and save.</li></ol>';
+ const form='<div class="field">Client JSON<textarea id="clientJson" rows="4" spellcheck="false" placeholder="{&quot;installed&quot;:{&quot;client_id&quot;:…}}"></textarea></div>'+
+ '<div class="line"><label class="button">Choose file<input type="file" id="clientFile" accept=".json,application/json" hidden></label>'+
+ '<button data-account="client" class="primary">Save client</button></div>';
+ return '<section class="panel">'+head('Google client',pill(kind||'Not added',kind?'good':''))+'<div class="fields">'+
+ (kind?'<p>'+esc(kind)+' · <small>'+esc(con.clientId)+'</small></p>'+
+   (con.client==='web'?'<small>Web clients only work at '+esc(con.callback.replace(/\/youtube\/callback$/,''))+'. A Desktop app client works at any local address.</small>':'')+
+   '<details><summary>Replace client</summary>'+guide+form+'<small>A different client disconnects both channels.</small></details>':
+   '<p>Solo uploads through your own free Google Cloud client. This takes about five minutes, once.</p>'+guide+form)+
+ '<output role="status" id="accountStatus-client"></output></div></section>';
+}
 function connectionPanel(){
- const con=state.settings.connection,oauth=new URLSearchParams(location.hash.split('?')[1]).get('oauth');
- const feedback=oauth==='failed'?'<p class="bad">Connection failed. Choose a separate channel for each destination. Check the redirect URI and Activity logs.</p>':'';
- return '<section class="panel" id="publishMode"></section>'+feedback+
- (state.settings.pulse.pulseOnly?'':channelCard('media',con,'TV & movies'))+channelCard('pulse',state.settings.pulseConnection,'Pulse news')+
- '<section class="panel"><div class="fields"><p>Connect each channel separately. Pulse stays local until its own channel is verified. Connecting or disconnecting a channel turns off auto-upload.</p>'+
- '<details '+(!con.configured&&!con.token?'open':'')+'><summary>Google account setup</summary>'+
- '<ol><li>Enable YouTube Data API v3 in <a class="link" target="_blank" rel="noreferrer" href="https://console.cloud.google.com/apis/credentials">Google Cloud</a>. Create a Web application OAuth client.</li>'+
- '<li>Register this exact redirect URI and open Solo on the same origin.<code>'+esc(con.callback)+'</code></li>'+
- '<li>Save the downloaded JSON as <b>client_secret.json</b> in the server’s secrets folder. See the installation guide for permissions.</li>'+
- '<li>Refresh this page, then connect and select your channel.</li></ol></details></div></section>'+
+ const oauth=new URLSearchParams(location.hash.split('?')[1]).get('oauth');
+ const feedback=oauth==='failed'?'<p class="bad">Connection failed. Tick both permissions, and pick a different channel for each destination. Activity logs have the details.</p>':
+   oauth==='connected'?'<p class="good">Channel connected.</p>':'';
+ return setupSteps()+feedback+'<section class="panel" id="publishMode"></section>'+clientPanel()+
+ (state.settings.pulse.pulseOnly?'':channelCard('media',state.settings.connection,'TV & movies'))+channelCard('pulse',state.settings.pulseConnection,'Pulse news')+
+ '<section class="panel"><div class="fields"><p>Pulse stays local until its own channel is connected. Connecting, switching or disconnecting a channel turns off auto-upload.</p></div></section>'+
  '<section class="panel">'+head('Local exports')+'<div class="fields"><p>Open a finished short to review its title, description and audience. Download the video and metadata as a Studio ZIP.</p>'+link('shorts','Open Shorts library')+'</div></section>';
 }
 function values(form){
@@ -174,21 +197,25 @@ function buildSettings(){
      return;
    }
    const destination=ev.target.closest('button').dataset.destination;
-   const panel=$('health'),out=$('accountStatus-'+destination);
-   if(op==='connect'&&location.origin!==new URL(state.settings.connection.callback).origin){
-     notice(out,'Open Solo at the origin shown in the redirect URI.',true);return;
-   }
+   const panel=$('health'),out=$('accountStatus-'+(op==='client'?'client':destination));
+   if(op==='client'&&!$('clientJson').value.trim()){notice(out,'Choose or paste the client JSON first.',true);return}
    if(op==='connect'&&status.textContent==='Unsaved changes'&&!confirm('Leave without saving your changes?'))return;
    if(op==='disconnect'&&!confirm('Remove the saved token from Solo? You can also revoke access in your Google account.'))return;
    notice(out,'Working…');
    try{
-     const result=await post('settings/'+op,{destination});
+     const body=op==='client'?{json:$('clientJson').value}:op==='connect'?{destination,origin:location.origin}:{destination};
+     const result=await post('settings/'+op,body);
      if(op==='connect'){location.assign(result.url);return}
      state.settings=result;
      panel.innerHTML=connectionPanel();
      refreshMode();
      await update();
+     if(op==='client')notice($('accountStatus-client'),'Client saved. Now connect your channel.');
    }catch(err){notice(out,err.message,true)}
+ };
+ if(yt)$('health').onchange=async ev=>{
+   if(ev.target.id!=='clientFile'||!ev.target.files[0])return;
+   $('clientJson').value=await ev.target.files[0].text();
  };
 }
 function showEditor(j,c,buttons){

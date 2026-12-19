@@ -458,11 +458,16 @@ def mutate(params,data):
                 raise prefs.Invalid("Stop Autopilot before changing publishing defaults.")
             write(STATE/"youtube.json",prefs.validate(data))
             t.event("YouTube defaults saved")
+        elif op=="client":
+            if youtube.save_client(data.get("json")):
+                autopilot.disable(STATE)
         elif op=="connect":
-            url,nonce=youtube.begin(data.get("destination",youtube.primary()))
+            origin=data.get("origin")
+            url,nonce,redirect=youtube.begin(data.get("destination",youtube.primary()),
+                                             origin if isinstance(origin,str) else None)
             result=JSONResponse({"url":url})
             result.set_cookie("af_oauth",nonce,httponly=True,samesite="lax",max_age=600,
-                              secure=youtube.CALLBACK.startswith("https:"),path="/youtube/callback")
+                              secure=redirect.startswith("https:"),path=youtube.PATH)
             return result
         elif op=="verify":
             youtube.verify(STATE,destination=data.get("destination",youtube.primary()))
