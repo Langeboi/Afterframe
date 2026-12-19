@@ -125,9 +125,9 @@ function channelsPanel(){
      '<span class="rowLabel"><b>'+esc(ch.name||label)+'</b><small>'+esc(ch.id?label:con.token?'Check connection':'Connect YouTube')+'</small></span>'+
      pill(ch.id?'Verified':'Local only',ch.id?'good':'')+'</a>';
  }
- const mode=s.autopilot.enabled?'On · '+(s.pulse.pulseOnly?'Pulse':s.autopilot.includePulse?'Both channels':'TV & movies'):'Off · Manual review';
+ const mode=s.autopilot.enabled?'On · '+(s.pulse.pulseOnly?'Pulse':s.autopilot.includePulse||s.autopilot.includeSecond?'Several channels':'TV & movies'):'Off · Manual review';
  return '<section class="panel channelsPanel">'+head('YouTube channels',link('youtube','Manage'))+
-   (s.pulse.pulseOnly?'':row(s.connection,'TV & movies','shorts'))+row(s.pulseConnection,'Pulse news','pulse')+
+   (s.pulse.pulseOnly?'':row(s.connection,'TV & movies','shorts'))+(s.secondConnection?.token?row(s.secondConnection,'TV & movies · second','shorts'):'')+row(s.pulseConnection,'Pulse news','pulse')+
    '<div class="between"><small>Auto-upload</small><b>'+esc(mode)+'</b></div></section>';
 }
 function overview(){

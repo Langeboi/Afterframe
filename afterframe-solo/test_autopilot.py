@@ -1,5 +1,6 @@
 """Both editions use temporary media, mocked credentials and a fake YouTube client."""
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -33,7 +34,7 @@ class Publishing(unittest.TestCase):
         write(youtube.DIRECTORY/"verified.json",dict(id="channel",name="A"))
         defaults=dict(prefs.DEFAULTS,privacy="public",audience="general")
         write(self.state/"youtube.json",defaults)
-        self.policy=dict(enabled=True,confirm=True,rights=True,interval=300,channel="channel",defaults=defaults)
+        self.policy=dict(enabled=True,confirm=True,rights=True,perDay=25,channel="channel",defaults=defaults)
 
     def enable(self):
         ap.enable(self.state,self.inbox,self.policy)
@@ -80,7 +81,7 @@ class Publishing(unittest.TestCase):
         self.send.assert_not_called()
 
     def test_activation_checks(self):
-        for changed in [dict(confirm=False),dict(rights=False),dict(channel="other"),dict(interval=0),
+        for changed in [dict(confirm=False),dict(rights=False),dict(channel="other"),dict(perDay=0),dict(perDay=101),
                         dict(defaults=dict(self.policy["defaults"],privacy="private"))]:
             with self.assertRaises(prefs.Invalid):
                 ap.enable(self.state,self.inbox,dict(self.policy,**changed))
@@ -121,11 +122,99 @@ class Publishing(unittest.TestCase):
         self.assertEqual((data["privacy"],data["category"]),("public","23"))
         self.assertEqual(data["tags"],"Series, Comedy, One tag")
         config=ap.configuration(self.state)
-        with patch("time.time",return_value=config["next_at"]+1):
+        with patch("time.time",return_value=ap.status(self.state)["next_at"]+1):
             self.run_scheduler()
             self.run_scheduler()
         self.assertEqual(self.send.call_count,2)
         self.assertEqual(len(list((self.state/"uploads").glob("*.sent"))),2)
+
+    def test_daily_limit_is_spread_evenly(self):
+        self.policy["perDay"]=4
+        self.enable()
+        self.finish(count=6)
+        start=time.time()
+        self.run_scheduler()
+        self.assertEqual(self.send.call_count,1)
+        self.assertEqual(ap.status(self.state)["gapMinutes"],360)
+        # Nothing more until a quarter of the day has passed.
+        with patch("time.time",return_value=start+ap.DAY/4-60):
+            self.run_scheduler()
+        self.assertEqual(self.send.call_count,1)
+        for i in range(1,4):
+            with patch("time.time",return_value=start+i*ap.DAY/4+5):
+                self.run_scheduler()
+                self.run_scheduler()
+        self.assertEqual(self.send.call_count,4)
+        self.assertEqual(ap.status(self.state)["channels"]["media"]["today"],4)
+
+    def test_off_and_on_again_cannot_burst(self):
+        self.enable()
+        self.finish(count=3)
+        self.run_scheduler()
+        self.assertEqual(self.send.call_count,1)
+        ap.disable(self.state)
+        self.enable()
+        self.run_scheduler()
+        self.assertEqual(self.send.call_count,1)
+        self.assertGreater(ap.status(self.state)["next_at"],time.time()+ap.DAY/25-60)
+        self.assertEqual(ap.status(self.state)["channels"]["media"]["today"],1)
+
+    def test_daily_cap_counts_the_last_24_hours(self):
+        self.policy["perDay"]=2
+        self.enable()
+        ledger=self.state/"uploads"
+        ledger.mkdir(exist_ok=True)
+        now=time.time()
+        for i,ago in enumerate((ap.DAY-100,ap.DAY/2+100)):
+            write(ledger/f"{'c'*20}-{i}.sent",dict(channel="channel",started=now-ago))
+        config=ap.configuration(self.state)
+        recent=ap.recent_uploads(self.state,now)
+        # Two uploads in the window: the next waits until the older one is 24 hours old.
+        self.assertAlmostEqual(ap.next_slot(config,"media",recent),now+100,delta=1)
+        self.assertEqual(recent.get("other"),None)
+
+    def test_second_media_channel_never_gets_the_same_short(self):
+        write(youtube.DIRECTORY/"media2-token.json",{})
+        write(youtube.DIRECTORY/"media2-verified.json",dict(id="second",name="B"))
+        with self.assertRaises(prefs.Invalid):
+            ap.enable(self.state,self.inbox,dict(self.policy,includeSecond=True,secondChannel="wrong"))
+        ap.enable(self.state,self.inbox,dict(self.policy,includeSecond=True,secondChannel="second"))
+        status=ap.status(self.state)
+        self.assertTrue(status["includeSecond"])
+        self.assertEqual(set(status["channels"]),{"media","media2"})
+        self.finish(count=3)
+        start=time.time()
+        self.run_scheduler()
+        self.verify.assert_called_with(self.state,"channel","media")
+        # The second channel starts half a gap later so the two never upload together.
+        self.run_scheduler()
+        self.assertEqual(self.send.call_count,1)
+        with patch("time.time",return_value=start+ap.DAY/25/2+5):
+            self.run_scheduler()
+        self.verify.assert_called_with(self.state,"second","media2")
+        with patch("time.time",return_value=start+ap.DAY/25+10):
+            self.run_scheduler()
+        self.assertEqual(self.send.call_count,3)
+        receipts=[read(p) for p in sorted((self.state/"uploads").glob("*.sent"))]
+        self.assertEqual(len(receipts),3)
+        self.assertEqual(sorted(r["channel"] for r in receipts),["channel","channel","second"])
+        self.assertEqual(len({p.name for p in (self.state/"uploads").glob("*.sent")}),3)
+        with self.assertRaises(prefs.Invalid):
+            youtube.check_binding(self.state,dict(id="second"),"media")
+
+    def test_manual_upload_can_pick_the_second_channel(self):
+        write(youtube.DIRECTORY/"media2-token.json",{})
+        write(youtube.DIRECTORY/"media2-verified.json",dict(id="second",name="B"))
+        self.finish(count=2)
+        key="b"*20
+        video,clip=d.clip_file(key,1)
+        draft=prefs.validate(prefs.draft(self.state,key,1,clip),clip=True)
+        youtube.send_one(self.state,key,1,video,draft,dict(confirm=True,channel="second",draft=draft,destination="media2"))
+        self.assertEqual(read(self.state/"uploads"/f"{key}-1.sent")["destination"],"media2")
+        with self.assertRaises(prefs.Invalid):
+            youtube.send_one(self.state,key,1,video,draft,dict(confirm=True,channel="channel",draft=draft))
+        with self.assertRaises(prefs.Invalid):
+            youtube.send_one(self.state,key,2,d.clip_file(key,2)[0],draft,dict(confirm=True,channel="news",draft=draft,destination="pulse"))
 
     def test_individual_hold(self):
         self.enable()
@@ -229,11 +318,13 @@ class Publishing(unittest.TestCase):
         self.finish(count=2)
         self.run_scheduler()
         self.verify.assert_called_with(self.state,"channel","media")
-        with patch("time.time",return_value=ap.configuration(self.state)["next_at"]+1):
-            self.run_scheduler()
+        # Each channel keeps its own schedule, so Pulse doesn't wait for the media slot.
+        self.run_scheduler()
         self.verify.assert_called_with(self.state,"news","pulse")
         self.assertEqual(self.send.call_count,2)
-        with patch("time.time",return_value=ap.configuration(self.state)["next_at"]+1):
+        self.run_scheduler()
+        self.assertEqual(self.send.call_count,2)
+        with patch("time.time",return_value=time.time()+ap.DAY/25+5):
             self.run_scheduler()
         self.verify.assert_called_with(self.state,"channel","media")
         self.assertEqual(self.send.call_count,3)
