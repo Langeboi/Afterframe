@@ -20,6 +20,10 @@ New installations use **01:00 Europe/Copenhagen** every day. The time follows Da
 
 Open **Pulse → Production** to adjust the start hour and IANA time zone. Upgrades keep your schedule. **Require Pulse to finish before TV and movie Shorts** defaults to off, including on upgrade. Turn it on to hold media from midnight until the draft succeeds. An explicit Pulse request gets the next free slot. With daily scheduling disabled, Pulse runs only on request. The global pause applies to both queues.
 
+### Extra drafts on the same day
+
+After today's edition is ready, the button on the Pulse page changes to **Create another draft**. Each click queues one more edition for the next free slot, up to five extra drafts per local day. An extra draft gets its own folder and key, so the daily edition is never replaced. Pulse compares new stories against every draft from the last 30 days, including today's, and starts from a different candidate, so each extra draft covers a different story when one is available. Extra drafts run only on request: a skipped or failed extra draft does not schedule its own retries, does not hold TV and movie Shorts and does not change the daily schedule. Auto-upload applies only to the daily edition. Extra drafts always wait in the Shorts library for manual review. The Pulse page shows how many extra drafts were made today.
+
 **Keep looking for a story** is on by default for daily scheduling. Pulse refreshes the feeds, rotates the starting story and stops at one successful draft per local day. The dashboard shows the next search time. You can retry immediately or disable retries. A skipped search from an older version becomes eligible on the next scan after the configured start hour. Resume processing if the queue is paused.
 
 A controller restart resumes scheduling from the saved day and status. Interrupted Pulse work can start over. TV and movie jobs reuse completed clips from an unchanged edit plan with the same editing settings. There is no second simultaneous render on the same controller.

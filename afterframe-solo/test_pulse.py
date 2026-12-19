@@ -565,6 +565,71 @@ class DailyQueue(unittest.TestCase):
         self.assertEqual(self.research.call_count,4)
         self.queue.assert_called_once()
 
+    def test_extra_drafts_on_request_after_the_daily_edition(self):
+        self.now=NOW.replace(day=3,hour=2)
+        with self.assertRaises(pulse.preferences.Invalid):
+            pulse.request(self.s,self.o,extra=True)
+        self.c.dispatch({})
+        daily=pulse.key_for("2026-01-03")
+        self.assertTrue((self.o/daily/"episode.json").is_file())
+        info=pulse.status(self.s,self.o)
+        self.assertTrue(info["done"])
+        self.assertEqual(info["extras"],0)
+        with self.assertRaises(pulse.preferences.Invalid):
+            pulse.request(self.s,self.o)
+        # Without a request, a finished day stays finished.
+        self.c.dispatch({})
+        self.assertEqual(self.research.call_count,1)
+        pulse.request(self.s,self.o,extra=True)
+        with self.assertRaises(pulse.preferences.Invalid):
+            pulse.request(self.s,self.o,extra=True)
+        # The render mock checks that media waits for Pulse within one dispatch.
+        self.queue.reset_mock()
+        with patch.object(pulse.autopilot,"configuration",return_value=dict(includePulse=True,session="s1")):
+            self.c.dispatch({})
+        self.assertEqual(self.research.call_count,2)
+        first=pulse.key_for("2026-01-03",1)
+        self.assertNotEqual(first,daily)
+        self.assertTrue((self.o/first/"episode.json").is_file())
+        self.assertIsNone(read(self.o/first/"episode.json").get("session"))
+        last=pulse.status(self.s,self.o)["last"]
+        self.assertEqual((last["stage"],last["key"],last["extra"]),("Ready",first,1))
+        # The daily draft is untouched and still counts as today's edition.
+        self.assertTrue((self.o/daily/"episode.json").is_file())
+        # A skipped extra does not schedule its own retries or replace the daily draft.
+        self.research.side_effect=news.Skip("No new story")
+        pulse.request(self.s,self.o,extra=True)
+        self.c.dispatch({})
+        last=pulse.status(self.s,self.o)["last"]
+        self.assertEqual((last["stage"],last["extra"],last["searchMiss"]),("Skipped",2,False))
+        self.assertIsNone(pulse.status(self.s,self.o)["nextSearch"])
+        self.c.dispatch({})
+        self.assertEqual(self.research.call_count,3)
+        self.assertTrue(pulse.status(self.s,self.o)["done"])
+        self.research.side_effect=None
+        for n in range(3,pulse.EXTRA_LIMIT+1):
+            pulse.request(self.s,self.o,extra=True)
+            self.queue.reset_mock()
+            self.c.dispatch({})
+            self.assertEqual(pulse.status(self.s,self.o)["last"]["stage"],"Ready")
+        self.assertEqual(pulse.status(self.s,self.o)["extras"],pulse.EXTRA_LIMIT)
+        with self.assertRaises(pulse.preferences.Invalid):
+            pulse.request(self.s,self.o,extra=True)
+        # The count resets on the next local day.
+        self.now=NOW.replace(day=4,hour=2)
+        self.assertEqual(pulse.status(self.s,self.o)["extras"],0)
+
+    def test_restart_during_an_extra_draft(self):
+        self.now=NOW.replace(day=3,hour=2)
+        self.c.dispatch({})
+        status=read(self.s/"pulse-status.json")
+        write(self.s/"pulse-status.json",dict(status,stage="Running",extra=1,key=pulse.key_for("2026-01-03",1)))
+        self.c.dispatch({})
+        last=pulse.status(self.s,self.o)["last"]
+        self.assertEqual(last["stage"],"Failed")
+        self.assertTrue(pulse.status(self.s,self.o)["done"])
+        self.assertEqual(self.research.call_count,1)
+
     def test_manual_release_expires_without_marking_pulse_complete(self):
         self.now=NOW
         self.research.side_effect=news.Skip("Missing evidence")

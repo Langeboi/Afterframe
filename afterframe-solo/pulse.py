@@ -67,8 +67,19 @@ def today():
     return datetime.now(timezone.utc)
 
 
-def key_for(date):
-    return hashlib.sha256(("pulse/"+date).encode()).hexdigest()[:20]
+def key_for(date,extra=0):
+    """The daily edition keeps its date key. Extra drafts on the same day get their own."""
+    name="pulse/"+date+(f"/extra/{extra}" if extra else "")
+    return hashlib.sha256(name.encode()).hexdigest()[:20]
+
+
+# Each extra draft holds the GPU for up to the full budget, so keep a daily ceiling.
+EXTRA_LIMIT=5
+
+
+def extras(state,date):
+    record=preferences.stored(state/"pulse-extras.json",{})
+    return record.get("count",0) if record.get("date")==date else 0
 
 
 def local_time(settings,now=None):
@@ -150,15 +161,23 @@ def status(state,out):
     queued=(state/"pulse-request.json").is_file()
     return dict(today=date,nextSearch=next_search(settings,last,when),release=media_release(state,when),config=settings,publishers=list(news.FEEDS),voices=video.VOICES,
                 queued=queued,last=last,done=completed(state,out,date),hold=hold_reason(state,out,when),
-                pulseOnly=os.getenv("PULSE_ONLY")=="1")
+                extras=extras(state,date),extraLimit=EXTRA_LIMIT,pulseOnly=os.getenv("PULSE_ONLY")=="1")
 
 
-def request(state,out):
+def request(state,out,extra=False):
     info=status(state,out)
-    if info["done"] or info["queued"] or info["last"].get("stage")=="Running":
-        raise preferences.Invalid("Today’s edition is already queued or complete.")
-    write(state/"pulse-request.json",{"requested":time.time()})
-    log.event("Pulse edition requested")
+    if info["queued"] or info["last"].get("stage")=="Running":
+        raise preferences.Invalid("A Pulse draft is already queued or running.")
+    if extra:
+        # The daily edition comes first. Extra drafts never replace or retry it.
+        if not info["done"]:
+            raise preferences.Invalid("Create today’s draft first.")
+        if info["extras"]>=EXTRA_LIMIT:
+            raise preferences.Invalid(f"Pulse already made {EXTRA_LIMIT} extra drafts today.")
+    elif info["done"]:
+        raise preferences.Invalid("Today’s edition is already complete. Use Create another draft.")
+    write(state/"pulse-request.json",{"requested":time.time(),"extra":bool(extra)})
+    log.event("Pulse edition requested",extra=bool(extra))
 
 
 # Linux controller runs the daily job on the main thread. A budget expiry must
@@ -247,12 +266,28 @@ def tick(state,out,now=None):
     pending=state/"pulse-request.json"
     last=preferences.stored(state/"pulse-status.json",{})
     manual=pending.is_file()
-    if completed(state,out,date):
+    extra=0
+    if manual and preferences.stored(pending,{}).get("extra"):
+        extra=extras(state,date)+1
+    if last.get("stage")=="Running" and last.get("extra"):
+        # A restart interrupted an extra draft. Do not resume it as the daily edition.
+        done=(out/last.get("key","-")/"episode.json").is_file()
+        write(state/"pulse-status.json",dict(last,stage="Ready" if done else "Failed",
+              note=last.get("note") if done else "A restart interrupted the extra draft. Create another draft to try again."))
+        last=preferences.stored(state/"pulse-status.json",{})
+    if extra and (not completed(state,out,date) or extra>EXTRA_LIMIT):
+        pending.unlink(missing_ok=True)
+        extra=0
+        manual=False
+    if completed(state,out,date) and not extra:
         if last.get("stage")=="Running":
             write(state/"pulse-status.json",dict(last,date=date,stage="Ready",note="Draft recovered.",key=key))
         pending.unlink(missing_ok=True)
         return False
-    recovering=last.get("stage")=="Running" and last.get("date")==date
+    if extra:
+        key=key_for(date,extra)
+        write(state/"pulse-extras.json",dict(date=date,count=extra))
+    recovering=last.get("stage")=="Running" and last.get("date")==date and not extra
     due=next_search(settings,last,now)
     if not manual and not recovering:
         if not settings["enabled"] or now.hour<settings["hour"]:
@@ -262,10 +297,16 @@ def tick(state,out,now=None):
     if settings["model"]=="auto":
         settings["model"]="qwen2.5:7b" if resources.live().get("gpu_free",0)>=8000 else "qwen2.5:3b"
     retry=last.get("retry",0)+int(not recovering) if last.get("date")==date else 0
-    def record(stage,note,**extra):
+    def record(stage,note,**fields):
+        if extra:
+            fields["extra"]=extra
         write(state/"pulse-status.json",dict(date=date,stage=stage,note=note,key=key,ts=time.time(),
-                                              model=settings["model"],retry=retry,**extra))
+                                              model=settings["model"],retry=retry,**fields))
     def missed(stage,note):
+        if extra:
+            # Extra drafts are on request only. They never schedule their own retries.
+            record(stage,note,searchMiss=False)
+            return
         delay=(5,15,30,60)[min(retry,3)]
         finished=now if fixed_time else local_time(settings)
         next_at=finished.timestamp()+delay*60
@@ -274,9 +315,10 @@ def tick(state,out,now=None):
             log.event("Pulse will search again",key,attempt=retry+1,delay_min=delay,nextSearch=next_at)
     started=time.monotonic()
     publishing=autopilot.configuration(state)
-    session=publishing.get("session") if publishing.get("includePulse") else None
-    record("Running","Preparing today’s story.",quality=settings["quality"])
-    log.event("Pulse production started",key,date=date,zone=settings["zone"],manual=manual,
+    # Auto-upload covers the daily edition only. Extra drafts wait for manual review.
+    session=publishing.get("session") if publishing.get("includePulse") and not extra else None
+    record("Running","Preparing another story." if extra else "Preparing today’s story.",quality=settings["quality"])
+    log.event("Pulse production started",key,date=date,zone=settings["zone"],manual=manual,extra=extra,
               quality=settings["quality"],budget_s=14400 if settings["quality"] else None)
     searching=True
     try:
