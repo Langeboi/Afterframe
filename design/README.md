@@ -4,6 +4,12 @@ Control uses a near-black background with blue highlights. These screenshots sho
 
 [![Solo dashboard showing the current render, next episodes, Pulse retry and both YouTube channels](Afterframe-Midnight.png)](Afterframe-Midnight.png)
 
+## Pulse explainer
+
+[Download the narrated MP4](Pulse-Explainer.mp4) or select the storyboard to view all six shots. The sample uses a hand-written script and estimated caption timing. The illustration follows a photo from the sender’s screen to the receiver’s, including a lost packet.
+
+[![Six frames following a missing part of a photo as it travels across a network](Pulse-Explainer.jpg)](Pulse-Explainer.jpg)
+
 ## Original concepts
 
 All three examples use sample data. Select an image to see it at full size.

@@ -74,7 +74,8 @@ def event(message, job=None, level="info", **data):
 STAGES = {"Inspecting media":2,"Checking subtitles":4,"Extracting audio":6,
           "Transcribing":8,"Ranking scenes":32,"Checking edit plan":49,
           "Reading Pulse feeds":2,"Downloading Pulse writer":6,"Comparing Pulse sources":10,"Writing and checking Pulse":12,
-          "Comparing Pulse scripts":21,"Editing repeated Pulse wording":23,
+          "Comparing Pulse scripts":21,"Editing repeated Pulse wording":22,
+          "Planning Pulse examples":23,"Rewriting Pulse explainer":24,"Choosing Pulse opening":25,
           "Illustrating Pulse":25,"Downloading Pulse voice":28,"Narrating Pulse":30,
           "Loading Pulse speech reviewer":31,"Aligning Pulse captions":50,
           "Animating Pulse":54,"Verifying Pulse audio":97}

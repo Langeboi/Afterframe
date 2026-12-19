@@ -197,7 +197,10 @@ def publish_local(out,state,key,date,settings,story,sources,started,session=None
     with tempfile.TemporaryDirectory(dir=out,prefix=".pulse-") as tmp:
         folder=Path(tmp)/"ready"
         folder.mkdir()
-        timings={"research":round(time.monotonic()-started,2)}
+        editing=story.get("editing",{})
+        timings={"research":round(max(0,time.monotonic()-started-editing.get("seconds",0)),2)}
+        if editing:
+            timings["rewriting"]=editing["seconds"]
         before=time.monotonic()
         stills=pulse_images.illustrate(story["title"],story["beats"])
         timings["illustrations"]=round(time.monotonic()-before,2)
@@ -213,7 +216,7 @@ def publish_local(out,state,key,date,settings,story,sources,started,session=None
                   transcript="Kokoro",duration=duration,file=story["title"])
         write(folder/"pulse.json",dict(made=time.time(),references=references,model=settings["model"],
               voice=settings["voice"],quality=settings["quality"],pace=settings["pace"],cinematic=settings["cinematic"],
-              detail=settings["detail"],scenes=story["beats"],timings=timings,illustrated=list(stills)))
+              detail=settings["detail"],editing=editing,scenes=story["beats"],timings=timings,illustrated=list(stills)))
         write(folder/"episode.json",dict(media=info,source=story["title"],elapsed_s=elapsed,clips=[clip],session=session))
         job=EXCHANGE/key
         job.mkdir(exist_ok=True)
@@ -280,7 +283,8 @@ def tick(state,out,now=None):
             if (reading.get("final_missing",reading.get("missing")) or
                     reading.get("final_match",reading.get("match",1))<.8):
                 check.append(i)
-        record("Ready",story["title"],sources=sources,timings=timings,check=check)
+        record("Ready",story["title"],sources=sources,timings=timings,check=check,
+               editing=story.get("editing"),visuals=[b.get("visual",b["art"]) for b in story["beats"]])
         log.event("Pulse edition ready for manual review",key,elapsed_s=round(time.monotonic()-started,2))
     except BudgetExpired:
         log.event("Pulse production budget exhausted",key,level="warn")

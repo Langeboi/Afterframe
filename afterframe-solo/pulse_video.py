@@ -1,6 +1,6 @@
 """Local speech, motion graphics and sound design for Pulse."""
 import caption_sync
-import focus
+import pulse_visuals
 import hashlib
 from functools import lru_cache
 import math
@@ -30,8 +30,6 @@ BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-file
 RATE = 24000
 FPS = 30
 ART = tuple(pulse_parts.SUBJECTS)
-PULSE_INK={"speech":"7FFF77","question":"20EAFF","urgent":"FF5948","reveal":"FFCA25",
-           "quiet":"D795FF","figure":"57CFFF"}
 DEFAULT_VOICE = "am_michael"
 VOICES = {"am_michael":"Michael · Male", "am_fenrir":"Fenrir · Male",
           "am_onyx":"Onyx · Male", "am_puck":"Puck · Male",
@@ -212,29 +210,54 @@ def heading(value):
 @lru_cache(maxsize=1)
 def backdrop():
     import numpy as np
-    from PIL import Image,ImageDraw
-    y,x = np.ogrid[:H,:W]
-    g = np.exp(-((x-505)/480)**2-((y-893)/475)**2)
-    image = Image.fromarray(np.stack([8+4*g,14+31*g,26+45*g],axis=2).astype("uint8"))
-    d=ImageDraw.Draw(image)
-    for i in range(34,W,46):
-        for j in range(70,H-100,46):
-            d.point((i,j),fill="#355365")
-    return image
+    from PIL import Image
+    y,x=np.ogrid[:H,:W]
+    g=np.exp(-((x-504)/547)**2-((y-840)/528)**2)
+    rim=np.exp(-((x-220)/668)**2-((y-500)/620)**2)
+    return Image.fromarray(np.stack([6+12*g+6*rim,9+30*g+4*rim,18+46*g+19*rim],axis=2).astype("uint8"))
 
 
 def groups(words):
-    chunk=[]
+    """Hold an entire thought in place. Avoid stranding the last word of a clause."""
+    def split(row):
+        while len(row)>7 or len(" ".join(w[2] for w in row))>44:
+            candidates=range(2,min(len(row)-1,8))
+            def cost(i):
+                weak=row[i-1][2].casefold() in {"the","a","to","of","an","and","in","for","your","my","this","its","different"}
+                good=row[i][2].casefold() in {"and","but","then","when","because","with","that","so","across","from","instead"}
+                width=len(" ".join(w[2] for w in row[:i]))
+                return 100*max(0,width-44)+4*weak-2*good+abs(i-min(6,len(row)/2))
+            n=min(candidates,key=cost,default=1)
+            yield row[:n]
+            row=row[n:]
+        if row:
+            yield row
+    # A complete opening lands as one headline with no duplicate subtitle.
+    first=next((i+1 for i,w in enumerate(words) if w[2].endswith(("?","!","."))),0)
+    if 1<=first<=14 and len(" ".join(w[2] for w in words[:first]))<=78:
+        yield words[:first]
+        words=words[first:]
+    row=[]
     for word in words:
-        if chunk and (len(chunk)==4 or len(" ".join(w[2] for w in chunk+[word]))>23):
-            yield chunk
-            chunk=[]
-        chunk.append(word)
-        if word[2].endswith((",","?",".","!")):
-            yield chunk
-            chunk=[]
-    if chunk:
-        yield chunk
+        if row and word[0]-row[-1][1]>.33:
+            yield from split(row)
+            row=[]
+        row.append(word)
+        if word[2].endswith(("?","!",".",";")) or (len(row)>=4 and word[2].endswith(",")):
+            yield from split(row)
+            row=[]
+    yield from split(row)
+
+
+@lru_cache(maxsize=128)
+def typeset(phrase,size):
+    words=phrase.split()
+    if len(words)<2 or font(size).getlength(phrase)<=834:
+        return (phrase,),fit(phrase,834,size)
+    pairs=[(" ".join(words[:i])," ".join(words[i:])) for i in range(1,len(words))]
+    lines=min(pairs,key=lambda pair:max(font(48).getlength(s) for s in pair)
+              + (75 if pair[0].split()[-1].lower() in {"the","a","to","in","of","your"} else 0))
+    return lines,fit(max(lines,key=font(48).getlength),834,size)
 
 
 @lru_cache(maxsize=1)
@@ -247,101 +270,85 @@ def feather():
     return Image.fromarray((255*f*f*(3-2*f)).astype("uint8"))
 
 
-def motion_layer(image,stage,beats,i,t,stills):
-    from PIL import Image,ImageChops
-    beat=beats[i]
-    age=t-beat["start"]
-    kind=beat["shot"]
-    u=age/(beat["end"]-beat["start"])
-    art=pulse_motion.capture(stage,kind,t,u)
-    if art is None:
-        return False
-    def layer(model):
+def subject(image,stage,beat,t,u,detail):
+    from PIL import Image,ImageChops,ImageFilter,ImageOps,ImageDraw
+    kind=beat.get("shot",beat["art"])
+    view=beat.get("visual",kind)
+    # A close study holds the exploded pose. The closing shot builds inward.
+    pos={"macro":.36+.24*u,"assembly":.5+.5*pulse_explain.ease(u),
+         "inspect":.21+.08*u}.get(view,u)
+    model=pulse_motion.capture(stage,kind,t,pos,view) if stage else None
+    if model is not None:
         model.putalpha(ImageChops.multiply(model.getchannel("A"),feather()))
         base=image.crop((0,470,1080,1294))
         base.paste(model,(0,0),model)
-        return base
-    current=layer(art)
-    pulse_motion.annotate(current,stage,kind,t,u,fit)
-    if i and age<.33:
-        previous=beats[i-1]
-        if previous.get("explanation"):
-            prior=image.copy()
-            pulse_explain.draw(prior,previous["explanation"],1.,fit)
-            outgoing=prior.crop((0,470,1080,1294))
-        elif stills and i-1 in stills:
-            outgoing=image.crop((0,470,1080,1294))
-            outgoing.paste(stills[i-1],(92,105))
-        else:
-            outgoing=layer(pulse_motion.capture(stage,previous["shot"],t,1.))
-        current=Image.blend(outgoing,current,pulse_explain.ease(age/.33))
-    image.paste(current,(0,470))
-    return True
+        if view==kind:
+            pulse_motion.annotate(base,stage,kind,t,pos,fit)
+        image.paste(base,(0,470))
+    else:
+        pulse_parts.draw(image,beat,pos*(beat["end"]-beat["start"]),detail)
+        if view=="macro":
+            center=round(437+134*u)
+            detail=image.crop((center-285,666,center+285,1101)).resize((1080,824),3)
+            image.paste(detail,(0,470),feather())
+    if view=="inspect":
+        # Sweep from drawn contours into the physical component.
+        crop=image.crop((0,470,1080,1294))
+        edges=crop.convert("L").filter(ImageFilter.FIND_EDGES)
+        outline=ImageOps.colorize(edges,"#0f1c32","#6febdd")
+        x=round(1080*pulse_explain.ease(u))
+        mask=Image.new("L",crop.size)
+        pen=ImageDraw.Draw(mask)
+        pen.rectangle((x,0,1080,824),fill=255)
+        pen.line((x,0,x,824),fill=0,width=5)
+        outline.paste("#6febdd",(x+3,0,x+6,824))
+        image.paste(outline,(0,470),ImageChops.multiply(mask,feather()))
 
 
-def frame(beats, captions, t, brand, stills=None, detail=True, stage=None):
-    from PIL import Image, ImageDraw
+def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=None):
+    from PIL import Image,ImageDraw
     image=backdrop().copy()
-    d=ImageDraw.Draw(image)
     i=max(n for n,beat in enumerate(beats) if beat["start"]<=t)
     beat=beats[i]
     age=t-beat["start"]
-    def text(x,y,value,size=34,color=WHITE,limit=850,mono=False,anchor="mm"):
-        d.text((x,y),value,font=fit(value,limit,size,mono),fill=color,anchor=anchor)
-    for k in range(3):
-        x=82+22*k
-        d.line((x,195,x+15,153),LIME if k==2 else CYAN,12)
-    text(172,175,brand.upper(),32,WHITE,492,anchor="lm")
-    text(908,175,"TECH   /   %02d"%(i+1),26,GREY,215,True,"rm")
-    for n in range(len(beats)):
-        width=824/len(beats)
-        x=84+n*width
-        d.rectangle((x,237,x+width-10,243),"#22374A")
-        f=1 if n<i else min(1,age/(beat["end"]-beat["start"])) if n==i else 0
-        if f:
-            d.rectangle((x,237,x+(width-10)*f,243),LIME if n==i else CYAN)
-    shift=round(22*math.exp(-9*age))-(56 if stage else 0)
-    text(504,343+shift,beat["kicker"].upper(),34,CYAN,810,True)
-    lines,face=heading(beat["label"])
-    for row,line in enumerate(lines):
-        y=451 if len(lines)==1 else 416+row*54
-        d.text((504,y+shift),line,font=face,anchor="mm",fill=WHITE if row==0 else LIME)
-    board=beat.get("explanation")
     length=beat["end"]-beat["start"]
-    reveal=min(2.6,.38*length)
-    fade=pulse_explain.ease((age-reveal)/.32) if board else 0
-    area=(0,470,1080,1294) if stage else (54,534,954,1234)
-    clean=image.crop(area) if 0<fade<1 else None
-    if fade<1 and stills and i in stills:
-        image.paste(stills[i],(92,575))
-        d.rectangle((92,575,916,1193),outline="#286077",width=3)
-        d.rectangle((92,575,331,619),fill="#0b2132")
-        text(211,597,"AI ILLUSTRATION",22,CYAN,220,True)
-        d.line((92,1193,92+824*age/(beat["end"]-beat["start"]),1193),LIME,5)
-    elif fade<1:
-        if not stage or not motion_layer(image,stage,beats,i,t,stills):
-            pulse_parts.draw(image,beat,age,detail)
-    if fade:
-        if clean is not None:
-            part=image.crop(area)
-            image.paste(clean,area)
-        pulse_explain.draw(image,board,(age-reveal)/(length-reveal),fit)
-        if clean is not None:
-            image.paste(Image.blend(part,image.crop(area),fade),area)
-    caption=next((g for g in reversed(captions) if g[0][0]<=t<g[-1][1]+.14),None)
+    u=min(1,age/max(.01,length))
+    visual=beat.get("visual")
+    insert=stills and i in stills and visual!="phrase" and age<min(1.7,.32*length)
+    if visual!="phrase" and not pulse_visuals.illustration(image,beat,pulse_visuals.progress(beat,u),fit):
+        subject(image,stage,beat,t,u,detail)
+    if insert:
+        art=backdrop().copy()
+        art.paste(stills[i],(92,575))
+        image=Image.blend(image,art,pulse_explain.ease((min(1.7,.32*length)-age)/.26))
+    # Dissolve only the outgoing artwork. Captions always follow the new speech.
+    if transition is not None:
+        if transition.get("next")==i and age<.22:
+            image=Image.blend(transition["image"],image,pulse_explain.ease(age/.22))
+        if length-age<1.1/FPS:
+            transition.update(image=image.copy(),next=i+1)
+    d=ImageDraw.Draw(image)
+    caption=next((g for g in reversed(captions) if g[0][0]<=t<g[-1][1]+.13),None)
+    if captions and t<captions[0][0][0]:
+        caption=captions[0]
     if caption:
-        index=max(j for j,w in enumerate(caption) if w[0]<=t)
-        tokens=[w[2] for w in caption]
-        phrase=" ".join(tokens)
-        takeaway=i==len(beats)-1 and caption is captions[-1]
-        kind=focus.impact(phrase,"payoff" if takeaway else "")
-        f=fit(phrase,828,62,kind)
-        highlight="#"+PULSE_INK[kind]
-        x=504-f.getlength(" ".join(tokens))/2
-        for j,token in enumerate(tokens):
-            d.text((x,1350 if stage else 1320),token,font=f,anchor="lm",fill=highlight if j==index else "#ffffff",stroke_width=4,stroke_fill="#050709")
-            x+=f.getlength(token+" ")
-    text(504,1484,"  /  ".join(beat["publishers"]),28,GREY,825,True)
+        hook=caption is captions[0]
+        big=hook or visual=="phrase"
+        phrase=" ".join(w[2] for w in caption)
+        lines,face=typeset(phrase,92 if big else 66)
+        center=350 if hook else 855 if big else 1380
+        center+=round(12*(1-pulse_explain.ease((t-caption[0][0])/.16)))
+        for row,line in enumerate(lines):
+            y=center+(row-(len(lines)-1)/2)*face.size*1.16
+            accent=big and row==len(lines)-1
+            d.text((504,y),line,font=face,anchor="mm",fill=pulse_visuals.GOLD if accent else WHITE,
+                   stroke_width=2,stroke_fill="#0b101b")
+    if i==len(beats)-1 and age>length-2.1:
+        d.text((504,302),brand,font=fit(brand,587,37),fill=CYAN,anchor="mm")
+    if insert:
+        d.text((504,1235),"AI illustration",font=font(25),fill=GREY,anchor="mm")
+    if i==len(beats)-1 and length-age<.48:
+        image=Image.blend(Image.new("RGB",image.size),image,pulse_explain.ease((length-age)/.48))
     return image
 
 
@@ -359,14 +366,14 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
     detail=settings.get("detail",True)
     for beat in beats:
         beat["explanation"]=pulse_explain.plan(beat) if beat["end"]-beat["start"]>=4 else None
-    pulse_motion.plan(beats)
     audio=folder/"voice.wav"
     with wave.open(str(audio),"wb") as wav:
         wav.setparams((1,2,RATE,0,"NONE","NONE"))
         wav.writeframes(pcm)
     log.stage("Aligning Pulse captions")
     words,sync=caption_sync.review(audio,words,0,duration,pulse=True,pull=os.getenv("AUTO_PULL","1")=="1")
-    log.stage("Animating Pulse",duration_s=round(duration,2),detail=detail,
+    visuals=pulse_visuals.direct(beats,words)
+    log.stage("Animating Pulse",duration_s=round(duration,2),detail=detail,visuals=visuals,
               subjects=[b["art"] for b in beats],
               diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
     output=folder/"pulse.mp4"
@@ -380,19 +387,20 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
             *codec,"-threads",str(min(8,resources.PROFILE.get("threads",2))),"-c:a","aac",
             "-ar","48000","-b:a","160k","-movflags","+faststart",str(output)]
         with pulse_gl.renderer(settings.get("cinematic",True),detail) as stage, subprocess.Popen(cmd,stdin=subprocess.PIPE) as proc:
+            transition={}
             frames=round(duration*FPS)
             for n in range(frames):
                 if n%FPS==0:
                     log.progress(54+42*n/frames,frame=n,frames=frames)
                 try:
-                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,stage)
+                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,stage,transition)
                 except Exception as exc:
                     if stage is None:
                         raise
                     log.event("Pulse 3D interrupted, switching to illustrations",level="warn",
                               frame=n,error=type(exc).__name__)
                     stage=None
-                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail)
+                    img=frame(beats,captions,n/FPS,settings["brand"],stills,detail,transition=transition)
                 if n==FPS:
                     img.save(folder/"cover.jpg",quality=92)
                 proc.stdin.write(img.tobytes())

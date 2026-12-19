@@ -14,7 +14,7 @@ from common import clean
 from pulse_video import ART
 from pulse_explain import ordered_steps, plan as explanation
 import pulse_parts
-import pulse_motion
+import pulse_visuals
 import telemetry as log
 
 FEEDS = {
@@ -501,11 +501,11 @@ def validate(plan,pair):
     if not 82<=total<=145:
         raise Skip(f"The script has {total} words. Aim for 110 to 125 words across six scenes.")
     pulse_parts.direct(plan["beats"])
-    pulse_motion.plan(plan["beats"])
+    pulse_visuals.direct(plan["beats"],[])
     return plan
 
 
-def repair_narration(model,plan,pair):
+def repair_narration(model,plan,pair,keep_opening=False):
     """Repair length without asking a small writer to regenerate the entire storyboard."""
     beats=plan["beats"]
     for attempt in range(2):
@@ -514,7 +514,9 @@ def repair_narration(model,plan,pair):
         if 95<=total<=145 and min(counts)>=6:
             break
         grow=total<95 or min(counts)<6
-        targets=[i for i,n in enumerate(counts) if (n<19 if grow else n>21)]
+        targets=[i for i,n in enumerate(counts) if (not keep_opening or i) and (n<19 if grow else n>21)]
+        if not targets:
+            break
         payload={}
         for i in targets:
             b=beats[i]
@@ -564,7 +566,10 @@ def write_story(model,pair,angle=""):
     choices=citation_choices(pair,options)
     output=storyboard_schema(choices)
     prompt="""Cover a single shared news event. Create a short title, one-sentence description and six scenes.
+Start with a short, concrete question or a surprising consequence in 4 to 11 words.
+Skip greetings, hype and generic headlines. Start the explanation in the next breath.
 Write for one listener. Write TWO sentences for each narration line, about ten words each.
+Walk through one easy example in the middle. End by answering the opening directly.
 Give each of the six scenes 18 to 22 spoken words. Count narration only. Vary the rhythm.
 Mix short sentences with longer explanations. Vary sentence openings and everyday verbs.
 Once a subject is clear, refer back with a pronoun, a natural synonym or a shorter description.
@@ -744,13 +749,121 @@ technical terms even when repeated. Keep each scene's step phrases in order. Kee
     return copy
 
 
-def editorial(model,sources):
+def opening(line):
+    """The first spoken sentence doubles as the cold open."""
+    return re.split(r"(?<=[?!.])\s+",line,1)[0]
+
+
+def develop(model,articles,draft,technical):
+    """Compete against a verified script without risking the day's only usable story."""
+    started=time.monotonic()
+    evidence={key:dict(line=b["line"],passage=b["quote"],publisher=articles[b["source"]-1]["name"])
+              for key,b in zip(SCENES,draft["beats"])}
+    rules="""The six cited passages are fixed. Every factual clause must be supported by its OWN passage.
+Keep caveats and attribution. Do not invent people, figures, results, danger, or advice.
+A hypothetical must clearly sound like an illustration. No security exploit instructions."""
+    if brief(articles):
+        rules+=f" Name {publisher(articles[0]['name'])} in the opening line. This is a first-party claim."
+    log.stage("Planning Pulse examples",model=model)
+    errors=(Skip,KeyError,ValueError,TypeError,AttributeError,OSError)
+    try:
+        ideas=ask(model,rules+"""
+Pitch three short, different first sentences to someone scrolling on their phone.
+Use a relatable question, a surprising contrast and a concrete consequence. Each should take
+one breath and be answerable from this story. No greetings or clickbait. Identify the point
+a beginner would struggle with. Give ONE everyday example we can show changing on screen,
+and explain where the analogy breaks down. Plan an ending that answers the first sentence.
+Where appropriate, use a demonstrable action like a queue backing up, tasks running side by
+side, a lock and key, a missing packet, a file in storage or finding a specific document.
+Stick to the actual subject. For industry news, show how one affected person's situation changes.""",
+            evidence,schema(question=STRING,contrast=STRING,consequence=STRING,
+                            sticking_point=STRING,example=STRING,limit=STRING,payoff=STRING))
+        ideas={k:clean(ideas[k],180) for k in ("question","contrast","consequence","sticking_point","example","limit","payoff")}
+    except errors as exc:
+        ideas={}
+        log.event("Pulse outline unavailable, using verified passages",reason=type(exc).__name__)
+    options=[draft]
+    lines=lambda plan:[b["line"] for b in plan["beats"]]
+    approaches=(("question","Follow one familiar object through the change. Show what happens to it."),
+                ("contrast","Walk through the old way and the new way using the same concrete task."),
+                ("consequence","Start in the middle of a real use case. Explain the cause, then resolve it."))
+    report=dict(attempts=0,accepted=0,selected="original")
+    names=["original"]
+    feedback=""
+    for style,angle in approaches:
+        report["attempts"]+=1
+        log.stage("Rewriting Pulse explainer",approach=style,attempt=report["attempts"])
+        try:
+            result=ask(model,rules+"""
+Rewrite this as one spoken story for a curious beginner. """+angle+"""
+Treat editorial ideas as suggestions, never evidence. Use the proposed hook only if supported.
+Start with a complete sentence of 4–11 words. Hook the viewer before naming the topic.
+No 'did you know', 'imagine a world', hype, intro, or generic news summary.
+Name what just changed. Use plain words before introducing technical terms.
+In the middle, walk through one specific example the viewer can picture, one action per beat.
+Use the cited evidence to test the example. Explain a limit. Answer the opening in the final line.
+Each beat must add something. Write 16–21 words per beat, about 110 total, two short sentences
+where natural. Max 205 characters per beat. Do not mention the script, scenes or passages.""",
+                dict(scenes=evidence,ideas=ideas,approach=style,previous_feedback=feedback),
+                schema(**dict.fromkeys(SCENES,STRING)))
+            beats=[dict(b,line=clean(result[key],206)) for key,b in zip(SCENES,draft["beats"])]
+            revised=dict(draft,beats=beats)
+            repair_narration(model,revised,articles,keep_opening=True)
+            validate(revised,articles)
+            hook=opening(beats[0]["line"])
+            if not 3<=len(hook.split())<=13 or re.match(
+                    r"(?i)^(did you know|welcome|in today.s|imagine a world|breaking news|hey everyone)\b",hook):
+                raise Skip("Use a short opening sentence about this specific story.")
+            if any(lines(revised)==lines(other) for other in options):
+                raise Skip("Try a different example and opening.")
+            # Keep each source and quote fixed. The final script and diagram cues get a fresh audit.
+            audit(model,review_material(articles),revised,technical)
+            verdict=ask(model,"""Listen as a beginner. Does the first sentence make you want an answer?
+Can you picture a concrete example developing across the middle? Is technical language explained
+in everyday words? Does the ending answer the opening? Mark a test false if unsure.""",
+                [dict(speech=b["line"],visual=b["visual"]) for b in revised["beats"]],
+                schema(**dict.fromkeys(("hook","visible_example","plain_language","payoff"),{"type":"boolean"})))
+            missing=[name for name in ("hook","visible_example","plain_language","payoff") if verdict.get(name) is not True]
+            if missing:
+                raise Skip("Improve "+", ".join(missing).replace("_"," ")+".")
+            names.append(style)
+            options.append(revised)
+            report["accepted"]+=1
+            feedback=""
+        except errors as exc:
+            feedback=str(exc) if isinstance(exc,Skip) else "Keep the structure and return all six lines."
+            log.event("Pulse rewrite set aside",approach=style,reason=feedback)
+    choice=1 if len(options)>1 else 0
+    if len(options)>1:
+        log.stage("Choosing Pulse opening",versions=len(options))
+        try:
+            vote=ask(model,"""Choose the most compelling spoken explainer. Prefer a concrete first
+sentence, a single easy example, new information in each beat, then an answer to the opening.
+Penalize jargon, repetition and vague hype. Choose the original only if it does this better.""",
+                [dict(id=i,lines=lines(x)) for i,x in enumerate(options)],
+                schema(choice=dict(type="integer",enum=list(range(len(options))))))
+            if type(vote.get("choice"))==int and 0<=vote["choice"]<len(options):
+                choice=vote["choice"]
+        except errors:
+            pass
+    report.update(selected=names[choice],seconds=round(time.monotonic()-started,2))
+    winner=options[choice]
+    winner["editing"]=report
+    log.event("Pulse explainer selected",**report)
+    return winner
+
+
+def editorial(model,sources,concise=False):
     # Bound total evidence so the writer and critic see the same material.
     articles=[]
     for source in sources:
         excerpt=passage(source["text"],5600//len(sources))
         lead="" if source["text"].startswith(excerpt) else source["text"][:400]
         articles.append(dict(source,text=excerpt,lead=lead))
+    if concise:
+        # Keep the more permissive seed on retries, then spend the same effort on the final edit.
+        seed=write_story(model,articles)
+        return develop(model,articles,seed,False)
     drafts=[]
     rejected=[]
     angles=("Lead with the engineering bottleneck.", "Explain how the design differs from the earlier approach.",
@@ -790,7 +903,8 @@ def editorial(model,sources):
         if type(choice)!=int or not 1<=choice<=len(drafts):
             raise Skip("The editor could not choose a reviewed script.")
     log.event("Pulse script selected",drafts=len(drafts),choice=choice,publishers=len(articles))
-    return polish(model,articles,drafts[choice-1])
+    reviewed=polish(model,articles,drafts[choice-1])
+    return develop(model,articles,reviewed,coverage(articles[0])=="engineering" and not brief(articles))
 
 
 def source_pairs(group):
@@ -864,7 +978,7 @@ def research(settings,history):
                         check_event(model,pair)
                         drafts_attempted+=1
                         log.stage("Writing and checking Pulse",model=model,**context)
-                        draft=editorial(model,pair) if quality and not concise else write_story(model,pair)
+                        draft=editorial(model,pair,concise=concise) if quality else write_story(model,pair)
                         return draft,list(pair)
                     except EventMismatch as exc:
                         reason=str(exc)
@@ -883,7 +997,7 @@ def research(settings,history):
                 enrich(single,quality)
                 log.stage("Writing and checking Pulse",model=model,**context)
                 log.event("Trying an attributed official brief",**context)
-                draft=editorial(model,single) if quality and not retry else write_story(model,single)
+                draft=editorial(model,single,concise=bool(retry)) if quality else write_story(model,single)
                 return draft,single
             except (Skip,json.JSONDecodeError) as exc:
                 reason=str(exc) if isinstance(exc,Skip) else "The writer returned invalid review data."

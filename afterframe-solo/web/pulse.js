@@ -39,11 +39,11 @@ function drawPulse(){
      '<small>With daily scheduling on, retry after 5, 15 and 30 minutes, then hourly. A saved draft stops the search for the day.</small>'+
      field('briefs','Allow a single official source if paired coverage fails',c.briefs,'check')+
      '<small>Eligible announcements, research and advisories are labeled for review. Disputed claims still require two publishers.</small>'+
-     field('quality','Quality mode · up to 4 hours',c.quality,'check')+
-     '<small>Check the evidence, edit repetitive phrasing and review five takes per scene. Recheck acronyms at playback speed.</small>'+
+     field('quality','Quality mode · extended script and voice review',c.quality,'check')+
+     '<small>Try three openings and plain-language examples, check each rewrite against its sources and review five readings per scene. The four-hour limit includes retries within this attempt.</small>'+
      pair(field('model','Local writer',c.model,{auto:'Automatic','qwen2.5:3b':'Qwen 2.5 · 3B','qwen2.5:7b':'Qwen 2.5 · 7B'}),
           field('pace','Speech speed (%)',c.pace,'number','min="90" max="120" required'))+
-     pair(field('voice','Narrator · US English',c.voice,p.voices),field('brand','On-screen name',c.brand,'text','required maxlength="24"'))+
+     pair(field('voice','Narrator · US English',c.voice,p.voices),field('brand','Closing credit',c.brand,'text','required maxlength="24"'))+
      '<div class="field"><span id="voiceLabel">Voice preview</span>'+
      '<audio controls preload="none" id="voicePreview" aria-labelledby="voiceLabel"></audio></div>'+
      field('cinematic','3D animation · moving parts and camera transitions',c.cinematic,'check')+
@@ -99,6 +99,7 @@ function drawPulse(){
    (s.sources?.length===1?pill('Single official source · review attribution','wait'):'')+
    (['Skipped','Failed'].includes(s.stage)?link('logs?job=Pulse','View Pulse activity'):'')+
    (running&&job.online&&job.percent!=null?meter(job):s.stage==='Ready'?meter({stage:'Ready',percent:100}):'')+
+   (running&&job.approach?'<small>Rewrite '+Number(job.attempt)+' of 3 · '+esc(job.approach)+'</small>':'')+
    (running&&job.take?'<small>Scene '+Number(job.scene)+' of 6 · Take '+Number(job.take)+' of '+Number(job.takes)+'</small>':'')+
    '<div class="between">'+pill(s.model||'Local AI',s.stage==='Failed'?'bad':'good')+
    '<button class="primary" id="runPulse" '+(canRun?'':'disabled')+'>'+(p.done?'Created today':busy?'In queue':['Skipped','Failed'].includes(s.stage)?'Retry Pulse':'Create today’s draft')+'</button></div>'+
@@ -109,7 +110,10 @@ function drawPulse(){
    catch(err){notice($('runMessage'),err.message,true)}
  };
  const recent=allClips().filter(({j})=>j.kind==='news');
- const html='<p>Check each claim and its source before approving an upload. Check the highlighted words against the narration.</p>'+
+ const html='<p>Check the opening, the illustrated example and each claim against the sources before approving an upload.</p>'+
+   (s.editing?'<small>'+Number(s.editing.accepted)+' of '+Number(s.editing.attempts)+' rewrites passed review · '+
+      (s.editing.selected==='original'?'Kept the original script':'Selected the '+esc(s.editing.selected)+' opening')+'</small>':'')+
+   (s.visuals?.length?'<small>Scene order · '+s.visuals.map(esc).join(' → ')+'</small>':'')+
    (s.check?.length?'<p>Double-check speech in scene '+esc(s.check.join(', '))+'. Whisper heard differences in the selected take.</p>':'')+
    syncInfo(s.timings?.sync)+
    (s.timings?'<small>'+Object.entries(s.timings).filter(([,v])=>typeof v==='number').map(([k,v])=>esc(k)+' '+secondsLabel(v)).join(' · ')+'</small>':'')+
