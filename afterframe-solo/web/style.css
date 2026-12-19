@@ -385,3 +385,17 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
  .stat .between{gap:5px}
  .channelArt{width:36px;height:36px;border-radius:10px}
 }
+.pickBar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:var(--gap)}
+.pickBar small{color:var(--sub)}
+.pickBar.active{position:sticky;top:calc(var(--top) + 8px);z-index:3;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.clip.pick .cover{outline:2px solid transparent;outline-offset:2px;transition:outline-color .12s}
+.clip.picked .cover{outline-color:var(--rose)}
+.clip.pick[disabled]{opacity:.45}
+.tick{position:absolute;top:7px;left:7px;z-index:1;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;border:2px solid #fff;background:#0007;color:#fff}
+.clip.picked .tick{background:var(--rose);border-color:var(--rose)}
+.reasons{border:0;padding:0;margin:15px 0 0;display:flex;flex-wrap:wrap;gap:8px}
+.reasons legend{padding:0;margin-bottom:8px;color:var(--sub);font-size:13px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid var(--line);border-radius:999px;cursor:pointer;font-size:13px}
+.chip:has(input:checked){border-color:var(--rose);color:var(--rose)}
+.chip input{margin:0;width:auto;flex:none}
+.reasons .chip{white-space:nowrap;margin:0}

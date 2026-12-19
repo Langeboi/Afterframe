@@ -56,7 +56,7 @@ function versionBlock(j){
  const cuts=j.clips.map(c=>'<div class="cutRow"><button class="cutOpen" data-clip="'+j.key+':'+c.index+'">'+
    (c.poster?'<img loading="lazy" src="/preview/'+j.key+'/'+c.index+'" alt="">':'<i>'+icon('play',17)+'</i>')+
    '<span><b>'+esc(c.title.split(' | ')[0])+'</b><small>Short '+c.index+' · '+Math.round(c.seconds)+'s · '+esc(c.status)+'</small></span></button>'+
-   redoButton(j,c)+'</div>').join('');
+   redoButton(j,c)+(c.status!=='Check Studio'?'<button class="icon" aria-label="Delete Short" title="Delete Short" data-trash="'+j.key+'/'+c.index+'">'+icon('trash',17)+'</button>':'')+'</div>').join('');
  return '<section class="version"><div class="between"><strong>'+esc(versionName(j))+'</strong>'+status(j)+'</div>'+
    (j.reason?'<p class="bad">'+esc(j.reason)+'</p>':'')+
    (j.redo?.clip?'<button class="link" data-episode="'+j.key+'">Job details '+icon('arrow',14)+'</button>':'')+

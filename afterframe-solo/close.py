@@ -105,6 +105,91 @@ def framing(groups, ratio):
     return together
 
 
+HOLD = 8     # Samples (1.6 s) a speaker must hold before the frame follows them.
+PAN = .6     # Seconds for an eased move between two speakers in the same shot.
+
+
+def settled(x):
+    """A span's x is a centre, or (from, to, seconds) for an eased move."""
+    return x[1] if isinstance(x, (tuple, list)) else x
+
+
+def talker(group):
+    """Return the side whose mouth clearly moves more, or None for a reaction."""
+    if len(group) != 2:
+        return None
+    a, b = (min(f.mouth_motion, 20) for f in group)
+    return 0 if a > 6 and a > 2*b else 1 if b > 6 and b > 2*a else None
+
+
+def turns(samples, ratio):
+    """Split a two-person shot into speaker turns, as an editor cuts between singles.
+
+    Returns [(first_sample, last_sample, choice)] or None when the shot is not a clear
+    two-hander or nobody holds the floor long enough."""
+    groups = [g for _,g in samples]
+    pairs = [g for g in groups if len(g)==2]
+    if (len(pairs) < max(HOLD, len(groups)*.8) or any(len(g)>2 for g in groups)
+            or not all(f.width >= .075 for g in pairs for f in g)):
+        return None
+    together = fit([f for g in pairs for f in g], ratio)
+    if together and together[0] == 1200:
+        return None  # Both already fit a close crop.
+    labels = [talker(g) for g in groups]
+    # Majority over a one-second window ignores single-sample flicker.
+    votes = []
+    for i in range(len(labels)):
+        near = [x for x in labels[max(0,i-2):i+3] if x is not None]
+        side = max((0,1), key=near.count) if near else None
+        votes.append(side if side is not None and near.count(side) >= 3 else None)
+    runs = []
+    for i, side in enumerate(votes):
+        if runs and runs[-1][2] == side:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i, side])
+    # Short runs join the run before them so the frame never chases a quick reply.
+    merged = []
+    for run in runs:
+        if merged and (run[1]-run[0]+1 < HOLD or merged[-1][2] == run[2]):
+            merged[-1][1] = run[1]
+        else:
+            merged.append(run)
+    if merged and merged[0][1]-merged[0][0]+1 < HOLD and len(merged) > 1:
+        merged[1][0] = merged[0][0]
+        merged.pop(0)
+    if sum(side is not None for _,_,side in merged) < 1 or len(merged) < 2:
+        return None
+    result = []
+    for first, last, side in merged:
+        part = [g for g in groups[first:last+1] if len(g)==2]
+        faces = [g[side] for g in part] if side is not None else [f for g in part for f in g]
+        choice = fit(faces, ratio) if faces else None
+        if side is not None and (not choice or choice[0] != 1200):
+            choice = fit([f for g in part for f in g], ratio)
+        result.append((first, last, choice))
+    return result
+
+
+def follow(samples, stop, ratio):
+    """Spans (start_s, end_s, height, x) for each turn, easing x between singles."""
+    runs = turns(samples, ratio)
+    if not runs:
+        return None
+    spans = []
+    for k, (first, last, choice) in enumerate(runs):
+        start = samples[first][0]
+        end = samples[runs[k+1][0]][0] if k+1 < len(runs) else stop
+        if not choice:
+            spans.append(None)
+            continue
+        height, x = choice
+        if spans and spans[-1] and spans[-1][2] == height and abs(settled(spans[-1][3])-x) > .01:
+            x = (settled(spans[-1][3]), x, round(min(PAN, (end-start)/FPS*.4), 3))
+        spans.append((start/FPS, end/FPS, height, x))
+    return [s for s in spans if s]
+
+
 def sections(samples, end):
     """Follow a sustained focus change once, ignoring isolated detection jumps."""
     for i in range(3, len(samples)-2):
@@ -169,6 +254,11 @@ def analyze(source, clip, ratio):
         for part, stop in sections(samples, end):
             start = part[0][0]
             if stop-start < 10:
+                continue
+            followed = follow(part, stop, ratio)
+            if followed:
+                for a, b, height, x in followed:
+                    (tight if height == 1200 else medium).append((a, b, x))
                 continue
             choice = framing([g for _,g in part], ratio)
             if choice:

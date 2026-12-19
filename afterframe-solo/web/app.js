@@ -18,7 +18,9 @@ const paths={
  youtube:'M2 12Q2 5 5 5H19Q22 5 22 12T19 19H5Q2 19 2 12Z M10 9l5 3-5 3z',
  search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0M16 16l5 5',
  folder:'M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z',
- refresh:'M20 5v6h-6 M4 19v-6h6 M20 11a8 8 0 0 0-15-3M4 13a8 8 0 0 0 15 3'
+ refresh:'M20 5v6h-6 M4 19v-6h6 M20 11a8 8 0 0 0-15-3M4 13a8 8 0 0 0 15 3',
+ trash:'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
+ check:'M5 12l5 5 9-10'
 };
 function icon(name,size=18){
  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
@@ -70,8 +72,18 @@ function host(key){
 function allClips(){
  return state.jobs.flatMap(j=>j.clips.map(c=>({j,c})));
 }
+// Library selection for deleting several Shorts at once. null when not selecting.
+let picking=null;
+const deletable=c=>c.status!=='Check Studio';
 function card({j,c}){
  const art=c.poster?'<img loading="lazy" src="/preview/'+j.key+'/'+c.index+'" alt="">':poster(j);
+ const id=j.key+'/'+c.index;
+ if(picking&&page==='shorts'){
+    const on=picking.has(id);
+    return '<button class="clip pick'+(on?' picked':'')+'" data-pick="'+id+'" aria-pressed="'+on+'" '+(deletable(c)?'':'disabled title="Check YouTube Studio first"')+'><div class="cover">'+art+
+    '<span class="tick">'+(on?icon('check',18):'')+'</span><span class="duration">'+Math.floor(c.seconds/60)+':'+String(Math.floor(c.seconds%60)).padStart(2,'0')+'</span></div>'+
+    '<div class="caption"><b>'+esc(c.title.split(' | ')[0])+'</b><small>'+esc(nameOf(j))+'</small>'+pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait')+'</div></button>';
+ }
  return '<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="cover">'+art+
  '<span class="play">'+icon('play',22)+'</span><span class="duration">'+Math.floor(c.seconds/60)+':'+String(Math.floor(c.seconds%60)).padStart(2,'0')+'</span></div>'+
  '<div class="caption"><b>'+esc(c.title.split(' | ')[0])+'</b><small>'+esc(nameOf(j))+'</small>'+clipTime(c)+
@@ -82,12 +94,32 @@ function shelf(){
  if(!recent.length)return '';
  return '<section class="shelf">'+head('Latest shorts',link('shorts','Open library'))+'<div class="cards">'+recent.map(card).join('')+'</div></section>';
 }
+function shown(){
+ return state.jobs.filter(typeMatch).map(j=>({j,items:j.clips.filter(c=>(!$('visibility').value||$('visibility').value===c.status)&&matching([j.source,j.label,j.key,c]))}));
+}
+function learning(){
+ const t=state.settings.taste;
+ if(!t||!(t.counts.kept+t.counts.deleted))return '<small>Delete reasons and manual uploads teach the scene picker what you like.</small>';
+ const base=state.settings.processing.score;
+ return '<small>Learning from '+t.counts.kept+' uploaded and '+t.counts.deleted+' deleted Shorts'+
+   (t.score!==base?' · minimum score '+base+' → '+t.score:'')+'</small>';
+}
+function pickBar(){
+ if(!picking)return '<div class="pickBar"><button data-pick-mode="1">'+icon('check',16)+'Select Shorts</button>'+learning()+'</div>';
+ const n=picking.size;
+ return '<div class="pickBar active"><b>'+n+' selected</b><button data-pick-all="1">Select all shown</button>'+
+   (n?'<button data-pick-none="1">Clear</button>':'')+
+   '<button class="danger" data-pick-delete="1" '+(n?'':'disabled')+'>'+icon('trash',16)+'Delete '+(n||'')+'</button><button data-pick-mode="1">Done</button></div>';
+}
 function library(){
- const groups=state.jobs.filter(typeMatch).map(j=>{
-    const items=j.clips.filter(c=>(!$('visibility').value||$('visibility').value===c.status)&&matching([j.source,j.label,j.key,c]));
-    return items.length?'<section>'+head(nameOf(j),'<small>'+esc(versionName(j))+' · '+items.length+' Shorts</small>')+'<div class="cards">'+items.map(c=>card({j,c})).join('')+'</div></section>':'';
+ const groups=shown().map(({j,items})=>{
+    const ids=items.filter(deletable).map(c=>j.key+'/'+c.index);
+    const all=picking&&ids.length&&ids.every(id=>picking.has(id));
+    const extra='<small>'+esc(versionName(j))+' · '+items.length+' Shorts</small>'+
+      (picking&&ids.length?'<button class="link" data-pick-group="'+ids.join(' ')+'">'+(all?'Unselect':'Select')+' episode</button>':'');
+    return items.length?'<section>'+head(nameOf(j),extra)+'<div class="cards">'+items.map(c=>card({j,c})).join('')+'</div></section>':'';
  }).join('');
- return '<div class="library">'+(groups||empty('shorts','No matching shorts','Rendered clips appear here after verification.'))+'</div>';
+ return pickBar()+'<div class="library">'+(groups||empty('shorts','No matching shorts','Rendered clips appear here after verification.'))+'</div>';
 }
 function player(key,n){
  const j=state.jobs.find(j=>j.key===key),i=j?.clips.findIndex(c=>c.index===n);
@@ -359,6 +391,7 @@ function route(){
  $('content')._body=null;
  $('content').replaceChildren();
  page=Object.hasOwn(pages,view)?view:'overview';
+ picking=null;
  const id=new URLSearchParams(query).get('series');
  folderId=page==='queue'&&/^[a-f0-9]{20}$/.test(id)?id:'';
  selectedSource=new URLSearchParams(query).get('source')||'';
@@ -434,6 +467,20 @@ document.addEventListener('click',async ev=>{
     return;
  }
  if(d.redo){confirmRedo(b);return}
+ if(d.pickMode){picking=picking?null:new Set();draw();return}
+ if(d.pick){picking.has(d.pick)?picking.delete(d.pick):picking.add(d.pick);draw();return}
+ if(d.pickGroup){
+    const ids=d.pickGroup.split(' '),all=ids.every(id=>picking.has(id));
+    for(const id of ids)all?picking.delete(id):picking.add(id);
+    draw();return;
+ }
+ if(d.pickAll){
+    for(const {j,items} of shown())for(const c of items.filter(deletable))picking.add(j.key+'/'+c.index);
+    draw();return;
+ }
+ if(d.pickNone){picking.clear();draw();return}
+ if(d.pickDelete){deleteShorts([...picking],()=>{picking=null;draw()});return}
+ if(d.trash){deleteShorts([d.trash]);return}
  if(d.source){selectedSource=d.source;draw();return}
  if(d.folder!==undefined){
     location.hash='queue'+(d.folder?'?series='+d.folder:'');
@@ -520,6 +567,12 @@ $('find').onclick=palette;
 $('errors').innerHTML=icon('bell',20);
 $('errors').onclick=()=>{location.hash='logs?errors=1';route()};
 document.addEventListener('keydown',e=>{
+ // Delete key in the Short player opens the delete dialog.
+ if(e.key==='Delete'&&$('modal').open&&$('deleteLocal')&&!$('deleteLocal').disabled&&!e.target.matches('input,select,textarea')){
+   e.preventDefault();
+   $('deleteLocal').click();
+   return;
+ }
  if(e.key==='/'&&!$('modal').open&&!e.target.matches('input,select,textarea')){
    e.preventDefault();
    palette();

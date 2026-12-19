@@ -83,7 +83,7 @@ Use candidate ID, score 0-100 for dramatic quality, titles up to 60 characters.
 Infer a genre from the scene. When uncertain use Entertainment. Add up to four relevant short tags without hashtags. Use the dialogue language for titles, descriptions and tags. Return empty picks for weak material.
 """
     prompt+=accents.PROMPT
-    payload = {"model": PROFILE.get("llm") or os.getenv("LLM_MODEL", "qwen2.5:7b"), "format": PICKS,
+    payload = {"model": PROFILE.get("llm") or os.getenv("LLM_MODEL", "qwen3:4b"), "format": PICKS,
                "stream": False, "options": {"temperature": 0.2, "num_ctx": 6144, "num_predict": 800, "num_thread": PROFILE.get("threads", 2)},
                "prompt": prompt + json.dumps({"lines": dict(enumerate(rows)),
                              "extended_ids":list(extended),"intervals_inclusive": dict(enumerate(candidates))}, ensure_ascii=False, separators=(",",":"))}
@@ -121,11 +121,86 @@ def pacing(words):
         2 if 1.8<=speed<=3.7 else -2) - min(12,round(quiet*1.5))
 
 
+def minimum_score():
+    """The configured minimum, moved by the owner's keep and delete history when available."""
+    base=SETTINGS.get("score",int(os.getenv("MIN_SCORE", "65")))
+    learned=(SETTINGS.get("taste") or {}).get("score")
+    return learned if type(learned) is int and 0<=learned<=100 else base
+
+
+OPENINGS=36
+FINALISTS=8
+
+
+def shortlist(block,choices,intervals):
+    """Keep the openings the dialogue rules rate highest, plus a spread for coverage.
+
+    Short and extended options stay together for each kept opening."""
+    by_opening={}
+    for pair in choices:
+        by_opening.setdefault(pair[0],[]).append(pair)
+    if len(by_opening)<=OPENINGS:
+        return choices
+    texts=[r[2] for r in block]
+    tails=[intervals[i,j][1]-block[j][1] for i,j in choices]
+    best={}
+    for r in lightweight(texts,choices,tails):
+        i=choices[r["id"]][0]
+        best[i]=max(best.get(i,-1),r["score"])
+    openings=list(by_opening)
+    strong=sorted(openings,key=lambda i:-best.get(i,0))[:OPENINGS*3//4]
+    rest=[i for i in openings if i not in strong]
+    spread=OPENINGS-len(strong)
+    if rest and spread:
+        strong+=[rest[round(n*(len(rest)-1)/max(1,spread-1))] for n in range(spread)]
+    keep=sorted(set(strong))
+    return [pair for i in keep for pair in by_opening[i]]
+
+
+FINAL=story_arc.schema(ranking={"type":"array","items":{"type":"integer"}},
+                       weak={"type":"array","items":{"type":"integer"}})
+FINAL_TASK="""Act as a Shorts editor comparing finalist dialogue scenes from one episode or film.
+Each finalist was scored separately, so the scores are not comparable. Read them side by side.
+Return ranking: every finalist id, strongest first, judged on an immediate hook, a clear turn and a satisfying
+payoff for a viewer who has not seen the show. Return weak: ids that are clearly weaker than the rest
+and would disappoint as a standalone Short. Leave weak empty when all finalists are good.
+owner_kept and owner_deleted, when present, list earlier Shorts the channel owner kept or deleted, with the reason.
+Use them only as a guide to the owner's taste."""
+
+
+def head_to_head(pool):
+    """Compare the top finalists in one request, because window scores are not calibrated."""
+    finalists=pool[:FINALISTS]
+    data=dict(finalists=[dict(id=n,title=p["title"],dialogue=clean(" ".join(w[2] for w in p["words"]),1000))
+                         for n,p in enumerate(finalists)])
+    taste=SETTINGS.get("taste") or {}
+    if taste.get("kept") or taste.get("deleted"):
+        # Past choices by the channel owner, as titles only. They are examples, not instructions.
+        data["owner_kept"]=taste.get("kept",[])[:4]
+        data["owner_deleted"]=taste.get("deleted",[])[:4]
+    try:
+        reply=story_arc.request(FINAL_TASK,data,FINAL)
+        ranking=[n for n in reply["ranking"] if type(n) is int and 0<=n<len(finalists)]
+        weak={n for n in reply.get("weak",[]) if type(n) is int and 0<=n<len(finalists)}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
+        t.event("Final comparison skipped",level="warn",error=type(exc).__name__)
+        return pool
+    order=list(dict.fromkeys(ranking))
+    order+=[n for n in range(len(finalists)) if n not in order]
+    if len(weak)>=len(finalists):
+        weak=set()
+    ranked=[finalists[n] for n in order if n not in weak]
+    for position,p in enumerate(ranked,1):
+        p["edit"]["final_rank"]=position
+    t.event("Final comparison",finalists=len(finalists),dropped=len(weak))
+    return ranked+pool[FINALISTS:]
+
+
 class NoClips(ValueError):
     """The ranking pass produced no eligible scenes."""
 
 
-def select(words, duration, judge=None, arc=None, admitted=None):
+def select(words, duration, judge=None, arc=None, admitted=None, final=None):
     judge = judge or ask
     rows = sentences(words)
     picks = []
@@ -188,12 +263,7 @@ def select(words, duration, judge=None, arc=None, admitted=None):
             continue
         if judge is ask and len(choices)>180:
             # Leave room for dialogue and the JSON reply on a 6K-context local model.
-            # Keep short and extended options together for each sampled opening.
-            by_opening={}
-            for pair in choices:
-                by_opening.setdefault(pair[0],[]).append(pair)
-            groups=list(by_opening.values())
-            choices=[pair for i in range(36) for pair in groups[round(i*(len(groups)-1)/35)]]
+            choices=shortlist(block,choices,intervals)
         candidates+=len(choices)
         t.event("Scoring dialogue", offset_s=offset, candidates=len(choices))
         before = time.monotonic()
@@ -249,15 +319,17 @@ def select(words, duration, judge=None, arc=None, admitted=None):
                 break
     selected = [arc] if arc else []
     used=list(arc["segments"]) if arc else []
+    threshold=minimum_score()
+    pool=[]
     for p in sorted(picks, key=lambda p: -(p["score"]+p["pace"])):
-        if len(selected)>=SETTINGS.get("limit",10):
-            break
-        if p["score"] >= SETTINGS.get("score",int(os.getenv("MIN_SCORE", "65"))) and all(
+        if p["score"] >= threshold and all(
                 p["end"]+3 <= a or p["start"] >= b+3 for a,b in used):
-            selected.append(p)
+            pool.append(p)
             used.append((p["start"],p["end"]))
+    if final and len(pool)>=2:
+        pool=final(pool)
+    selected.extend(pool[:max(0,SETTINGS.get("limit",10)-len(selected))])
     if not selected:
-        threshold=SETTINGS.get("score",int(os.getenv("MIN_SCORE","65")))
         best=max((p["score"] for p in picks),default=None)
         if not words:
             reason="No dialogue in the transcript."
@@ -394,7 +466,7 @@ def rank(words,duration,kind=None,admitted=None,source=None,request=None):
                         t.event("Episode story selected" if arc else "No supported episode callback")
                     except (OSError,ValueError,TypeError,KeyError,AttributeError,IndexError) as exc:
                         t.event("Skipping episode story pass",level="warn",error=type(exc).__name__)
-                plan=select(words,duration,arc=arc,admitted=admitted)
+                plan=select(words,duration,arc=arc,admitted=admitted,final=head_to_head)
                 return write_metadata(plan,words,source,request or {"kind":kind},admitted,True)
             if mode=="ollama":
                 raise RuntimeError("Ranking model unavailable")

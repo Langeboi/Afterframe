@@ -107,7 +107,7 @@ class Setup(unittest.TestCase):
         for name in ("controller","dashboard"):
             s=services[name]
             self.assertEqual(s["user"],"568:568")
-            self.assertEqual(s["environment"]["LLM_MODEL"],"qwen2.5:3b")
+            self.assertEqual(s["environment"]["LLM_MODEL"],"qwen3:4b")
             mounts={v["target"]:v for v in s["volumes"]}
             for target in ("/library/shows","/library/movies"):
                 self.assertTrue(mounts[target]["read_only"])
