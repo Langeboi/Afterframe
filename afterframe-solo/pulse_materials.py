@@ -24,3 +24,9 @@ def mix(a,b,u):
 def part(p,name):
     """Mark the same assembly in two shots when recording a transition."""
     return p.group(name) if hasattr(p,"group") else p
+
+
+# Metalness and roughness for the renderer. Colours not listed here render as
+# matte painted plastic. A six-value colour sets its own finish.
+FINISH={METAL:(.85,.4),SILVER:(.85,.3),COPPER:(.8,.34),GOLD:(.85,.32),GUN:(.5,.44),
+        PCB:(0.,.34),DIE:(0.,.2),TEAL:(0.,.38),INK:(0.,.46),BODY:(0.,.5)}
