@@ -8,8 +8,11 @@ from pulse_materials import (AQUA, BODY, COPPER, DIE, GOLD, GUN, HOT, INK, LIME,
 from pulse_hardware import (battery, camera, card, chip, clock, disk, laptop, modules,  # noqa: F401
                             phone, rack, screw, sound, traffic, warehouse, workers)
 from pulse_attention import accumulate, draw_math, flow, pairs
+import pulse_rigs
 
 
+ROBOT=re.compile(r"\b(?:robots?|robotic\w*|robot arms?|humanoids?|pick[ -]and[ -]place|"
+                 r"automated (?:factory|factories|assembly|warehouses?))\b",re.I)
 ATTENTION=re.compile(r"\b(?:flash[ -]?attention|full attention|dense attention|self[ -]attention|attention scores)\b",re.I)
 
 
@@ -26,6 +29,8 @@ def shot(beat,attention=False):
                 return "tiles"
         if "scores" in line and "memory" in line and "writ" in line and "read" in line:
             return "roundtrip"
+    if ROBOT.search(line):
+        return "robot"
     if re.search(r"\b(warehouse|storage shelves|shelves)\b",line):
         if re.search(r"\b(travel|traffic|trips|transfer|back and forth)\b",line):
             return "traffic"
@@ -86,6 +91,8 @@ def reference(kind,t,u):
     if kind=="gpu":
         z=1.21+2.94*.52*sin(pi*u)**2
         return "Graphics card",(-1.746,0,z+.55)
+    if kind=="robot":
+        return "Gripper",pulse_rigs.gripper(t,u)
     return {
         "network":("Ethernet port",(-1.1685,-1.63,.02)),
         "battery":("Battery pack",(0,-1.49,.14)),
@@ -164,7 +171,7 @@ def annotate(image,stage,kind,t,u,fit):
     image.paste(overlay,(0,0),overlay)
 
 
-SCENES={"warehouse":warehouse,"traffic":traffic}
+SCENES={"warehouse":warehouse,"traffic":traffic,"robot":pulse_rigs.robot}
 
 
 SCENES.update(chip=chip, workers=workers, memory=modules, ssd=lambda *a:modules(*a,ssd=True),

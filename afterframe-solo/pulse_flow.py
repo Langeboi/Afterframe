@@ -81,8 +81,8 @@ class Pose:
 
     def group(self,name):
         rows=self.parts.setdefault(name,[])
-        def emit(mesh,pos,size,color,spin=0,tilt=0):
-            rows.append((mesh,pos,size,color,spin,tilt))
+        def emit(mesh,pos,size,color,spin=0,tilt=0,turn=(0,0,0,1)):
+            rows.append((mesh,pos,size,color,spin,tilt,turn))
         return emit
 
     def __call__(self,*args):
@@ -100,11 +100,20 @@ def turn(a,b,q):
     return a+((b-a+pi)%tau-pi)*q
 
 
+def orientation(a,b,q):
+    """Normalized blend of two quaternions along the shorter arc."""
+    if sum(x*y for x,y in zip(a,b))<0:
+        b=tuple(-v for v in b)
+    v=vector(a,b,q)
+    n=sum(x*x for x in v)**.5 or 1
+    return tuple(x/n for x in v)
+
+
 def move(stage,a,b,q,lift):
-    mesh,pos,size,color,spin,tilt=a
+    mesh,pos,size,color,spin,tilt,quat=a
     x,y,z=vector(pos,b[1],q)
     stage.put(mesh,(x,y,z+lift),vector(size,b[2],q),vector(color,b[3],q),
-              turn(spin,b[4],q),turn(tilt,b[5],q))
+              turn(spin,b[4],q),turn(tilt,b[5],q),orientation(quat,b[6],q))
 
 
 def withdraw(stage,rows,q,raise_up):
@@ -112,9 +121,9 @@ def withdraw(stage,rows,q,raise_up):
     scale=1-q
     if scale<.001:
         return
-    for mesh,(x,y,z),size,color,spin,tilt in rows:
+    for mesh,(x,y,z),size,color,spin,tilt,quat in rows:
         stage.put(mesh,(x*scale,y*scale,z*scale+(6 if raise_up else -3)*q),
-                  tuple(v*scale for v in size),color,spin,tilt)
+                  tuple(v*scale for v in size),color,spin,tilt,quat)
 
 
 def bridge(stage,a,b,t,fraction):

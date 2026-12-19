@@ -13,5 +13,6 @@ RUN --mount=type=secret,id=pip_ca \
     fi
 COPY --chmod=644 *.py pulse_meshes.npz yunet.onnx yunet-LICENSE ./
 COPY --chmod=755 web/ web/
+COPY --chmod=755 assets/ assets/
 ENV PYTHONPATH=/app HOME=/tmp PYTHONUNBUFFERED=1 HF_HOME=/models LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib
 CMD ["python", "/app/controller.py"]

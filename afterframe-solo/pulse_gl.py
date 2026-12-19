@@ -23,6 +23,7 @@ in vec3 size;
 in vec2 angle;
 in vec4 material;
 in vec2 surface;
+in vec4 turn;
 uniform mat4 camera;
 uniform mat4 light;
 out vec3 N, P;
@@ -31,11 +32,15 @@ flat out vec4 tint;
 flat out vec2 finish;
 out vec4 shadow;
 out vec2 printUV;
+// Rigged assets carry a full orientation as a unit quaternion (x, y, z, w).
+vec3 orient(vec4 q,vec3 v){
+    return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
+}
 void main(){
     vec2 c=cos(angle), s=sin(angle);
     mat3 R=mat3(c.x,s.x,0, -s.x*c.y,c.x*c.y,s.y, s.x*s.y,-c.x*s.y,c.y);
-    N=normalize(R*(normal/size));
-    P=R*(position*size)+origin;
+    N=normalize(orient(turn,R*(normal/size)));
+    P=orient(turn,R*(position*size))+origin;
     tint=material;
     finish=surface;
     // Material channels 2 through 5 identify strips of the same printed image.
@@ -319,9 +324,7 @@ class Stage:
         with np.load(Path(__file__).with_name("pulse_meshes.npz"),allow_pickle=False) as kit:
             for name in kit.files:
                 vertices=ctx.buffer(kit[name].tobytes())
-                instances=ctx.buffer(reserve=2048*56,dynamic=True)
-                self.vaos[name]=[instances,self._vao(self.depth,vertices,instances),
-                                 self._vao(self.program,vertices,instances),vertices]
+                self._register(name,kit[name])
         self.size=(1080,824)
         # Supersample on a GPU in high detail. A CPU renderer keeps native size.
         scale=1.5 if detail and self.hardware else 1
@@ -381,7 +384,14 @@ class Stage:
 
     def _vao(self,program,vertices,instances):
         return self.ctx.vertex_array(program,[(vertices,"3f 3f","position","normal"),
-                (instances,"3f 3f 2f 4f 2f /i","origin","size","angle","material","surface")],skip_errors=True)
+                (instances,"3f 3f 2f 4f 2f 4f /i","origin","size","angle","material","surface","turn")],
+                skip_errors=True)
+
+    def _register(self,name,rows):
+        vertices=self.ctx.buffer(rows.astype("f4").tobytes())
+        instances=self.ctx.buffer(reserve=256*72,dynamic=True)
+        self.vaos[name]=[instances,self._vao(self.depth,vertices,instances),
+                         self._vao(self.program,vertices,instances),vertices]
 
     def light_sample(self,index,count):
         import numpy as np
@@ -402,8 +412,12 @@ class Stage:
             self.print_texture.build_mipmaps()
         self.print_texture.use(1)
 
-    def put(self,mesh,pos,size,color,spin=0,tilt=0):
-        self.batches.setdefault(mesh,[]).append((*pos,*size,spin,tilt,*color[:4],*finish(color)))
+    def put(self,mesh,pos,size,color,spin=0,tilt=0,turn=(0,0,0,1)):
+        if mesh not in self.vaos:
+            # Parts of Blender assets upload on first use, e.g. robot_arm/3.0.
+            import pulse_assets
+            self._register(mesh,pulse_assets.mesh(mesh))
+        self.batches.setdefault(mesh,[]).append((*pos,*size,spin,tilt,*color[:4],*finish(color),*turn))
 
     def project(self,point):
         """Project a model anchor into the rendered layer for tracking labels."""

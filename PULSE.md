@@ -138,6 +138,20 @@ Other scenes can show a memory package opening to reveal banks of cells or a sca
 
 The Docker and native installers include ModernGL and Mesa for headless rendering via EGL. Rebuild the image when upgrading. A separate Blender install is unnecessary. On an NVIDIA host the Compose files grant the container the `graphics` driver capability, so EGL can draw on the GPU. Pulse prefers a hardware EGL device and falls back to Mesa's CPU renderer (llvmpipe) when none is available. Recreate the controller container after upgrading (`docker compose up -d --build`) so the new capability takes effect. Activity logs record the active graphics renderer in **Loaded Pulse 3D kit**, and `timings.animation.renderer` in `pulse.json` keeps it with each edition. If an NVIDIA GPU is present but Pulse still draws on the CPU, Activity shows a warning with the fix. Set `PULSE_GL_DEVICE` to an EGL device index to pin a specific device. If EGL cannot initialize, Pulse logs a warning and uses the existing illustrated animations. Uncheck **3D animation** to use those illustrations by choice. 3D parts use physically based metal and roughness finishes lit by a key light and a dim studio environment, with screen-space ambient occlusion, bloom on glowing parts and a neutral tone curve that keeps the brand colours ([compare the lighting](design/Pulse-Lighting.jpg)). Motion blur and soft-shadow samples add up on the GPU in floating point and are read back once per frame. **High-detail animation** adds 4× multisampling and a 2048-pixel shadow map in 3D, plus 1.5× supersampling when a GPU renders, or 3× supersampling for drawn components. The renderer uses well under 300 MB of video memory. Both modes produce 1080 × 1920 video at 30 fps.
 
+### Rigged Blender assets
+
+Newer subjects are authored in Blender as complete assets instead of coordinates in Python. Each asset is an armature with rigid, named parts on its bones and one keyframed action per motion. `tools/make_pulse_assets.py` builds them and exports glTF binaries to `afterframe-solo/assets/`. `pulse_assets.py` reads those files with NumPy at render time, evaluates any action at any moment, keeps each part's full orientation and takes its metal, roughness and glow from the Blender material. No Blender install is needed to render.
+
+The first asset is a pick-and-place **robot arm** ([watch the 6-second preview](design/Pulse-Robot.mp4)). Lines that mention robots, robotic arms, humanoids or automated factories choose it. Its `pick_place` action has named marks for reach, grip, carry and place. Pulse lines the grip up with the spoken cue, sets the trays at the exact points where the gripper closes and opens, and carries the chip on the gripper's anchor, so the part never drifts out of the hand. The tracking label follows the same anchor. An `inspect` action is included for later shots.
+
+To rebuild the assets, run this inside `afterframe-solo` with Blender 4.2 or newer, or with the `bpy` module from PyPI:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/make_pulse_assets.py
+```
+
+To add an asset, model it in a new function in that script, give the action marks and anchors as JSON custom properties on the armature, export it, then add a shot function in `pulse_rigs.py` and a phrase match in `pulse_motion.shot`.
+
 To rebuild the included mesh library from source, run the following command inside `afterframe-solo` with Blender 4.3 installed.
 
 ```sh
