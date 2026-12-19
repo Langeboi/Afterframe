@@ -294,6 +294,8 @@ def select(words, duration, judge=None, arc=None, admitted=None, final=None):
             a,b=intervals[i,j]
             edit=dict(turn=round(block[turn][0]-a,3),payoff=round(block[j][0]-a,3),
                       tail=round(b-block[j][1],3),editor="rules" if judge is lightweight else "model")
+            if judge is not lightweight:
+                edit["model"]=PROFILE.get("llm")
             if judge is lightweight and any(i<=last and j>=first for first,last in accepted):
                 continue
             begin=bisect_left(starts,block[i][0])

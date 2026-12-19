@@ -34,13 +34,14 @@ function ytFields(d){
    field('notify','Notify subscribers',d.notify,'check');
 }
 function pipelineFields(d){
- const s=state.settings;
+ const s=state.settings,auto=state.nodes.controller?.automatic||{};
  const number=(k,l,min,max)=>field(k,l,d[k],'number','required min="'+min+'" max="'+max+'"');
  return head('Local models')+'<div class="fields">'+
- field('speech','Whisper transcription',d.speech,s.speech)+
+ field('speech','Whisper transcription',d.speech,modelOptions(s.speech,auto.speech,m=>m))+
  pair(field('ranking','Scene selection',d.ranking,{auto:'Automatic',ollama:'Ollama required',lightweight:'Dialogue rules'}),
- field('model','Qwen model',d.model,s.models))+
- field('pull','Download missing local models',d.pull,'check')+'</div>'+
+ field('model','Qwen model',d.model,modelOptions(s.models,auto.llm)))+
+ field('pull','Download missing local models',d.pull,'check')+
+ '<small>Automatic picks by free GPU memory and RAM on the server. The name after Automatic is what new jobs will use.</small></div>'+
  head('Editing')+'<div class="fields">'+
  field('episodeOrder','TV episode order',d.episodeOrder,{chronological:'Pilot first · season and episode',newest:'Newest first'})+
  pair(number('minimum','Minimum seconds',30,58),number('maximum','Usual maximum (seconds)',31,59))+

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from common import write, read
 import resources
+import pulse
 from test_pipeline import dialogue, judge
 import worker
 import telemetry as t
@@ -59,6 +60,19 @@ class SoloTests(unittest.TestCase):
             self.assertGreaterEqual(p["threads"],1)
             nvidia.assert_not_called()
 
+    @patch.dict("os.environ",CPU_ONLY="1",LLM_MODEL="qwen3:4b")
+    @patch.object(resources,"encoder_probe",return_value=True)
+    def test_automatic_keeps_the_configured_model(self,probe):
+        # "Automatic" after a manual pick must return to the compose file's model, and the heartbeat says which.
+        with patch.dict(resources.PROFILE,clear=True),patch.dict(resources.AUTOMATIC,clear=True):
+            resources.configure()
+            self.assertEqual(resources.AUTOMATIC["llm"],"qwen3:4b")
+            self.assertEqual(resources.live()["automatic"]["llm"],"qwen3:4b")
+
+    def test_automatic_pulse_writer(self):
+        self.assertEqual(pulse.automatic_writer(9000),"qwen2.5:7b")
+        self.assertEqual(pulse.automatic_writer(None),"qwen2.5:3b")
+
     @patch.dict("os.environ",RANKING="auto")
     @patch.object(worker,"ollama_ready",side_effect=ConnectionRefusedError)
     def test_lightweight_fallback(self,ready):
@@ -78,8 +92,9 @@ class SoloTests(unittest.TestCase):
     def test_ollama_release(self):
         with patch.dict(worker.PROFILE,llm="example"),patch.object(worker,"ollama_ready",return_value=True),\
              patch.object(worker,"ask",side_effect=judge),patch.object(worker.urllib.request,"urlopen") as post:
-            self.assertEqual(worker.rank(dialogue(),42)[0]["title"],
-                             "Then why is her photograph still hanging by the stairs?")
+            plan=worker.rank(dialogue(),42)
+            self.assertEqual(plan[0]["title"],"Then why is her photograph still hanging by the stairs?")
+            self.assertEqual(plan[0]["edit"]["model"],"example")
             self.assertIn(b'"keep_alive": 0',post.call_args.args[1])
 
     @patch.dict("os.environ",RANKING="lightweight")
