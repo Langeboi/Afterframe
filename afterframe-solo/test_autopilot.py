@@ -67,6 +67,66 @@ class Publishing(unittest.TestCase):
             self.assertEqual(d.mutate({"op":"autopilot"},self.policy).status_code,400)
             self.send.assert_not_called()
 
+    def old_short(self,key="a"*20,count=2):
+        """A Short finished before auto-upload was switched on, so it has no session."""
+        path=self.out/key
+        path.mkdir()
+        clips=[]
+        for i in range(count):
+            (path/f"{i}.mp4").write_bytes(b"synthetic")
+            clips.append(dict(title="Old scene",description="Test",file=f"{i}.mp4",start=0,end=42,genre="Comedy"))
+        write(path/"episode.json",dict(source="Old.mp4",clips=clips))
+
+    def test_queued_old_shorts_upload_first_and_in_order(self):
+        self.old_short()
+        self.enable()
+        self.finish()
+        self.run_scheduler()
+        self.send.assert_called_once()
+        self.send.reset_mock()
+        # Picked by hand: the second clip first, then the first.
+        result=d.mutate({"op":"upload-queue"},dict(shorts=["a"*20+"/2","a"*20+"/1","a"*20+"/2"]))
+        self.assertEqual(read(self.state/ap.QUEUE),["a"*20+"/2","a"*20+"/1"])
+        self.assertEqual(result.status_code,200)
+        self.assertEqual(d.episode("a"*20,"Old.mp4",{},manifests={"a"*20})["clips"][0]["status"],"Queued")
+        for step in range(2):
+            with patch("time.time",return_value=time.time()+ap.DAY*(step+1)):
+                self.run_scheduler()
+        self.assertEqual([c.args[4] for c in self.send.call_args_list],[2,1])
+        sent=sorted(p.name for p in (self.state/"uploads").glob("a*.sent"))
+        self.assertEqual(sent,["a"*20+"-1.sent","a"*20+"-2.sent"])
+        self.assertEqual(read(self.state/ap.QUEUE),[])
+
+    def test_queue_skips_uploaded_and_mismatched_drafts(self):
+        self.old_short(count=3)
+        self.enable()
+        key="a"*20
+        (self.state/"uploads").mkdir(exist_ok=True)
+        write(self.state/"uploads"/f"{key}-1.sent",{})
+        clip=dict(title="Old scene",description="Test")
+        prefs.save_draft(self.state,key,2,dict(prefs.draft(self.state,key,2,clip),privacy="private"))
+        prefs.save_draft(self.state,key,3,dict(prefs.draft(self.state,key,3,clip),title="Kept draft"))
+        r=ap.enqueue(self.state,[key+"/1",key+"/2",key+"/3"],d.clip_file)
+        self.assertEqual(r["added"],1)
+        self.assertEqual(sum(r["skipped"].values()),2)
+        self.run_scheduler()
+        self.assertEqual(self.send.call_args.args[2]["title"],"Kept draft")
+        self.assertEqual(ap.enqueue(self.state,[key+"/3"],d.clip_file,add=False)["removed"],0)
+
+    def test_queue_waits_while_auto_upload_is_off(self):
+        self.old_short()
+        ap.enqueue(self.state,["a"*20+"/1"],d.clip_file)
+        self.run_scheduler()
+        self.send.assert_not_called()
+        self.assertEqual(ap.enqueue(self.state,["a"*20+"/1"],d.clip_file,add=False),dict(removed=1,queued=0))
+        self.enable()
+        self.run_scheduler()
+        self.send.assert_not_called()
+
+    def test_queue_request_validation(self):
+        for body in [dict(shorts=[]),dict(shorts=["../x/1"]),dict(shorts=["a"*20+"/1"],add="yes"),dict(shorts=["a"*20+"/1"],extra=1)]:
+            self.assertEqual(d.mutate({"op":"upload-queue"},body).status_code,400)
+
     def test_redo_holds_only_selected_originals(self):
         self.enable()
         self.finish(count=2)

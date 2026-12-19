@@ -13,6 +13,7 @@ from common import read, write
 
 DAY = 86400
 PER_DAY = 25    # default daily limit; YouTube allows 100 API uploads per project per day
+QUEUE = "upload-queue.json"   # Shorts added by hand, sent before newly finished ones
 SAMPLES = {430432:"e45b447f67bc5384c69277537b7ca57244e1c5c833ba413a56665c5bfa00db1c",
            6070196:"c5398e40cd21b14f8597fedac4689054c07ebe6a0a275b90723616436ebf99f6"}
 
@@ -199,25 +200,92 @@ def redo_holds(history):
     return {(r.get("parent",r["source"]),r.get("clip")) for r in history.values()}
 
 
-def eligible(state,config,key,manifest,n,holds=None):
+def queue(state):
+    """Shorts picked by hand for automatic upload, oldest first, as (key, n)."""
+    try:
+        rows=prefs.stored(state/QUEUE,[])
+    except (OSError,ValueError):
+        return []
+    if not isinstance(rows,list):
+        return []
+    found=[]
+    for row in rows:
+        if (isinstance(row,str) and re.fullmatch(r"[a-f0-9]{20}/([1-9]|10)",row)):
+            key,n=row.split("/")
+            if (key,int(n)) not in found:
+                found.append((key,int(n)))
+    return found
+
+
+def save_queue(state,rows):
+    write(state/QUEUE,[f"{key}/{n}" for key,n in rows])
+
+
+def blocked(state,key,n,holds=None):
+    """Why this Short can't go out automatically at all, or an empty string."""
+    if holds is None:
+        holds=redo_holds(media.revisions(state))
+    if (key,n) in holds or (key,None) in holds:
+        return "held for a redo"
+    if media.deleted(state,key,n).exists():
+        return "deleted"
+    ledger=state/"uploads"
+    if (ledger/f"{key}-{n}.sent").exists():
+        return "already uploaded"
+    if (ledger/f"{key}-{n}.pending").exists():
+        return "needs checking in Studio"
+    return ""
+
+
+def enqueue(state,shorts,clip_file,add=True):
+    """Add picked Shorts to the upload queue, or take them out. Caller holds youtube.LOCK."""
+    rows=queue(state)
+    picked=[(key,int(n)) for key,n in (x.split("/") for x in dict.fromkeys(shorts))]
+    if not add:
+        left=[row for row in rows if row not in picked]
+        save_queue(state,left)
+        t.event("Removed from upload queue",count=len(rows)-len(left))
+        return dict(removed=len(rows)-len(left),queued=len(left))
+    base=prefs.defaults(state)
+    holds=redo_holds(media.revisions(state))
+    added,skipped=0,{}
+    for key,n in picked:
+        item=clip_file(key,n)
+        why="no longer available" if not item else blocked(state,key,n,holds)
+        if not why and prefs.draft_path(state,key,n).exists():
+            # The scheduler only sends with the saved visibility and audience.
+            data=prefs.draft(state,key,n,item[1])
+            if data.get("privacy")!=base["privacy"] or data.get("audience")!=base["audience"]:
+                why="draft visibility or audience differs from Video defaults"
+        if why:
+            skipped[why]=skipped.get(why,0)+1
+        elif (key,n) not in rows:
+            rows.append((key,n))
+            added+=1
+    save_queue(state,rows)
+    t.event("Added to upload queue",count=added,skipped=sum(skipped.values()))
+    return dict(added=added,skipped=skipped,queued=len(rows))
+
+
+def eligible(state,config,key,manifest,n,holds=None,picked=None):
     session=config.get("session")
-    if not edition.RELEASE or not session or manifest.get("session") != session:
+    if not edition.RELEASE or not session:
+        return False
+    if picked is None:
+        picked=set(queue(state))
+    chosen=(key,n) in picked
+    if not chosen and manifest.get("session") != session:
         return False
     if youtube.destination(manifest)=="pulse":
         if not config.get("includePulse") or not config.get("pulseChannel"):
             return False
-    elif prefs.stored(state/f"{key}.json",{}).get("session") != session:
+    elif not chosen and prefs.stored(state/f"{key}.json",{}).get("session") != session:
         return False
     # When a user has requested a replacement, don't send the old cut automatically.
-    if holds is None:
-        holds=redo_holds(media.revisions(state))
-    if (key,n) in holds or (key,None) in holds:
+    if blocked(state,key,n,holds):
         return False
-    if media.deleted(state,key,n).exists():
-        return False
-    ledger=state/"uploads"
-    return not any(path.exists() for path in (
-        ledger/f"{key}-{n}.pending", ledger/f"{key}-{n}.sent", prefs.draft_path(state,key,n)))
+    # A saved draft holds a Short for manual upload, unless it was added to the queue by hand.
+    return chosen or not prefs.draft_path(state,key,n).exists()
 
 
 def tick(state,out,clip_file):
@@ -256,37 +324,56 @@ def tick(state,out,clip_file):
     holds=redo_holds(media.revisions(state))
     # The channel that has waited longest goes first. Each Short is sent once, to one channel:
     # the shared upload ledger rules out the same Short on both TV and movie channels.
+    picked=queue(state)
     for _,name in ready:
-        found=next_short(state,config,ordered,name,holds)
-        if not found:
+        for key,n,manifest in candidates(state,config,ordered,name,holds,picked):
+            item=clip_file(key,n)
+            if not item:
+                raise prefs.Invalid("Expected a verified local video.")
+            video,clip=item
+            data=prefs.validate(prefs.draft(state,key,n,clip),clip=True)
+            if data["privacy"]!=config["defaults"]["privacy"] or data["audience"]!=config["defaults"]["audience"]:
+                if (key,n) in picked:
+                    # A draft edited after queuing: leave it for manual review instead of stopping everything.
+                    save_queue(state,[row for row in queue(state) if row!=(key,n)])
+                    t.event("Removed from upload queue",key,clip=n,level="warn",
+                            reason="Draft visibility or audience differs from Video defaults")
+                    continue
+                raise prefs.Invalid("Review visibility and audience.")
+            # Reserve the slot before starting. The upload ledger also blocks ambiguous retries.
+            config["slots"]={**slots,**due,name:time.time()+gap(config)}
+            write(state/"autopilot.json",config)
+            youtube.transfer(state,key,n,video,data,channels[name],automatic=True,target=name)
+            config["slots"][name]=time.time()+gap(config)
+            write(state/"autopilot.json",config)
+            if (key,n) in picked:
+                save_queue(state,[row for row in queue(state) if row!=(key,n)])
+            return
+
+
+def candidates(state,config,ordered,destination,holds,picked):
+    """Shorts for this channel: the hand-picked queue first, in the order added, then new episodes."""
+    paths={path.parent.name:path for path in ordered}
+    fits=lambda manifest: destination in youtube.channels_for(youtube.destination(manifest))
+    for key,n in picked:
+        path=paths.get(key)
+        if not path:
             continue
-        key,n,manifest=found
-        item=clip_file(key,n)
-        if not item:
-            raise prefs.Invalid("Expected a verified local video.")
-        video,clip=item
-        data=prefs.validate(prefs.draft(state,key,n,clip),clip=True)
-        if data["privacy"]!=config["defaults"]["privacy"] or data["audience"]!=config["defaults"]["audience"]:
-            raise prefs.Invalid("Review visibility and audience.")
-        # Reserve the slot before starting. The upload ledger also blocks ambiguous retries.
-        config["slots"]={**slots,**due,name:time.time()+gap(config)}
-        write(state/"autopilot.json",config)
-        youtube.transfer(state,key,n,video,data,channels[name],automatic=True,target=name)
-        config["slots"][name]=time.time()+gap(config)
-        write(state/"autopilot.json",config)
-        return
-
-
-def next_short(state,config,ordered,destination,holds):
+        manifest=read(path)
+        if n<=len(manifest["clips"]) and fits(manifest) and eligible(state,config,key,manifest,n,holds,set(picked)):
+            yield key,n,manifest
     for path in ordered:
         key=path.parent.name
         manifest=read(path)
-        if manifest.get("session") != config["session"] or destination not in youtube.channels_for(youtube.destination(manifest)):
+        if manifest.get("session") != config["session"] or not fits(manifest):
             continue
         for n in range(1,len(manifest["clips"])+1):
-            if eligible(state,config,key,manifest,n,holds):
-                return key,n,manifest
-    return None
+            if (key,n) not in picked and eligible(state,config,key,manifest,n,holds,set(picked)):
+                yield key,n,manifest
+
+
+def next_short(state,config,ordered,destination,holds,picked=()):
+    return next(candidates(state,config,ordered,destination,holds,list(picked)),None)
 
 
 def run_once(state,out,clip_file):
