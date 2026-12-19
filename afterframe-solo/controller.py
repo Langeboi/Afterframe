@@ -358,6 +358,7 @@ def produce(source,key,item,admitted,job,final,started):
                  fade=settings["fade"],soundtrack=settings["soundtrack"],captionLead=settings["captionLead"])
         # Mirroring changes how a familiar scene looks. "alternate" flips every other Short.
         c["mirror"]=settings["mirror"]=="always" or (settings["mirror"]=="alternate" and index%2==1)
+        c["framing"]=settings["framing"]
         c["profanity"]=settings["profanity"]
         if c["profanity"]:
             screening.clean_copy(c)

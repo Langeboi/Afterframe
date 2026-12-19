@@ -49,6 +49,7 @@ function pipelineFields(d){
  '<small>With a usual maximum of 59s, the editor can extend a scene for essential setup or a late answer. Set the context limit to 59s or choose a shorter usual maximum to disable extensions.</small>'+
  pair(number('score','Minimum score',0,100),number('limit','Shorts per video, up to',1,10))+
  field('style','Editing style',d.style,{close:'Close · Cinematic framing and lower captions',focus:'Focus · Shot framing and live captions',poster:'Poster · Full scene and headline'})+
+ field('framing','Picture size',d.framing,{medium:'Medium · most of the scene, larger than the old letterbox',large:'Large · full screen and close-ups'})+
  field('mirror','Mirror the picture',d.mirror,{always:'Every Short',alternate:'Every other Short',off:'Off'})+
  '<small>Flips the scene left to right so it looks different from the broadcast. Captions and labels stay readable. On-screen signs and text in the show appear reversed.</small>'+
  pair(field('fade','Ending fade',d.fade,{'1':'1 second','1.25':'1.25 seconds','1.5':'1.5 seconds',off:'Off'}),

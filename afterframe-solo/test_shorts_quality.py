@@ -112,7 +112,7 @@ class Following(unittest.TestCase):
         clip = dict(start=0, end=20, edit=dict(turn=6, payoff=12),
                     words=[[i*.5, i*.5+.4, "word."] for i in range(40)])
         tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 20, (.3, .7, .6))], [])
-        moving = [x for _, _, x in tight+medium if isinstance(x, tuple)]
+        moving = [c[2] for c in tight+medium if isinstance(c[2], tuple)]
         self.assertEqual(len(moving), 1)
 
 
@@ -126,12 +126,25 @@ class Editing(unittest.TestCase):
         self.assertEqual(close.fit([Face(.2, .1, 100), Face(.8, .1, 100)], 16/9)[0], 720)
 
     def test_holds_are_short(self):
-        tight, medium, changes = focus.rhythm(self.clip(), 16/9, [(0, 30, .5, 1920)], [])
+        clip = dict(self.clip(), framing="large")
+        tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 30, .5, 1920)], [])
         views = sorted(tight+medium)
         self.assertGreaterEqual(changes, 8)
         self.assertLessEqual(max(b-a for a, b, *_ in views), 3.4+1e-6)
-        self.assertTrue(any(len(v) > 3 and v[3] == 1920 for v in tight))
-        self.assertTrue(any(len(v) == 3 for v in tight))  # Alternates with a close-up.
+        self.assertEqual({v[3] for v in tight}, {1920, 1200})  # Full screen alternates with a close-up.
+
+    def test_medium_size_is_the_default(self):
+        self.assertEqual(close.levels({}), (1140, 960, 760))
+        sizes = close.levels({})
+        self.assertEqual(close.fit([Face(.5, .08, 100)], 16/9, sizes)[0], 1140)
+        self.assertEqual(close.fit([Face(.2, .1, 100), Face(.7, .1, 100)], 16/9, sizes)[0], 960)
+        tight, medium, _ = focus.rhythm(self.clip(), 16/9, [(0, 10, .5, 1140)], [(10, 20, .5, 760)])
+        heights = {v[3] for v in tight+medium}
+        self.assertTrue(heights <= {1140, 960, 760})
+        self.assertIn(960, heights)
+        graph = focus.graph(16/9, tight, medium)
+        self.assertIn("scale=-2:960,crop=1080:960", graph)
+        self.assertIn("overlay=0:480:", graph)
 
     def test_removed_pauses_change_the_view(self):
         clip = self.clip(10)
@@ -139,6 +152,27 @@ class Editing(unittest.TestCase):
         tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 10, .5)], [], cuts=[(60, 75)])
         bounds = sorted(b for _, b, *_ in tight+medium)
         self.assertIn(2.5, bounds)
+
+    def test_never_cuts_out_to_the_letterbox(self):
+        clip = dict(self.clip(20), framing="large")
+        tight, medium, _ = focus.rhythm(clip, 16/9, [(5, 12, .4, 1920)], [])
+        covered = sorted((c[0], c[1]) for c in tight+medium)
+        self.assertEqual(covered[0][0], 0)
+        self.assertAlmostEqual(covered[-1][1], 20)
+        self.assertTrue(all(b == c for (_, b), (c, _) in zip(covered, covered[1:])))
+        self.assertEqual(medium, [])  # Full screen and close-ups only.
+
+    def test_some_captions_are_scaled(self):
+        clip = dict(start=0, end=12, captions=True, title="The key", edit=dict(turn=4, payoff=10, turn_word=6),
+                    words=[[i*.6, i*.6+.5, w] for i, w in enumerate(
+                        "I came back for the key you left. What? You heard me. It was never yours.".split())])
+        windows = list(focus.caption_windows(clip))
+        big = focus.scaled(clip, windows, set())
+        self.assertTrue(big)
+        self.assertLess(len(big), len(windows))
+        self.assertIn(len(windows)-1, big)  # The payoff line.
+        script = focus.overlay(clip, "", lambda t: f"{t:.2f}", lambda t: [t], (), 16/9)
+        self.assertIn(r"\fscx118", script)
 
     def test_graph_fill_layer_and_mirror(self):
         graph = focus.graph(16/9, [(0, 2, .5, 1920), (2, 4, .4)], [(4, 6, .5)], mirror=True)
