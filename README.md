@@ -4,14 +4,13 @@ Solo starts eligible TV and movie work at boot. [Afterframe Pulse](PULSE.md) is 
 
 [View all three dashboard concepts on GitHub](design/README.md) or download the [interactive comparison](design/Afterframe.html) and open it locally. The examples use sample data.
 
-Afterframe turns TV episodes and films into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. Solo supports manual publishing and [optional YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload). Cluster starts with uploading off. No Google account is needed to test.
+Afterframe turns TV episodes and films into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. Solo supports manual publishing and [optional YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload). No Google account is needed to test.
 
 | Deployment | Entry point |
 | --- | --- |
 | Ryzen 5900X, 32 GB RAM, RTX 2060 6 GB with SMB shares named Shows and Movies | [Standalone RTX 2060 Compose and mount setup](rtx2060/README.md) |
 | NVIDIA host with existing mounts or custom paths | Use the root Compose setup below |
 | Other GPUs, CPU only, or native Debian | [Solo 0.8](afterframe-solo/README.md) |
-| TrueNAS Debian guest + 2060 speech worker + 3080 ranking worker | [Cluster 0.6](afterframe/README.md) and [Debian instructions](afterframe/DEBIAN.md) |
 
 Use one deployment per library. Keep queue state and output separate between deployments. Only process and publish material you have permission to use.
 
@@ -118,7 +117,7 @@ The crop can follow a sustained change in focus. For two widely spaced faces the
 
 **Focus** keeps the previous conservative face crops and higher captions. **Poster** keeps the full composition, persistent title, source label and progress line. All styles use the original soundtrack. Solo can shorten quiet gaps in both picture and sound. New Solo renders default to a 1.25-second fade and quiet locally generated background music. Both are adjustable in **System → Editing**.
 
-**Upgrading** preserves saved styles and completed videos. In Solo select **System → Editing → Editing style → Close** and save. In Cluster set `EDIT_STYLE=close` in the controller environment. Other options are `focus` and `poster`. Restart the native controller or recreate the Compose controller after editing its environment. Changes apply to new renders.
+**Upgrading** preserves saved styles and completed videos. In Solo select **System → Editing → Editing style → Close** and save. Other options are Focus and Poster. Changes apply to new renders.
 
 ## Development checks
 

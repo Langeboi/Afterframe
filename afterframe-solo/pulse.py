@@ -21,6 +21,9 @@ import resources
 import telemetry as log
 
 
+WRITERS=("auto","qwen2.5:3b","qwen2.5:7b","qwen3:4b","qwen3:8b")
+
+
 def defaults():
     return dict(enabled=True,pulseFirst=False,autoRetry=True,briefs=True,hour=1,zone="Europe/Copenhagen",quality=True,cinematic=True,pace=108,voice=video.DEFAULT_VOICE,brand="Afterframe Pulse",music=True,detail=True,backgrounds=True,backgroundMotion=True,
                 model="auto",feeds=list(news.FEEDS))
@@ -32,7 +35,7 @@ def validate(data):
             or any(type(data[k])!=bool for k in ("enabled","pulseFirst","autoRetry","briefs","music","detail","quality","cinematic","backgrounds","backgroundMotion"))
             or type(data["pace"])!=int or not 90<=data["pace"]<=120
             or not isinstance(data["voice"],str) or data["voice"] not in video.VOICES
-            or data["model"] not in ("auto","qwen2.5:3b","qwen2.5:7b")
+            or data["model"] not in WRITERS
             or not isinstance(data["brand"],str) or not 1<=len(data["brand"].strip())<=24
             or any(c in data["brand"] for c in "<>\n\r")
             or not isinstance(data["feeds"],list) or not 2<=len(data["feeds"])<=len(news.FEEDS)

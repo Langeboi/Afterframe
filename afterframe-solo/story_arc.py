@@ -4,7 +4,7 @@ import os
 import subprocess
 import urllib.request
 
-from common import clean
+from common import clean, without_thinking
 from resources import PROFILE
 import telemetry as log
 import accents
@@ -30,6 +30,7 @@ def request(task,data,output):
                         +task+"\n"+json.dumps(data,ensure_ascii=False,separators=(",",":")))
     if os.getenv("CPU_ONLY")=="1":
         payload["options"]["num_gpu"]=0
+    without_thinking(payload)
     host=os.getenv("OLLAMA_URL","http://127.0.0.1:11434").rstrip("/")
     req=urllib.request.Request(host+"/api/generate",json.dumps(payload).encode(),{"Content-Type":"application/json"})
     with urllib.request.urlopen(req,timeout=240) as response:

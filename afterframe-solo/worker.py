@@ -9,7 +9,7 @@ import sys
 import time
 import urllib.request
 
-from common import clean, read, write
+from common import clean, read, write, without_thinking
 from resources import PROFILE
 import telemetry as t
 import story_arc
@@ -89,6 +89,7 @@ Infer a genre from the scene. When uncertain use Entertainment. Add up to four r
                              "extended_ids":list(extended),"intervals_inclusive": dict(enumerate(candidates))}, ensure_ascii=False, separators=(",",":"))}
     if os.getenv("CPU_ONLY")=="1":
         payload["options"]["num_gpu"]=0
+    without_thinking(payload)
     url = HOST + "/api/generate"
     req = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
     for attempt in range(3):

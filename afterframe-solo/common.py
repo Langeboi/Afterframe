@@ -39,6 +39,13 @@ def clean(value, limit):
     return " ".join(value.translate(str.maketrans("", "", "<>{}\\")).split())[:limit].strip()
 
 
+def without_thinking(payload):
+    """Qwen 3 reasons aloud by default. Ask Ollama for the direct JSON answer instead."""
+    if str(payload.get("model","")).startswith("qwen3"):
+        payload["think"]=False
+    return payload
+
+
 def number(value):
     if type(value) not in (int, float) or not math.isfinite(value):
         raise ValueError("Invalid timestamp")

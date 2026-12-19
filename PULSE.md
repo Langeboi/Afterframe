@@ -61,7 +61,7 @@ Pulse varies sentence lengths, verbs and references while keeping technical name
 
 ## Hardware
 
-The 3080 can run a larger writer on the GPU and should speed up diffusion if you add an image server. With at least 8,000 MiB free, the automatic Pulse setting selects Qwen 2.5 7B. Otherwise it selects 3B. The smaller model is a good starting point on the 2060. Kokoro and diagram drawing run on the CPU. The 5900X may finish those parts first. Both use the same voice files and target 1080 × 1920 H.264/AAC at 30 fps. A faster GPU alone does not improve the voice. The 16 GB host should have a little swap space and avoid other large models. If memory is tight, select 3B.
+The 3080 can run a larger writer on the GPU and should speed up diffusion if you add an image server. With at least 8,000 MiB free, the automatic Pulse setting selects Qwen 2.5 7B. Otherwise it selects 3B. The smaller model is a good starting point on the 2060. Kokoro and diagram drawing run on the CPU. The 5900X may finish those parts first. Both use the same voice files and target 1080 × 1920 H.264/AAC at 30 fps. A faster GPU alone does not improve the voice. The 16 GB host should have a little swap space and avoid other large models. If memory is tight, select 3B. **Pulse → Production → Local writer** also offers Qwen 3 4B and 8B as opt-in trials. Compare a few drafts in the review desk before keeping one.
 
 ## Optional standalone news station on the 3080
 

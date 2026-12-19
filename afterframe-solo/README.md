@@ -2,7 +2,7 @@
 
 Solo starts eligible TV and movie work at boot. [Afterframe Pulse](../PULSE.md) is due at **01:00 Europe/Copenhagen** by default and runs between media jobs. A missed edition leaves the media queue open. The optional **Require Pulse to finish before TV and movie Shorts** switch restores the daily hold. YouTube auto-upload starts off.
 
-One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. Solo is a separate installation from Afterframe Cluster. Do not have both watch the same inbox or share queue state.
+One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. If you still run the retired Afterframe Cluster, keep it separate: never let both watch the same inbox or share queue state.
 
 **Pick one installation method.** Use native Debian 13 inside a TrueNAS Debian container, or Docker Compose on a Linux server. Install in the guest, never in the TrueNAS host shell. This release targets x86-64 Linux. Allow storage for model downloads and rendered media. A GPU is optional. Start with 8 GB of available RAM if possible. Google credentials are optional.
 
@@ -172,7 +172,7 @@ Look for one short. Switch back to automatic transcription and selection before 
 | --- | --- |
 | CPU and memory | Reads CPU affinity, /proc/meminfo and cgroup v2 ceilings. Uses the smaller effective limits. These are scheduling estimates, not hard reservations. |
 | Transcription | Picks the NVIDIA GPU with the most free VRAM when usable. Uses Whisper Turbo with roughly 4.8 GiB free, Small with about 2.1 GiB, or CPU INT8 Tiny, Base or Small according to resources. A failed CUDA child is retried on CPU. The child exits to free memory before ranking. |
-| Ranking | Chooses a Qwen2.5 1.5B, 3B or 7B model according to resource headroom. A 6 GB RTX 2060 with 32 GB of system RAM normally selects 3B. Local Ollama manages its own GPU offload. Solo requests model unload after ranking. On low memory or when Ollama cannot be reached it uses dialogue rules and excerpts. This fallback scores punctuation, exchanges, vocabulary and endings. It does not have the same contextual understanding as a language model. |
+| Ranking | Chooses a Qwen2.5 1.5B, 3B or 7B model according to resource headroom. A 6 GB RTX 2060 with 32 GB of system RAM normally selects 3B. Local Ollama manages its own GPU offload. Solo requests model unload after ranking. On low memory or when Ollama cannot be reached it uses dialogue rules and excerpts. This fallback scores punctuation, exchanges, vocabulary and endings. It does not have the same contextual understanding as a language model. To try the newer Qwen 3 family, pick **Qwen 3 4B** (about 2.5 GB) or **Qwen 3 8B** (about 5.2 GB) under **System → Qwen model**. Solo turns off Qwen 3's thinking mode so replies stay short JSON. On the 6 GB RTX 2060, 4B is the safer trial; 8B shares the card with Whisper. Automatic still selects Qwen 2.5 until Qwen 3 has been compared on your own episodes. |
 | Rendering | Performs an actual H.264 encode probe. Tries NVIDIA NVENC, available VAAPI render nodes such as Intel or AMD, then CPU x264. Retries failed hardware renders in software. |
 
 GPU support depends on what Linux, the runtime and installed drivers expose. Whisper acceleration here uses NVIDIA CUDA. Intel and AMD can assist with encoding when their drivers support H.264. GPU temperature and utilization telemetry use nvidia-smi. Solo does not pool GPU memory or require every resource to be busy.
@@ -225,7 +225,7 @@ install -o 568 -g 568 -m 600 client_secret.json /srv/afterframe-solo/secrets/cli
 
 ## Upgrade from Solo 0.4, 0.5, 0.6 or 0.7
 
-Stop both old services first, particularly if uploads were enabled. Back up the data directories, settings and credentials. Install from a clean extracted directory. For Docker keep the same absolute ROOT, APP_UID and APP_GID. For Debian remove any old controller LoadCredential override for YouTube and run the installer again. Use the new dashboard setup for the optional connection. Old output and receipt files stay readable. Old clips may lack timings. Leave the Cluster installation separate.
+Stop both old services first, particularly if uploads were enabled. Back up the data directories, settings and credentials. Install from a clean extracted directory. For Docker keep the same absolute ROOT, APP_UID and APP_GID. For Debian remove any old controller LoadCredential override for YouTube and run the installer again. Use the new dashboard setup for the optional connection. Old output and receipt files stay readable. Old clips may lack timings. Keep any retired Cluster installation separate.
 
 ## Tests
 
