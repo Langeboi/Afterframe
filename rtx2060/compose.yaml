@@ -62,7 +62,7 @@ services:
     deploy: *gpu
     environment:
       <<: *env
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video,graphics
       PULSE_COMFY_URL: "${PULSE_COMFY_URL:-}"
       PULSE_CHECKPOINT: "${PULSE_CHECKPOINT:-}"
       PULSE_SDXL: "${PULSE_SDXL:-0}"

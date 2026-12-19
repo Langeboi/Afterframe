@@ -28,7 +28,7 @@ services:
         ENABLE_CUDA: "${ENABLE_CUDA:-0}"
     environment:
       <<: *paths
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video,graphics
     depends_on:
       - ollama
     volumes:
