@@ -98,6 +98,7 @@ function drawPulse(){
  const retrying=p.nextSearch!=null&&!busy&&!p.done;
  const label=running?(job.online?job.stage:'Waiting for controller'):p.queued?'Queued':retrying?'Looking for a story':s.stage||'Ready to start';
  const canRun=!busy&&!p.done&&!state.paused.processing&&!$('pulseForm').dataset.dirty;
+ const canExtra=!busy&&p.done&&p.extras<p.extraLimit&&!state.paused.processing&&!$('pulseForm').dataset.dirty;
  const schedule=c.enabled?'Daily at '+String(c.hour).padStart(2,'0')+':00 '+esc(c.zone):'On demand';
  $('edition').innerHTML='<div class="pulseBanner"><div>'+icon('pulse',29)+' '+esc(c.brand)+'</div><strong>'+esc(label)+'</strong><span>'+schedule+(state.settings.autopilot.enabled&&state.settings.autopilot.includePulse?' · Auto-upload':' · Manual publishing')+'</span></div>'+
    '<div class="fields"><p>'+esc(s.note||'Create a narrated tech Short with six illustrated scenes. Each draft includes links to its sources.')+'</p>'+
@@ -108,11 +109,12 @@ function drawPulse(){
    (running&&job.approach?'<small>Rewrite '+Number(job.attempt)+' of 3 · '+esc(job.approach)+'</small>':'')+
    (running&&job.take?'<small>Scene '+Number(job.scene)+' of 6 · Take '+Number(job.take)+' of '+Number(job.takes)+'</small>':'')+
    '<div class="between">'+pill(s.model||'Local AI',s.stage==='Failed'?'bad':'good')+
-   '<button class="primary" id="runPulse" '+(canRun?'':'disabled')+'>'+(p.done?'Created today':busy?'In queue':['Skipped','Failed'].includes(s.stage)?'Retry Pulse':'Create today’s draft')+'</button></div>'+
+   '<button class="primary" id="runPulse" '+(canRun||canExtra?'':'disabled')+'>'+(busy?'In queue':p.done?(p.extras>=p.extraLimit?'Daily limit reached':'Create another draft'):['Skipped','Failed'].includes(s.stage)?'Retry Pulse':'Create today’s draft')+'</button></div>'+
+   (p.done&&p.extras?'<small>'+Number(p.extras)+' extra '+(p.extras===1?'draft':'drafts')+' today · Extra drafts skip auto-upload</small>':'')+
    '<output id="runMessage" role="status"></output></div>'+mediaControls();
  $('runPulse').onclick=async ev=>{
    ev.currentTarget.disabled=true;
-   try{state.settings=await post('settings/pulse-run');drawPulse()}
+   try{state.settings=await post('settings/pulse-run',p.done?{extra:true}:undefined);drawPulse()}
    catch(err){notice($('runMessage'),err.message,true)}
  };
  const recent=allClips().filter(({j})=>j.kind==='news');

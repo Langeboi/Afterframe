@@ -387,7 +387,7 @@ def mutate(params,data):
             write(STATE/"pulse-settings.json",pulse.validate(data))
             t.event("Pulse settings saved")
         elif op=="pulse-run":
-            pulse.request(STATE,OUT)
+            pulse.request(STATE,OUT,extra=isinstance(data,dict) and data.get("extra") is True)
         elif op=="redo":
             if data.get("scope")=="short":
                 key,n=data.get("key"),data.get("clip")
