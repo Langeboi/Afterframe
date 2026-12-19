@@ -172,7 +172,10 @@ class Editing(unittest.TestCase):
         self.assertLess(len(big), len(windows))
         self.assertIn(len(windows)-1, big)  # The payoff line.
         script = focus.overlay(clip, "", lambda t: f"{t:.2f}", lambda t: [t], (), 16/9)
-        self.assertIn(r"\fscx118", script)
+        self.assertIn(r"\fscx110", script)
+        sizes = [int(x) for x in __import__("re").findall(r"\\fs(\d+)\\fn", script)]
+        self.assertTrue(sizes)
+        self.assertLessEqual(max(sizes), round(58*focus.BIG))  # Text stays modest.
 
     def test_graph_fill_layer_and_mirror(self):
         graph = focus.graph(16/9, [(0, 2, .5, 1920), (2, 4, .4)], [(4, 6, .5)], mirror=True)

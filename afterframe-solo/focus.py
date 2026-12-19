@@ -380,7 +380,11 @@ def caption_windows(clip, max_chars=30):
         yield i,j,begin-offset,finish-offset
 
 
-BIG = 1.32
+# Caption and headline sizes in pixels on the 1080x1920 frame. Kept modest so text
+# never covers much of the scene.
+CAPTION_SIZE = dict(speech=50, strong=53, accent=58)
+HEAD_SIZE = 52
+BIG = 1.18
 
 
 def scaled(clip, windows, marks):
@@ -426,7 +430,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     add(1,"Tag",0,duration,r"\an5\pos(524,1460)\fs32\fsp5\c&HFFFFFF&\alpha&H45&\bord2\blur2",brand)
     marks=accents.highlights(clip)
     lines = headline(clip["title"].upper())
-    size = min(fontsize(part,66,930) for part in lines)
+    size = min(fontsize(part,HEAD_SIZE,820) for part in lines)
     # A compact opening headline slides away, leaving the scene unobstructed.
     end = min(duration,max(5.2,min(7.5,len(clip["title"].split())*.55)))
     until = round(end*1000)
@@ -446,23 +450,23 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
         face,slant,kind = caption_face(clip,i,j)
         # Both rows enter together on the first word, even during rapid dialogue.
         split = row_split(tokens)
-        rows = [(0,split,y if split==len(tokens) else y-34,False)]
+        rows = [(0,split,y if split==len(tokens) else y-27,False)]
         if split < len(tokens):
-            rows.append((split,len(tokens),y+32,True))
+            rows.append((split,len(tokens),y+26,True))
         for first,last,cy,accent in rows:
             text = " ".join(tokens[first:last])
-            limit = 78 if accent else 70 if kind in ("urgent","reveal") else 66
+            limit = CAPTION_SIZE["accent" if accent else "strong" if kind in ("urgent","reveal") else "speech"]
             if k in big:
                 # A larger phrase pops in slightly oversized and settles.
-                size = fontsize(text, round(limit*BIG), 900 if face=="DejaVu Serif" else 980)
-                pop = r"\fscx118\fscy118\t(0,130,\fscx100\fscy100)"
-                cy = cy-10 if cy<y else cy+10 if cy>y else cy
+                size = fontsize(text, round(limit*BIG), 760 if face=="DejaVu Serif" else 840)
+                pop = r"\fscx110\fscy110\t(0,130,\fscx100\fscy100)"
+                cy = cy-5 if cy<y else cy+5 if cy>y else cy
             else:
-                size = fontsize(text, limit, 740 if face=="DejaVu Serif" else 820)
+                size = fontsize(text, limit, 640 if face=="DejaVu Serif" else 710)
                 pop = ""
             fx = rf"\an5\fs{size}\fn{face}\fsp1\i{int(slant or (accent and kind=="speech"))}"+pop
             emphasis=any(i+n in marks for n in range(first,last))
             position=accents.motion(510,cy,0,emphasis)
             shown=accents.painted(tokens[first:last],i+first,marks)
-            add(3,"Voice",begin,finish,fx+position+r"\bord5\3c&H000000&\shad2\4a&H60&\c&HFFFFFF&",shown)
+            add(3,"Voice",begin,finish,fx+position+r"\bord4\3c&H000000&\shad2\4a&H60&\c&HFFFFFF&",shown)
     return "".join(events)
