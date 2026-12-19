@@ -96,6 +96,20 @@ def plan(source, clip, ratio):
     return crops
 
 
+def settled(x):
+    """A crop centre, or the destination of an eased (from, to, seconds) move."""
+    return x[1] if isinstance(x,(tuple,list)) else x
+
+
+def position(a,x):
+    """FFmpeg expression for a crop centre. Moves ease in and out (smoothstep)."""
+    if not isinstance(x,(tuple,list)):
+        return f"{x:.5f}"
+    x0,x1,d=x
+    u=f"clip((t-{a:.3f})/{max(d,.05):.3f},0,1)"
+    return f"({x0:.5f}+{x1-x0:.5f}*{u}*{u}*(3-2*{u}))"
+
+
 def rhythm(clip,ratio,tight,medium):
     """Cut between a detected crop and a wider view on speech beats within long holds."""
     if not clip.get("edit") or ratio<=1.51:
@@ -134,6 +148,7 @@ def rhythm(clip,ratio,tight,medium):
             boundary=round(min(options)[1]*30)/30
             result[view].append((a,boundary,x))
             a=boundary
+            x=settled(x)  # A move happens once, at the start of the span.
             view=other if view==level else level
             cuts+=1
         result[view].append((a,b,x))
@@ -156,7 +171,7 @@ def graph(ratio, crops, medium=()):
     for height, spans in layers:
         # Evaluate both filters on the same integer output frame to avoid a flash at cuts.
         intervals = [f"between(round(t*30),{round(a*30)},{round(b*30)-1})" for a,b,_ in spans]
-        xpos = "+".join(f"{active}*{c[2]:.5f}" for active,c in zip(intervals,spans))
+        xpos = "+".join(f"{active}*{position(c[0],c[2])}" for active,c in zip(intervals,spans))
         active = "+".join(intervals)
         graph += (f"[base{height}];[v{height}]scale=-2:{height},"
                   f"crop=1080:{height}:x='iw*({xpos})-ow/2':y=0[sub{height}];"

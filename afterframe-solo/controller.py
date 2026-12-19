@@ -1,5 +1,6 @@
 """Single-host Afterframe Solo processor."""
 import caption_sync
+import feedback
 import resources
 import worker
 import media
@@ -162,6 +163,14 @@ def apply_settings(key):
             resources.PROFILE[field]=chosen
         elif field in resources.AUTOMATIC:
             resources.PROFILE[field]=resources.AUTOMATIC[field]
+    try:
+        taste=feedback.summary(STATE,OUT,settings["score"])
+    except OSError as exc:
+        taste=dict(score=settings["score"],kept=[],deleted=[])
+        t.event("Could not read Short feedback",level="warn",**t.describe(exc))
+    worker.SETTINGS["taste"]=taste
+    if taste["score"]!=settings["score"]:
+        t.event("Minimum score adjusted from your feedback",key,configured=settings["score"],learned=taste["score"])
     t.event("Processing settings applied",key,style=settings["style"],ranking=settings["ranking"],limit=settings["limit"],
             minimum=settings["minimum"],maximum=settings["maximum"],contextMax=settings["contextMax"],score=settings["score"])
     return settings
@@ -304,6 +313,7 @@ def render_clip(source,key,c,index,total,settings,series,staging,name,started):
     entry=dict(**short_metadata.publication(c,series),elapsed_s=elapsed,sync=sync,
                edit=c.get("edit"),style=settings["style"],kind=c["kind"],
                genre=c.get("genre","Entertainment"),series=series,file=name,render_s=render_s,
+               score=c.get("score"),pace=c.get("pace"),
                start=c["start"], end=c["start"]+c["_output_length"] if "_output_length" in c else c["end"])
     return caption,entry
 

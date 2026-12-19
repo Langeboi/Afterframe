@@ -417,6 +417,41 @@ class Dashboard(TestCase):
         self.assertEqual(self.client.get("/video/"+self.key+"/2").content,b"second")
         self.assertEqual(self.client.get("/export/"+self.key+"/1").status_code,404)
 
+    def test_bulk_delete_records_reason(self):
+        import controller,media
+        self.finished()
+        folder=d.OUT/self.key
+        data=d.read(folder/"episode.json")
+        data["clips"][0].update(score=71,edit=dict(tone="quiet",editor="model"))
+        data["clips"].append(dict(data["clips"][0],file="next.mp4"))
+        write(folder/"episode.json",data)
+        (folder/"next.mp4").write_bytes(b"second")
+        endpoint="/api/settings/delete-shorts"
+        shorts=[self.key+"/1",self.key+"/2"]
+        self.assertEqual(self.post(endpoint,json=dict(shorts=[])).status_code,400)
+        self.assertEqual(self.post(endpoint,json=dict(shorts=shorts,reason="nope")).status_code,400)
+        self.assertEqual(self.post(endpoint,json=dict(shorts=["../x/1"])).status_code,400)
+        self.assertEqual(self.post(endpoint,json=dict(shorts=[self.key+"/3"])).status_code,400)
+        response=self.post(endpoint,json=dict(shorts=shorts,reason="boring"))
+        self.assertEqual(response.status_code,202)
+        self.assertEqual(response.json(),{"queued":2})
+        marker=d.read(media.deleted(d.STATE,self.key,1))
+        self.assertEqual((marker["reason"],marker["score"],marker["tone"],marker["title"]),("boring",71,"quiet","One clip"))
+        self.assertEqual(self.state()["jobs"][0]["clips"],[])
+        self.assertEqual(self.state()["settings"]["taste"]["counts"],dict(kept=0,deleted=2))
+        self.assertIn("boring",self.state()["settings"]["reasons"])
+        for request in sorted(d.STATE.glob("purge-*.json")):
+            controller.purge_short(d.STATE,d.OUT,request)
+        self.assertFalse((folder/"next.mp4").exists())
+
+    def test_single_delete_accepts_reason(self):
+        import media
+        self.finished()
+        payload=dict(confirm=self.key+"/1",reason="cut")
+        self.assertEqual(self.post(self.base+"delete",json=dict(payload,extra=1)).status_code,400)
+        self.assertEqual(self.post(self.base+"delete",json=payload).status_code,202)
+        self.assertEqual(d.read(media.deleted(d.STATE,self.key,1))["reason"],"cut")
+
     def test_delete_rechecks_output_identity(self):
         import controller
         self.finished()

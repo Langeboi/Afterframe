@@ -232,16 +232,15 @@ function showEditor(j,c,buttons){
  '<a class="button" id="bundle" download href="/export/'+target+'">'+icon('download',16)+'Studio ZIP</a></div>'+
  '<output role="status"></output></form>';
  dialog(nameOf(j)+' · Short '+n,'<div class="player"><div><video src="/video/'+target+'" controls playsinline preload="metadata"></video>'+
- '<div class="line">'+buttons+redoButton(j,c)+'<button class="danger" id="deleteLocal" '+(c.status==='Check Studio'?'disabled':'')+'>Delete Short</button></div>'+info+'</div><div>'+formHtml+
+ '<div class="line">'+buttons+redoButton(j,c)+'<button class="danger" id="deleteLocal" title="Delete key" '+(c.status==='Check Studio'?'disabled':'')+'>'+icon('trash',16)+'Delete Short</button></div>'+info+'</div><div>'+formHtml+
  (local&&channel.id?'<button id="review">'+icon('youtube')+'Review upload</button>':local?link('youtube','YouTube settings'):'')+'</div></div>');
  $('modal').classList.add('wide');
  const form=$('draftForm'),out=form.querySelector('output'),review=$('review'),bundle=$('bundle');
  const base='clip/'+target+'/';
  $('deleteLocal').onclick=()=>{
-    if(!window.confirm('Delete local Short '+n+' “'+c.title+'” from '+nameOf(j)+'? This permanently removes its video, preview and local draft. The source and any YouTube upload stay intact.'))return;
-    $('deleteLocal').disabled=true;
-    post(base+'delete',{confirm:target}).then(async()=>{$('modal').close();await update()})
-      .catch(err=>{notice(out,err.message,true);$('deleteLocal').disabled=false});
+    // After deleting, carry on with the next Short so a batch can be reviewed in one pass.
+    const i=j.clips.findIndex(x=>x.index===n),after=j.clips[i+1]||j.clips[i-1];
+    deleteShorts([target],()=>{if(after)player(key,after.index)});
  };
  function dirty(flag){
     if(review)review.disabled=flag;
@@ -332,5 +331,33 @@ function reviewMode(){
        await update();
     }catch(err){notice(form.querySelector('output'),err.message,true)}
     finally{button.disabled=false}
+ };
+}
+
+// One dialog for deleting one or many local Shorts. The optional reason teaches the scene picker.
+function deleteShorts(targets,done){
+ if(!targets.length)return;
+ const one=targets.length===1;
+ const titleOf=t=>{const [k,n]=t.split('/');const j=state.jobs.find(x=>x.key===k);const c=j?.clips.find(x=>x.index===Number(n));return c?c.title.split(' | ')[0]+' · '+nameOf(j):t};
+ const reasons=Object.entries(state.settings.reasons||{});
+ dialog(one?'Delete this Short?':'Delete '+targets.length+' Shorts?',
+  '<p><b>'+esc(one?titleOf(targets[0]):targets.slice(0,3).map(titleOf).join(', ')+(targets.length>3?' and '+(targets.length-3)+' more':''))+'</b></p>'+
+  '<p>Removes the local video, preview and draft. The source and any YouTube upload stay.</p>'+
+  (reasons.length?'<fieldset class="reasons"><legend>What was wrong? Optional, helps pick better scenes.</legend>'+
+   reasons.map(([k,label])=>'<label class="chip"><input type="radio" name="reason" value="'+k+'">'+esc(label)+'</label>').join('')+'</fieldset>':'')+
+  '<div class="line"><button data-close="1">Cancel</button><button class="danger" id="confirmDelete">'+icon('trash',16)+'Delete'+(one?'':' '+targets.length)+'</button></div><output role="status" id="deleteStatus"></output>');
+ const go=$('confirmDelete');
+ go.focus();
+ go.onclick=async()=>{
+   go.disabled=true;
+   const picked=$('detail').querySelector('input[name=reason]:checked');
+   const body={shorts:targets};
+   if(picked)body.reason=picked.value;
+   try{
+     await post('settings/delete-shorts',body);
+     $('modal').close();
+     await update();
+     if(done)done();
+   }catch(err){notice($('deleteStatus'),err.message,true);go.disabled=false}
  };
 }

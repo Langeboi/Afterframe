@@ -8,6 +8,7 @@ import delivery
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import RedirectResponse
 import media
+import feedback
 import pulse
 import dashboard_password as auth
 from contextlib import asynccontextmanager
@@ -342,10 +343,50 @@ def video(request):
     return FileResponse(path,media_type="video/mp4")
 
 
+TASTE={"at":0,"value":None}
+
+
+def taste(base):
+    """What the ranker has learned from kept and deleted Shorts. Refreshed once a minute."""
+    if TASTE.get("base")!=(base,STATE) or time.monotonic()-TASTE["at"]>60:
+        try:
+            value=feedback.summary(STATE,OUT,base)
+        except OSError:
+            value=None
+        TASTE.update(at=time.monotonic(),value=value,base=(base,STATE))
+    return TASTE["value"]
+
+
 def settings():
-    return dict(finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),pulse=pulse.status(STATE,OUT),autopilot=autopilot.status(STATE),processing=prefs.pipeline(STATE),youtube=prefs.defaults(STATE),
+    processing=prefs.pipeline(STATE)
+    return dict(reasons=feedback.REASONS,taste=taste(processing["score"]),finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),pulse=pulse.status(STATE,OUT),autopilot=autopilot.status(STATE),processing=processing,youtube=prefs.defaults(STATE),
                 connection=youtube.connection(youtube.primary()),pulseConnection=youtube.connection("pulse"),categories=prefs.CATEGORIES,
                 models=prefs.MODELS,speech=prefs.SPEECH)
+
+
+def delete_reason(data):
+    value=data.get("reason")
+    if value is not None and value not in feedback.REASONS:
+        raise prefs.Invalid("Choose a listed reason or none.")
+    return value
+
+
+def check_delete(key,n,path):
+    if (STATE/"uploads"/f"{key}-{n}.pending").exists():
+        raise prefs.Invalid("Check the pending transfer in YouTube Studio first.")
+    clips=read(OUT/key/"episode.json")["clips"]
+    if sum(c["file"]==path.name for c in clips)!=1:
+        raise prefs.Invalid("A different Short uses the same file.")
+
+
+def delete_short(key,n,path,clip,why=None):
+    """Queue one local Short for removal and keep what it teaches about scene choice."""
+    check_delete(key,n,path)
+    st=path.stat()
+    write(STATE/f"purge-{key}-{n}.json",True)
+    write(media.deleted(STATE,key,n),dict(file=path.name,version=[st.st_size,st.st_mtime_ns],**feedback.snapshot(clip,why)))
+    TASTE.pop("base",None)
+    t.event("Local Short deletion requested",key,clip=n,reason=why)
 
 
 def mutate(params,data):
@@ -362,17 +403,9 @@ def mutate(params,data):
                 return Response(status_code=404)
             path,clip=item
             if op=="delete":
-                if data!={"confirm":f"{key}/{n}"}:
+                if data.get("confirm")!=f"{key}/{n}" or set(data)-{"confirm","reason"}:
                     raise prefs.Invalid("Confirm the selected Short.")
-                if (STATE/"uploads"/f"{key}-{n}.pending").exists():
-                    raise prefs.Invalid("Check the pending transfer in YouTube Studio first.")
-                clips=read(OUT/key/"episode.json")["clips"]
-                if sum(c["file"]==path.name for c in clips)!=1:
-                    raise prefs.Invalid("A different Short uses the same file.")
-                st=path.stat()
-                write(STATE/f"purge-{key}-{n}.json",True)
-                write(media.deleted(STATE,key,n),dict(file=path.name,version=[st.st_size,st.st_mtime_ns]))
-                t.event("Local Short deletion requested",key,clip=n)
+                delete_short(key,n,path,clip,delete_reason(data))
                 return JSONResponse({"queued":True},202)
             if op=="upload":
                 return JSONResponse(youtube.send_one(STATE,key,n,path,prefs.draft(STATE,key,n,clip),data))
@@ -383,6 +416,24 @@ def mutate(params,data):
             return JSONResponse(prefs.draft(STATE,key,n,clip))
         if "key" in params:
             return Response(status_code=404)
+        if op=="delete-shorts":
+            shorts=data.get("shorts")
+            if (not isinstance(shorts,list) or not 1<=len(shorts)<=200 or set(data)-{"shorts","reason"}
+                    or not all(isinstance(x,str) and re.fullmatch(r"[a-f0-9]{20}/([1-9]|10)",x) for x in shorts)):
+                raise prefs.Invalid("Select the Shorts to delete.")
+            why=delete_reason(data)
+            targets=[]
+            for x in dict.fromkeys(shorts):
+                key,n=x.split("/")
+                item=clip_file(key,int(n))
+                if not item:
+                    raise prefs.Invalid("One of the selected Shorts is no longer available. Refresh and try again.")
+                targets.append((key,int(n),*item))
+            for key,n,path,clip in targets:
+                check_delete(key,n,path)
+            for key,n,path,clip in targets:
+                delete_short(key,n,path,clip,why)
+            return JSONResponse({"queued":len(targets)},202)
         if op=="pulse":
             write(STATE/"pulse-settings.json",pulse.validate(data))
             t.event("Pulse settings saved")

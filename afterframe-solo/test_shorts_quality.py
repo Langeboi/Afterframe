@@ -1,0 +1,162 @@
+"""Scene shortlist, final comparison, speaker following and keep/delete feedback."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import close
+from close import Face
+import feedback
+import focus
+import resources
+import worker
+
+
+def finalist(n, score=80):
+    return dict(title=f"Scene {n}", score=score, pace=4, start=n*100, end=n*100+40,
+                edit=dict(tone="neutral"), words=[[n*100, n*100+1, f"line{n}."]])
+
+
+class Ranking(unittest.TestCase):
+    def test_six_gb_card_picks_qwen3_4b(self):
+        self.assertEqual(resources.choose(24, 26000, 5400)["llm"], "qwen3:4b")
+        self.assertEqual(resources.choose(24, 26000, 9000)["llm"], "qwen3:8b")
+        self.assertEqual(resources.choose(2, 4000, 0)["llm"], "qwen3:1.7b")
+
+    def test_shortlist_keeps_strong_openings_and_spread(self):
+        block = []
+        for i in range(120):
+            block.append((i*2, i*2+1.5, "Why did you lie to me?" if i % 10 == 0 else "fine"))
+        choices = [(i, i+2) for i in range(100)]
+        intervals = {(i, j): (block[i][0], block[j][1]) for i, j in choices}
+        kept = worker.shortlist(block, choices, intervals)
+        openings = {i for i, _ in kept}
+        self.assertEqual(len(openings), worker.OPENINGS)
+        # Every question-led opening outranks the flat ones.
+        self.assertTrue({0, 10, 20, 30, 40, 50, 60, 70, 80, 90} <= openings)
+        self.assertEqual(kept, sorted(kept))
+
+    def test_head_to_head_reorders_and_drops_weak(self):
+        pool = [finalist(n) for n in range(4)]
+        with patch.object(worker.story_arc, "request", return_value=dict(ranking=[2, 0], weak=[3])) as ask:
+            ranked = worker.head_to_head(pool)
+        self.assertEqual([p["title"] for p in ranked], ["Scene 2", "Scene 0", "Scene 1"])
+        self.assertEqual(ranked[0]["edit"]["final_rank"], 1)
+        self.assertIn("finalists", ask.call_args[0][1])
+
+    def test_head_to_head_never_drops_everything_and_survives_errors(self):
+        pool = [finalist(n) for n in range(2)]
+        with patch.object(worker.story_arc, "request", return_value=dict(ranking=[1, 0], weak=[0, 1])):
+            self.assertEqual(len(worker.head_to_head(pool)), 2)
+        with patch.object(worker.story_arc, "request", side_effect=OSError):
+            self.assertIs(worker.head_to_head(pool), pool)
+
+    def test_owner_taste_reaches_the_final_round(self):
+        pool = [finalist(n) for n in range(2)]
+        taste = dict(score=70, kept=["Kept one"], deleted=[dict(title="Dull", reason="Not interesting")])
+        with patch.dict(worker.SETTINGS, taste=taste), \
+                patch.object(worker.story_arc, "request", return_value=dict(ranking=[0, 1], weak=[])) as ask:
+            worker.head_to_head(pool)
+            self.assertEqual(worker.minimum_score(), 70)
+        self.assertEqual(ask.call_args[0][1]["owner_kept"], ["Kept one"])
+
+    def test_select_runs_final_round_over_eligible_scenes(self):
+        from test_pipeline import dialogue, judge
+        calls = []
+        def final(pool):
+            calls.append(len(pool))
+            return pool
+        worker.select(dialogue(), 42, judge, final=final)
+        self.assertEqual(calls, [])  # A single scene needs no comparison.
+
+
+class Following(unittest.TestCase):
+    def samples(self, groups):
+        return [(6*i, g) for i, g in enumerate(groups)]
+
+    def test_follows_each_speaker_and_eases_between_them(self):
+        talking_left = [Face(.3, .1, 100, 12), Face(.7, .1, 100, 1)]
+        talking_right = [Face(.3, .1, 100, 1), Face(.7, .1, 100, 12)]
+        part = self.samples([talking_left]*10 + [talking_right]*10)
+        spans = close.follow(part, 6*20, 2.4)
+        self.assertEqual(len(spans), 2)
+        (a0, b0, h0, x0), (a1, b1, h1, x1) = spans
+        self.assertEqual((h0, h1), (1200, 1200))
+        self.assertAlmostEqual(x0, .3, places=2)
+        self.assertIsInstance(x1, tuple)
+        self.assertAlmostEqual(x1[0], .3, places=2)
+        self.assertAlmostEqual(x1[1], .7, places=2)
+        self.assertEqual(b0, a1)
+
+    def test_ignores_short_replies_and_close_pairs(self):
+        left = [Face(.3, .1, 100, 12), Face(.7, .1, 100, 1)]
+        right = [Face(.3, .1, 100, 1), Face(.7, .1, 100, 12)]
+        self.assertIsNone(close.turns(self.samples([left]*12 + [right]*3 + [left]*5), 2.4))
+        near = [Face(.45, .1, 100, 12), Face(.55, .1, 100, 1)]
+        self.assertIsNone(close.turns(self.samples([near]*20), 2.4))
+
+    def test_graph_eases_crop_position(self):
+        expr = focus.position(2, (.3, .7, .6))
+        self.assertIn("clip((t-2.000)/0.600,0,1)", expr)
+        self.assertEqual(focus.position(0, .5), "0.50000")
+        graph = focus.graph(16/9, [(0, 2, .3), (2, 5, (.3, .7, .6))])
+        self.assertIn("(0.30000+0.40000*", graph)
+
+    def test_rhythm_moves_only_once(self):
+        clip = dict(start=0, end=20, edit=dict(turn=6, payoff=12),
+                    words=[[i*.5, i*.5+.4, "word."] for i in range(40)])
+        tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 20, (.3, .7, .6))], [])
+        moving = [x for _, _, x in tight+medium if isinstance(x, tuple)]
+        self.assertEqual(len(moving), 1)
+
+
+class Feedback(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.state, self.out = self.root/"state", self.root/"out"
+        (self.state/"uploads").mkdir(parents=True)
+        self.out.mkdir()
+
+    def kept(self, key, score):
+        (self.out/key).mkdir()
+        (self.out/key/"episode.json").write_text(json.dumps(dict(clips=[dict(
+            title=f"Kept {score}", score=score, start=0, end=40, kind="tv")])))
+        (self.state/"uploads"/f"{key}-1.sent").write_text(json.dumps(dict(automatic=False, destination="main")))
+
+    def deleted(self, key, score, reason="boring"):
+        marker = self.state/f"deleted-{key}-1.json"
+        marker.write_text(json.dumps(dict(file="x.mp4", version=[1, 1],
+                                          **feedback.snapshot(dict(title="Gone", score=score, start=0, end=40), reason))))
+
+    def test_threshold_waits_for_enough_decisions(self):
+        for n in range(3):
+            self.kept(f"{n:020x}", 90)
+            self.deleted(f"{n+50:020x}", 70)
+        self.assertEqual(feedback.summary(self.state, self.out, 65)["score"], 65)
+
+    def test_threshold_moves_within_bounds(self):
+        for n in range(6):
+            self.kept(f"{n:020x}", 88+n)
+            self.deleted(f"{n+50:020x}", 66+n)
+        taste = feedback.summary(self.state, self.out, 65)
+        self.assertGreater(taste["score"], 71)
+        self.assertLessEqual(taste["score"], 75)
+        self.assertEqual(taste["counts"], dict(kept=6, deleted=6))
+        self.assertEqual(taste["deleted"][0]["reason"], "Not interesting")
+
+    def test_render_reasons_and_autopilot_are_not_taste(self):
+        for n in range(6):
+            self.deleted(f"{n+50:020x}", 95, "framing")
+        (self.out/("f"*20)).mkdir()
+        (self.out/("f"*20)/"episode.json").write_text(json.dumps(dict(clips=[dict(title="Auto", score=40, start=0, end=40)])))
+        (self.state/"uploads"/f"{'f'*20}-1.sent").write_text(json.dumps(dict(automatic=True)))
+        taste = feedback.summary(self.state, self.out, 65)
+        self.assertEqual(taste["score"], 65)
+        self.assertEqual(taste["deleted"], [])
+        self.assertEqual(taste["kept"], [])
+        self.assertEqual(taste["reasons"], dict(framing=6))
+
+
+if __name__ == "__main__":
+    unittest.main()
