@@ -4,6 +4,14 @@ Control uses a near-black background with blue highlights. These screenshots sho
 
 [![Solo dashboard showing the current render, next episodes, Pulse retry and both YouTube channels](Afterframe-Midnight.png)](Afterframe-Midnight.png)
 
+## Pulse scenes and hardware
+
+[Watch the 38-second preview with dim scenery and blinking lights](Pulse-Scenes.mp4) · [See the hardware close-ups](Pulse-Hardware.jpg)
+
+The video uses the same hand-written script and recorded narration as the earlier comparison. Caption timing is estimated. This preview uses a single motion sample per frame and is scaled to 540 × 960 for download. Pulse renders at 1080 × 1920. The gallery shows generic devices with brief labels pointing to individual components.
+
+[![Pulse foreground illustrations over a city, server racks, vault, circuit board, desk and factory](Pulse-Settings.jpg)](Pulse-Settings.jpg)
+
 ## Pulse 3D animation
 
 [Watch the narrated MP4](Pulse-Motion.mp4) or [browse 16 examples of the updated lighting](Pulse-Gallery.jpg). The 3D video uses three motion samples per frame and the same recorded narration, estimated captions and script as the earlier example below.

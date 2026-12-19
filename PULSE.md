@@ -106,6 +106,14 @@ Kokoro narrates each scene separately. Sentence timings use the synthesized audi
 
 ### Illustrated explanations
 
+[Watch the dim scenery preview](design/Pulse-Scenes.mp4) · [See the six settings](design/Pulse-Settings.jpg) · [Inspect the hardware illustrations](design/Pulse-Hardware.jpg)
+
+**Pulse → Production → Scene backgrounds** is on by default, including after an upgrade. Turn it off to restore the plain gradient. The setting affects newly rendered Pulse Shorts. TV and movie edits are unchanged.
+
+The compositor picks a skyline, desk, factory, vault, circuit board or server aisle to suit the action. It holds the scenery still across camera moves. Rooftop beacons, windows and equipment indicators brighten and fade independently. The compositor dims the scenery behind the headline, subject and captions. Text-only scenes keep the plain background. Check **Animating Pulse** in Activity or the scene settings in `pulse.json` to see which locations were used.
+
+Spoken device names help select the subject. Short tracking labels identify parts such as an Ethernet port or the contacts on a processor socket. The models illustrate common hardware layouts, including a keyed M.2 SSD, a desktop memory module and an eight-port switch. Internal structures, exposed layers and spacing in exploded views are simplified. Treat these as generic examples. Verify model-specific features against the manufacturer’s documentation before publishing.
+
 **3D animation** and **High-detail animation** are enabled by default. Pulse combines procedural diagrams with 3D subjects using a bundled kit of meshes made in Blender. It moves the camera through the scene and animates individual parts such as impellers, cooling fins, lenses and chip packages. The style is illustrative. Dimensions and component counts can differ from an actual product.
 
 With **Quality mode** and **3D animation** enabled, Pulse tries four camera paths at six points in each eligible scene. It scores movement, framing and edge clipping, favors different angles across scenes and uses the daily edition and spoken line to vary its choices. A change of angle can follow a phrase boundary in longer scenes. Captions stay sharp and in place. The review desk shows the preview count, planned angle changes and sampling level. Search Activity for **Pulse scene framed** to see a single choice. The Studio ZIP records the camera plan for each scene in `pulse.json`.

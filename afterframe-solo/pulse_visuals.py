@@ -5,6 +5,7 @@ import re
 
 import pulse_explain
 import pulse_motion
+import pulse_parts
 
 ease = pulse_explain.ease
 WHITE, AQUA, GOLD, CORAL = "#f4f7ff", "#6febdd", "#ffd080", "#ff836e"
@@ -60,6 +61,10 @@ def direct(beats, words):
         if packets and i==0 and re.search(r"\b(photo|picture|image|postcard)\b",line,re.I):
             choices.append(("postcard",re.search(r"lost|missing|loss|hole",line,re.I)))
         if shot in TECHNICAL:
+            choices.append((shot,None))
+        # Prefer the part the viewer just heard over an abstract capacity
+        # or price metaphor. Keep explicit packet demonstrations intact.
+        if not packets and pulse_parts.device(line)==shot:
             choices.append((shot,None))
         # A concrete noun can anchor the opening. A model-suggested generic
         # chip is a poor choice for a lawsuit, breach or service announcement.

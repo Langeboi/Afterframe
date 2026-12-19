@@ -48,6 +48,7 @@ function drawPulse(){
      '<audio controls preload="none" id="voicePreview" aria-labelledby="voiceLabel"></audio></div>'+
      field('cinematic','3D animation · moving parts and camera transitions',c.cinematic,'check')+
      field('detail','High-detail animation · smoother motion, edges and shadows',c.detail,'check')+
+     field('backgrounds','Scene backgrounds · dim scenery with subtle blinking lights',c.backgrounds,'check')+
      field('music','Original synth backing and transitions',c.music,'check')+
      '</div>'+head('News sources','<button type="button" id="pulseAllFeeds">Select all</button>')+'<div class="fields">'+
      '<small>Choose at least two publishers. Feeds from the same company count once. Include security, hardware and research feeds for a wider search.</small>'+

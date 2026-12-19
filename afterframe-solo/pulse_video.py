@@ -2,6 +2,7 @@
 import caption_sync
 import pulse_visuals
 import pulse_scenes
+import pulse_sets
 import hashlib
 from functools import lru_cache
 import math
@@ -218,6 +219,15 @@ def backdrop():
     return Image.fromarray(np.stack([6+12*g+6*rim,9+30*g+4*rim,18+46*g+19*rim],axis=2).astype("uint8"))
 
 
+@lru_cache(maxsize=2)
+def scene_layers(setting,seed):
+    from PIL import Image
+    if setting=="plain":
+        return backdrop(),()
+    scenery,lamps=pulse_sets.scenery(setting,seed)
+    return Image.composite(scenery,backdrop(),pulse_sets.visibility()),lamps
+
+
 def groups(words):
     """Hold an entire thought in place. Avoid stranding the last word of a clause."""
     def split(row):
@@ -284,6 +294,9 @@ def subject(image,stage,beat,t,u,detail,samples=1):
     if model is not None:
         model.putalpha(ImageChops.multiply(model.getchannel("A"),feather()))
         base=image.crop((0,470,1080,1294))
+        if beat.get("setting","plain")!="plain":
+            shadow=model.getchannel("A").reduce(8).filter(ImageFilter.GaussianBlur(3))
+            base.paste("#030a15",(0,19,1080,843),shadow.point(lambda v:v*.58).resize(model.size))
         base.paste(model,(0,0),model)
         if view==kind:
             pulse_motion.annotate(base,stage,kind,t,pos,fit)
@@ -310,9 +323,11 @@ def subject(image,stage,beat,t,u,detail,samples=1):
 
 def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=None,samples=1):
     from PIL import Image,ImageDraw
-    image=backdrop().copy()
     i=max(n for n,beat in enumerate(beats) if beat["start"]<=t)
     beat=beats[i]
+    background,lamps=scene_layers(beat.get("setting","plain"),beat.get("set_seed",0))
+    image=background.copy()
+    pulse_sets.illuminate(image,lamps,t)
     age=t-beat["start"]
     length=beat["end"]-beat["start"]
     u=min(1,age/max(.01,length))
@@ -322,7 +337,8 @@ def frame(beats,captions,t,brand,stills=None,detail=True,stage=None,transition=N
     if visual!="phrase" and (physical or not pulse_visuals.illustration(image,beat,pulse_visuals.progress(beat,u),fit)):
         subject(image,stage,beat,t,u,detail,samples)
     if insert:
-        art=backdrop().copy()
+        art=background.copy()
+        pulse_sets.illuminate(art,lamps,t)
         art.paste(stills[i],(92,575))
         image=Image.blend(image,art,pulse_explain.ease((min(1.7,.32*length)-age)/.26))
     # Dissolve only the outgoing artwork. Captions always follow the new speech.
@@ -377,7 +393,8 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
     log.stage("Aligning Pulse captions")
     words,sync=caption_sync.review(audio,words,0,duration,pulse=True,pull=os.getenv("AUTO_PULL","1")=="1")
     visuals=pulse_visuals.direct(beats,words)
-    log.stage("Animating Pulse",duration_s=round(duration,2),detail=detail,visuals=visuals,
+    locations=pulse_sets.plan(beats,settings.get("backgrounds",True),settings.get("edition",""))
+    log.stage("Animating Pulse",backgrounds=locations,duration_s=round(duration,2),detail=detail,visuals=visuals,
               subjects=[b["art"] for b in beats],
               diagrams=[(b["explanation"] or {}).get("kind") for b in beats])
     output=folder/"pulse.mp4"

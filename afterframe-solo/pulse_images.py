@@ -14,7 +14,8 @@ import telemetry as log
 def workflow(checkpoint, title, scene, width):
     subject=SUBJECTS[scene["art"]]
     prompt=("Detailed technical illustration of a "+subject+". Three-quarter view on a deep navy backdrop, "
-            "precise geometry, layered materials, cyan rim light, acid green highlights, no typography. "
+            "one recognizable unbranded example with realistic proportions, correct orientation, "
+            "physically connected components, restrained cyan rim light, no typography. "
             + title + ". " + scene["label"] + ". " + scene["line"])
     seed=int(hashlib.sha256(prompt.encode()).hexdigest()[:12],16)
     def node(kind,**inputs):
@@ -22,7 +23,7 @@ def workflow(checkpoint, title, scene, width):
     return {
         "1":node("CheckpointLoaderSimple",ckpt_name=checkpoint),
         "2":node("CLIPTextEncode",clip=["1",1],text=prompt),
-        "3":node("CLIPTextEncode",clip=["1",1],text="letters, text, chart, watermark, logo, people, portrait, photo"),
+        "3":node("CLIPTextEncode",clip=["1",1],text="letters, text, chart, watermark, logo, people, portrait, photo, imaginary ports, duplicate components, impossible geometry"),
         "4":node("EmptyLatentImage",width=width,height=width*3//4,batch_size=1),
         "5":node("KSampler",seed=seed,steps=24,cfg=6.0,sampler_name="euler",scheduler="normal",
                  denoise=1.0,model=["1",0],positive=["2",0],negative=["3",0],latent_image=["4",0]),

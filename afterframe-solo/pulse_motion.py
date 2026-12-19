@@ -91,19 +91,34 @@ def memory_die(p,t,x,y,z,open_amount):
     p("case",(x+open_amount*1.25,y,z+.106+open_amount*.15),(.714,.63,.044),INK)
 
 
+def footprint(p,x,y,w,h):
+    """Illustrative solder lands under a lifted surface-mount package."""
+    p("case",(x,y,.081),(w,h,.038),PCB)
+    for i in range(8):
+        for j in range(10):
+            if 1<i<6 and 2<j<7:
+                continue
+            p("box",(x+(i-3.5)*w/9,y+(j-4.5)*h/11,.103),
+              (.056*w,.049*h,.009),GOLD)
+
+
 def electronics(p,t,lift,zoom):
     p("case",(0,0,0),(7.54,3.54,.12),PCB)
     p("box",(0,0,-.078),(7.46,3.46,.04),GOLD)
     p("case",(-3.85,0,.03),(.13,3.84,.93),METAL)
     for i in range(4):
         p("case",(-3.6,-1.23+i*.81,.24),(.48,.62,.34),SILVER)
-    for x,n in ((-3.1,14),(-2.01,53)):
+    # PCIe x16 edge, 11 contacts before the key and 71 after it (one face).
+    for x,n in ((-3.10,11),(-2.26,71)):
         p("box",(x+.032*(n-1),-1.91,0),(.064*n+.08,.34,.1),PCB)
         for j in range(n):
             p("box",(x+.064*j,-1.935,0),(.041,.27,.11),GOLD)
     p("key",(2.83,1.62,.23),(1.2,.46,.38),INK)
-    for j in range(8):
-        p("box",(2.35+.138*j,1.62,.43),(.09,.24,.02),GUN)
+    for row in (-1,1):
+        for j in range(4):
+            x=2.83+(j-1.5)*.27
+            p("box",(x,1.62+row*.103,.423),(.218,.16,.022),GUN)
+            p("box",(x,1.62+row*.103,.437),(.156,.114,.014),INK)
     for side in (-1,1):
         for j in range(14):
             y=(j-6.5)*.216
@@ -125,7 +140,7 @@ def electronics(p,t,lift,zoom):
     for i,(x,y) in enumerate([(x,s*1.32) for s in (-1,1) for x in (-.81,0,.81)]+
                              [(s*1.48,y) for s in (-1,1) for y in (-.41,.41)]):
         z=.155+lift*(.29+.08*cos(4*t+i*.72))+(zoom*1.18 if i==1 else 0)
-        p("case",(x,y,.08),(.76,.67,.03),GOLD)
+        footprint(p,x,y,.76,.67)
         lid=ease((zoom-.52)/.38) if i==1 else 0
         if i==1:
             memory_die(p,t,x,y,z,lid)
@@ -136,8 +151,6 @@ def electronics(p,t,lift,zoom):
         p("box",(x+1.25*lid,y-.224,top),(.53,.04,.008),AQUA if i==1 else TEAL)
         for j in range(3):
             p("box",(x+1.25*lid-.08,y+.12-j*.05,top),(.31-.06*j,.014,.009),GUN)
-        for j in range(6):
-            p("box",(x-.24+j*.098,y,z-.073),(.045,.65,.045),GOLD)
     p("case",(0,0,.161),(1.77,1.59,.18),PCB)
     p("case",(0,0,.26),(1.39,1.28,.08),SILVER)
     p("case",(0,0,.31),(1.32,1.21,.046),DIE)
@@ -351,12 +364,21 @@ def chip(p,t,u):
     for i in (-1,1):
         for j in (-1,1):
             screw(p,2*i,2*j,.45)
-    for j in range(16):
-        for k in range(16):
-            p("box",((j-7.5)*.216,(k-7.5)*.216,.535),(.124,.124,.088),GOLD)
+    # Spring contacts around the central keep-out, hinged load plate and lever.
+    for j in range(28):
+        for k in range(28):
+            if max(abs(j-13.5),abs(k-13.5))>4:
+                p("box",((j-13.5)*.124,(k-13.5)*.124,.535),(.076,.076,.088),GOLD,.32)
+    for i in range(-2,3):
+        for j in range(-1,2):
+            p("case",(i*.19,j*.238,.546),(.127,.178,.057),GUN)
+    p("pin",(0,2.24,.47),(.19,.19,2.94),GUN,pi/2,pi/2)
+    p("pin",(2.26,0,.49),(.105,.105,4.27),SILVER,0,pi/2)
+    p("pin",(2.04,-2.14,.49),(.105,.105,.48),SILVER,pi/2,pi/2)
     z=.69+.89*lift
     p("case",(0,0,z),(3.63,3.63,.19),PCB)
     p("case",(0,0,z+.11),(3.3,3.3,.048),INK)
+    p("box",(-1.69,-1.69,z+.103),(.125,.125,.02),GOLD,.785)
     for i in range(5):
         for j in range(5):
             x,y=(i-2)*.61,(j-2)*.61
@@ -394,45 +416,67 @@ def workers(p,t,u):
 def modules(p,t,u,ssd=False):
     for k in range(1 if ssd else 2):
         y=0 if ssd else (k-.5)*(2.01+.7*sin(pi*u))
-        p("case",(0,y,0),(7.7,1.74,.116),BODY if ssd else PCB)
+        # M.2 2280 card (80 x 22 mm) or a desktop DIMM (about 133 x 31 mm).
         if ssd:
-            p("rim",(3.62,y,.07),(.4,.4,.036),GOLD)
-        for i in range(88):
-            if ssd:
-                if i%5==1:
-                    p("box",(-3.78,y+(i//5-8)*.081,.022),(.4,.048,.12),GOLD)
-            elif i not in (37,38):
-                p("box",((i-43.5)*.084,y-.82,.05),(.057,.29,.042),GOLD)
-        n=5 if ssd else 8
-        for i in range(n):
-            x=(i-(n-1)/2)*(6.55/n)
+            p("case",(0,y,0),(7.54,2.20,.094),BODY)
+            # M-key splits the connector into two fingers. A plated mounting
+            # relief sits at the opposite end of the card.
+            for start,n in ((-.96,5),(-.49,28)):
+                p("box",(-3.865,start+.027*(n-1),0),(.27,.054*n,.094),PCB)
+                for i in range(n):
+                    p("box",(-3.876,start+.054*i,.053),(.24,.034,.018),GOLD)
+            p("rim",(3.701,0,.07),(.478,.478,.036),GOLD)
+            disk(p,3.701,0,.092,.322,.03,INK)
+            packages=[(-2.95,1.08,SILVER),(-1.83,.77,INK),
+                      (-.57,1.43,INK),(1.04,1.43,INK),(2.65,1.43,INK)]
+        else:
+            p("case",(0,y+.105,0),(7.7,1.55,.116),PCB)
+            # A keyed 288-contact DIMM has 144 gold fingers on each face.
+            for start,n in ((-3.68,69),(-.13,75)):
+                p("box",(start+.025*(n-1),y-.765,0),(.05*n,.257,.108),PCB)
+                for i in range(n):
+                    p("box",(start+i*.05,y-.782,.061),(.033,.204,.023),GOLD)
+            packages=[((i-3.5)*.877,.764,INK) for i in range(8)]
+        for i,(x,w,color) in enumerate(packages):
             z=.18+sin(pi*u)**2*(.68+.37*sin(3*t-i+k))
-            w=5.81/n
-            p("case",(x,y,.081),(w,1.09,.038),GOLD)
-            p("case",(x,y,z),(w,1.07,.145),INK)
-            for j in range(5):
-                p("box",(x,y-.31+j*.149,z+.079),(w*.63,.054,.013),
-                  AQUA if (int(t*6)+j-i)%7==0 else GUN)
-            p("box",(x,y+.685,.09),(w,.072,.036),LIME if (int(8*t)-i)%n==0 else TEAL)
+            h=1.48 if ssd and i>=2 else 1.07
+            footprint(p,x,y,w,h)
+            p("case",(x,y,z),(w,h,.145),color)
+            disk(p,x-w*.36,y+h*.34,z+.081,.063,.015,TEAL)
+            for j in range(3):
+                p("box",(x,y-.17+j*.119,z+.079),(w*(.63-j*.095),.041,.013),GUN)
+            for j in range(4):
+                cx=x+(.2*j-.3)*w
+                p("box",(cx,y+h/2+.143,.091),(.077,.126,.055),METAL)
+                p("box",(cx,y+h/2+.143,.126),(.074,.076,.026),TEAL if j else COPPER)
     return (-26+45*u,49,10.12-.88*sin(pi*u),(0,0,.3))
 
 
 def glass(p,x,y,z,d,t):
-    for i,c in enumerate([METAL,INK,GUN,DIE,INK,TEAL,DIE,INK]):
-        disk(p,x,y,z+i*.021,d*(1-i*.104),.075,c)
-    p("orb",(x+.146*d*cos(t),y+.146*d*sin(t),z+.201),(.086*d,.086*d,.022),AQUA)
+    for i,c in enumerate([METAL,INK,GUN,INK,(.09,.24,.31,0),(.06,.14,.24,0),INK]):
+        disk(p,x,y,z+i*.021,d*(1-i*.091),.075,c)
+    # Off-axis glass reflections and an iris around a dark central opening.
+    for j in range(8):
+        a=tau*j/8
+        p("box",(x+.193*d*cos(a),y+.193*d*sin(a),z+.168),
+          (.084*d,.165*d,.012),(.085,.136,.171,0),a+.29)
+    for side in (-1,1):
+        p("orb",(x+.19*d*side,y+.082*d*side+.03*d*cos(t),z+.19),
+          (.056*d,.115*d,.017),(.33,.64,.76,0) if side==1 else DIE,.57)
 
 
 def camera(p,t,u):
     gap=sin(pi*u)**2
     for i in range(4):
-        z=i*(.47+gap*.97)
-        disk(p,0,0,z,3.73,.384,BODY)
-        for j in range(56):
-            a=tau*j/56+t*.19*(-1)**i
-            p("box",(1.86*cos(a),1.86*sin(a),z),(.057,.088,.32),GUN,a)
-        p("trim",(0,0,z+.21),(3.69,3.69,.048),GOLD if i==1 else SILVER)
-        glass(p,0,0,z+.198,3.24,t+i)
+        z=i*(.62+gap*.77)
+        diameter=(2.88,3.36,3.5,3.73)[i]
+        disk(p,0,0,z,diameter,.405,BODY)
+        if i in (1,3):
+            for j in range(72):
+                a=tau*j/72+t*.19*(-1)**i
+                p("box",(diameter*.5*cos(a),diameter*.5*sin(a),z),(.057,.088,.32),GUN,a)
+        p("trim",(0,0,z+.21),(diameter,diameter,.048),GOLD if i==1 else SILVER)
+        glass(p,0,0,z+.198,diameter*.87,t+i)
     return (-30+67*u,48-28*gap,8.95,(0,0,.95+1.56*gap))
 
 
@@ -445,8 +489,14 @@ def phone(p,t,u):
         h=.4+gap*(.77+.28*cos(t+j))
         disk(p,x,y,.394,.722,.06,INK)
         glass(p,x,y,h,.713,t)
+    disk(p,-.023,2.19,.4,.274,.091,SILVER)
+    disk(p,-.023,2.19,.455,.198,.032,GOLD)
+    disk(p,-.023,1.04,.39,.093,.074,INK)
     p("case",(1.416,.484,.033),(.044,1.16,.117),SILVER)
-    p("box",(0,-2.36,.231),(.88,.046,.023),TEAL)
+    p("key",(0,-2.76,.02),(.58,.027,.123),INK)
+    for side in (-1,1):
+        for i in range(5):
+            p("pin",(side*(.56+.101*i),-2.755,.019),(.055,.055,.044),INK,0,pi/2)
     return (28-59*u,44+24*u,9.4-3.52*gap,(-.42*gap,1.49*gap,.21+.55*gap))
 
 
@@ -470,14 +520,20 @@ def laptop(p,t,u):
     p("key",(0,0,0),(6,3.85,.24),GUN)
     for j in range(5):
         for i in range(13):
+            if j==0 and 4<=i<=8:
+                continue
             z=.169-.051*max(0,sin(t*11-j*3-i))**6
             p("key",((i-6)*.422,j*.4-.32,z),(.371,.348,.112),INK)
+    p("key",(0,-.32,.169),(2.06,.348,.112),INK)
+    for side in (-1,1):
+        p("pin",(side*2.08,1.834,.184),(.223,.223,.812),METAL,pi/2,pi/2)
     p("case",(0,-1.233,.131),(1.92,.999,.029),BODY)
     a=mix(.14,1.79,ease(.26+u*1.72))
     def panel(x,y,z,w,h,d,color):
         p("case",(x,1.89-y*cos(a)-z*sin(a),.22+y*sin(a)-z*cos(a)),(w,h,d),color,-pi,a)
     panel(0,1.87,0,6,3.78,.154,METAL)
     panel(0,1.87,.084,5.83,3.59,.05,INK)
+    panel(0,3.697,.096,.088,.063,.029,INK)
     for i in range(27):
         h=.27+1.73*(.51+.49*sin(t*3+i*.72))*(.8+.2*cos(i*4))
         panel((i-13)*.177,.71+h/2,.132,.115,h,.021,TEAL if i%4 else AQUA)
@@ -491,14 +547,30 @@ def rack(p,t,u,switch=False):
         z=0 if switch else (j-1)*(1.12+.58*sin(pi*u)**2)
         p("case",(0,0,z),(6.7,2.81,1.02),GUN)
         p("case",(0,-1.39,z),(6.54,.18,.88),BODY)
-        for i in range(9):
-            x=(i-4)*.68
+        for i in range(8):
+            x=(i-3.5)*.779
             q=(.5+.5*cos(t*3+i+j))**8
-            y=-1.52 if switch else -1.52-1.04*q
-            p("case",(x,y+.32,z),(.59,.78,.586),INK)
-            for k in range(5):
-                p("box",(x+(k-2)*.08,y-.085,z-.052),(.037,.034,.217),GOLD if switch else GUN)
-            p("box",(x,y-.091,z+.188),(.27,.044,.072),LIME if q>.12 else TEAL)
+            if switch:
+                # A row of shielded 8P8C jacks. Show all eight spring contacts.
+                p("case",(x,-1.519,z),(.736,.149,.654),METAL)
+                p("box",(x,-1.604,z-.022),(.616,.045,.399),INK)
+                p("box",(x,-1.604,z-.23),(.259,.045,.11),INK)
+                for k in range(8):
+                    p("box",(x+(k-3.5)*.069,-1.63,z+.071),(.024,.022,.184),GOLD)
+                for side in (-1,1):
+                    p("box",(x+side*.231,-1.607,z+.246),(.103,.035,.057),
+                      LIME if side==1 and q>.12 else TEAL)
+            else:
+                y=-1.52-1.04*q
+                p("case",(x,y+.32,z),(.678,.78,.586),INK)
+                p("case",(x,y-.074,z-.04),(.58,.036,.34),GUN)
+                for k in range(6):
+                    p("box",(x+(k-2.5)*.08,y-.098,z-.052),(.037,.034,.217),INK)
+                p("box",(x,y-.091,z+.188),(.27,.044,.072),LIME if q>.12 else TEAL)
+        for side in (-1,1):
+            p("case",(side*3.427,-1.394,z),(.23,.081,.94),METAL)
+            for dy in (-.29,.29):
+                p("pin",(side*3.427,-1.445,z+dy),(.126,.126,.022),INK,0,pi/2)
     return (-23+43*u,24+9*cos(t),(9.8 if switch else 11.14),(0,-.55,0))
 
 
@@ -550,6 +622,32 @@ SCENES.update(chip=chip, workers=workers, memory=modules, ssd=lambda *a:modules(
               microphone=lambda *a:sound(*a,mic=True))
 
 
+def reference(kind,t,u):
+    """Use the same part coordinates as the assembly, including moving parts."""
+    if kind=="ssd":
+        z=.18+sin(pi*u)**2*(.68+.37*sin(3*t))
+        return "M.2 SSD",(-2.95,0,z+.079)
+    if kind=="memory":
+        y=-.5*(2.01+.7*sin(pi*u))
+        return "RAM module",(-1.6,y-.78,.067)
+    if kind=="stack":
+        y=-1.52-1.04*(.5+.5*cos(t*3+4+1))**8
+        return "Drive bay",(.3895,y-.1,0)
+    if kind=="phone":
+        z=.4+sin(pi*u)**2*(.77+.28*cos(t))
+        return "Phone camera",(-.797,2.013,z+.2)
+    if kind=="gpu":
+        z=1.21+2.94*.34*sin(pi*u)**2
+        return "Graphics card",(-1.746,0,z+.55)
+    return {
+        "network":("Ethernet port",(-1.1685,-1.63,.02)),
+        "battery":("Battery pack",(0,-1.49,.14)),
+        "laptop":("Trackpad",(0,-1.233,.15)),
+        "camera":("Lens barrel",(0,-1.44,0)),
+        "microphone":("Mic grille",(0,-.97,1.22)),
+    }.get(kind)
+
+
 def annotate(image,stage,kind,t,u,fit):
     """Tie one brief, readable annotation to a moving component at a time."""
     from PIL import Image,ImageDraw
@@ -583,9 +681,13 @@ def annotate(image,stage,kind,t,u,fit):
     elif kind=="rebuild":
         start,end=.045,.379
         anchor=(0,0,.37)
-        text="Processor"
+        text="Graphics processor"
     else:
-        return
+        label=reference(kind,t,u)
+        if not label:
+            return
+        text,anchor=label
+        start,end=.16,.46
     if not start<u<end:
         return
     x,y=stage.project(anchor)

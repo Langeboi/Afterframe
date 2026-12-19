@@ -56,6 +56,30 @@ HINTS = {
 }
 
 
+# Concrete physical nouns outweigh vague cues in a headline or model tag.
+# Keep these specific. "Storage" can mean a cloud service, for example.
+DEVICE_TERMS={
+    "ssd":r"ssds?|solid[- ]state drives?|m\.2|nvme",
+    "memory":r"ram|ddr[345]\w*|dimms?|memory sticks?",
+    "vram":r"vram|gddr\w*|video memory",
+    "gpu":r"gpus?|geforce|rtx|radeon|graphics cards?",
+    "chip":r"cpus?|desktop processors?|ryzen",
+    "network":r"ethernet (?:switch\w*|ports?|jacks?)|network switch\w*",
+    "stack":r"servers?|server racks?|data cent(?:ers?|res?)",
+    "battery":r"battery packs?|battery cells?|cylindrical cells?",
+    "camera":r"camera lens(?:es)?|lens barrel",
+    "phone":r"smartphones?|phones?|iphones?",
+    "laptop":r"laptops?|macbooks?|notebooks?",
+    "microphone":r"microphones?",
+}
+
+
+def device(line):
+    for kind,pattern in DEVICE_TERMS.items():
+        if re.search(r"\b(?:"+pattern+r")\b",line,re.I):
+            return kind
+
+
 def direct(beats):
     previous = None
     for beat in beats:
@@ -66,7 +90,7 @@ def direct(beats):
                     scores[key] = scores.get(key, 0) + weight
         if previous in scores:
             scores[previous] -= 2
-        previous = beat["art"] = max(scores, key=scores.get)
+        previous = beat["art"] = device(beat["line"]) or max(scores, key=scores.get)
 
 
 @lru_cache(maxsize=256)
@@ -145,12 +169,12 @@ class View:
         self.canvas.paste(im,(cx-450,cy-350),im)
 
 
-def contacts(v,x,y,n,z=0):
+def contacts(v,x,y,n,z=0,pitch=7):
     for i in range(n):
-        pos=x+i*7
-        v.rect(pos,y,5,21,z,GOLD,cut=1)
+        pos=x+i*pitch
+        v.rect(pos,y,.71*pitch,21,z,GOLD,cut=1)
         if v.hi:
-            v.rect(pos,y-5,4,5,z,"#FFE694")
+            v.rect(pos,y-5,.56*pitch,5,z,"#FFE694")
 
 
 def traces(v,x,y,n,z,direction=1):
@@ -189,7 +213,7 @@ def fan(v,x,y,r,z):
 def graphics(v,bare=False):
     v.camera(21 if bare else -18, 30 if bare else 33, .99, 22 if bare else 46, 7)
     v.rect(0,0,712,302,0,PCB,10,9,TRACE)
-    for start,n in ((-298,13),(-200,58)):
+    for start,n in ((-298,11),(-204,71)):
         v.rect(start+(n-1)*3.5,162,7*n+2,32,0,PCB,9)
         contacts(v,start,163,n)
     for y in (-60,0,60):
@@ -198,8 +222,9 @@ def graphics(v,bare=False):
     v.rect(-380,4,15,375,57,LIGHT,75,3,EDGE)
     v.rect(-370,-189,35,16,57,STEEL,12,4,EDGE)
     v.rect(245,-138,104,34,32,INK,31,2,STEEL)
-    for i in range(8):
-        v.rect(202+12*i,-139,8,19,33,GRAPHITE,edge=STEEL)
+    for i in range(4):
+        for j in range(2):
+            v.rect(209+24*i,-146+14*j,17,11,33,GRAPHITE,edge=STEEL)
     if bare:
         for s in (-1,1):
             for x in (-282,-178,-54,34,155,240):
@@ -297,16 +322,16 @@ def storage(v,ssd=False):
         width=624 if ssd else 710
         v.rect(0,y,width,185,0,"#184355" if ssd else PCB,14,9,TRACE)
         if ssd:
-            v.rect(-319,y,39,154,0,PCB,11)
-            for i in range(22):
-                if i!=6:
-                    v.rect(-321,y-70+6.6*i,30,4,0,GOLD)
+            for start,n in ((-81,28),(61,5)):
+                v.rect(-319,y+start+2.35*(n-1),39,n*4.7,0,PCB,11)
+                for i in range(n):
+                    v.rect(-321,y+start+4.7*i,30,3,0,GOLD)
             v.disc(310,y,20,1,GOLD)
             v.disc(310,y,14,2,INK)
         else:
-            for start,count in ((-335,44),(-12,50)):
-                v.rect(start+(count-1)*3.5,y+95,7*count+3,34,0,PCB,10)
-                contacts(v,start,y+100,count)
+            for start,count in ((-335,69),(-6,75)):
+                v.rect(start+(count-1)*2.3,y+95,4.6*count+3,34,0,PCB,10)
+                contacts(v,start,y+100,count,pitch=4.6)
             for x in (-336,336):
                 v.rect(x,y-6,14,10,1,GOLD)
         for i in range(9):
