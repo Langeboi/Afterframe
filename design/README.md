@@ -6,15 +6,15 @@ Control uses a near-black background with blue highlights. These screenshots sho
 
 ## Continuous Pulse animation
 
-[Watch the narrated photo demonstration](Pulse-Continuity.mp4)
+[Watch the smooth camera version](Pulse-Smooth.mp4) · [Compare the earlier version with cuts](Pulse-Continuity.mp4)
 
-Follow the same four pieces from the phone to the scanner, across the network and back into a complete photo. The missing piece only reaches the receiver when the sender tries again. This example uses the earlier hand-written script and recorded narration with estimated caption timings. The download is scaled to 360 × 640 at 30 fps from the 1080 × 1920 render.
+Watch the camera travel around the phone at 2.33 seconds and the final assembly at 33.87 seconds. Follow the same four pieces from the phone to the scanner, across the network and back into a complete photo. The missing piece only reaches the receiver when the sender tries again. This example uses the earlier hand-written script and recorded narration with estimated caption timings. This preview uses a single motion sample per frame. The download is scaled to 360 × 640 at 30 fps from the 1080 × 1920 render.
 
 ## Pulse camera and background motion
 
 [Watch six scenes in the silent motion reel](Pulse-Movement.mp4)
 
-The reel uses fixed angle changes to show three views of each subject and the subtle movements behind it. Daily editions time the cuts to narration. The preview uses a single motion sample at 432 × 768 and 30 fps. Finished Shorts retain the 1080 × 1920 output.
+The reel uses fixed angle changes to show three views of each subject and the subtle movements behind it. Current editions ease between angles around each narration cue. The preview uses a single motion sample at 432 × 768 and 30 fps. Finished Shorts retain the 1080 × 1920 output.
 
 ## Pulse scenes and hardware
 

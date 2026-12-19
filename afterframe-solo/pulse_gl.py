@@ -18,7 +18,9 @@ in vec4 material;
 uniform mat4 camera;
 uniform mat4 light;
 out vec3 N, P;
-out vec4 tint, shadow;
+// Per-instance material IDs must stay exact at the printed-surface threshold.
+flat out vec4 tint;
+out vec4 shadow;
 out vec2 printUV;
 void main(){
     vec2 c=cos(angle), s=sin(angle);
@@ -35,7 +37,8 @@ void main(){
 FRAGMENT = """
 #version 330
 in vec3 N,P;
-in vec4 tint,shadow;
+flat in vec4 tint;
+in vec4 shadow;
 in vec2 printUV;
 uniform sampler2D postcard;
 uniform vec3 eye,lamp;

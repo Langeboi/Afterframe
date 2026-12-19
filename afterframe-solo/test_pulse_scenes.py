@@ -11,7 +11,7 @@ import pulse_visuals as visuals
 
 
 class Director(unittest.TestCase):
-    def test_change_angle_at_spoken_boundary_only(self):
+    def test_camera_move_centers_on_spoken_boundary(self):
         beat=dict(art="network",line="Packets can disappear. TCP can resend them.",start=2,end=8)
         words=[(a,a+.3,w) for a,w in zip([2,2.4,3,4.7,5.4,6,6.6],beat["line"].split())]
         visuals.direct([beat],words)
@@ -20,7 +20,7 @@ class Director(unittest.TestCase):
         visuals.direct([beat],words)
         self.assertNotIn("cut_at",beat)
 
-    def test_two_cuts_require_separated_narration_cues(self):
+    def test_two_moves_require_separated_narration_cues(self):
         words="A file arrives. The scanner checks it. The patch follows.".split()
         speech=[(i,i+1,w) for i,w in enumerate(words)]
         self.assertEqual(visuals.camera_cuts(words,speech,0,10),[.3,.7])
@@ -37,6 +37,28 @@ class Director(unittest.TestCase):
             self.assertTrue(all(13<=el<=86 and w>0 for _,el,w,_ in poses))
             paths.add(poses)
         self.assertEqual(len(paths),8)
+
+    def test_smooth_camera_position_and_speed_at_each_cue_and_edge(self):
+        params=(12,35,10,(1,2,3))
+        for duration,cues in ((4.5,[.4]),(6.5,[.32,.61]),(12,[.24,.75])):
+            moves=list(scenes.camera_moves(cues,duration))
+            self.assertEqual(len(moves),len(cues))
+            previous=0
+            for start,cue,end in moves:
+                self.assertGreater(start,previous)
+                self.assertLess(end,1)
+                self.assertAlmostEqual((start+end)/2,cue)
+                self.assertLessEqual((end-start)*duration,2.201)
+                previous=end
+                for variant in range(len(scenes.CAMERAS)):
+                    def pose(u):
+                        az,el,w,target=scenes.camera(params,variant,u,cues,duration=duration)
+                        return az,el,w,*target
+                    for mark in (start,cue,end):
+                        step=.00001/duration
+                        for a,b,c in zip(pose(mark-step),pose(mark),pose(mark+step)):
+                            self.assertLess(abs(c-a),.002)
+                            self.assertLess(abs((c-b)-(b-a))/.00001,.01)
 
     def test_budget_degrades_to_single_pass(self):
         with patch.object(scenes.time,"monotonic",return_value=1000):
@@ -61,16 +83,28 @@ class Director(unittest.TestCase):
         for poor in (clipped,blank):
             self.assertGreater(scenes.framing([contained]*4),scenes.framing([poor]*4))
 
-    def test_shutter_stops_at_cut(self):
+    def test_shutter_advances_across_legacy_and_multiple_cues(self):
         beat=dict(motion={"variant":1},start=1,end=6,cut_at=.4)
-        with patch.object(scenes,"capture",return_value=Image.new("RGBA",(4,3))) as draw:
-            scenes.exposure(unittest.mock.Mock(),beat,3,.4,9,30)
-        self.assertEqual(draw.call_count,9)
-        self.assertTrue(all(call.args[3]>=.4 for call in draw.call_args_list))
-        beat["cuts"]=[.4,.7]
-        with patch.object(scenes,"capture",return_value=Image.new("RGBA",(4,3))) as draw:
-            scenes.exposure(unittest.mock.Mock(),beat,4.5,.7,9,30)
-        self.assertTrue(all(call.args[3]>=.7 for call in draw.call_args_list))
+        for cue in (.4,.7):
+            if cue==.7:
+                beat["cuts"]=[.4,.7]
+            with patch.object(scenes,"capture",return_value=Image.new("RGBA",(4,3))) as draw:
+                scenes.exposure(unittest.mock.Mock(),beat,1+5*cue,cue,9,30)
+            self.assertEqual(draw.call_count,9)
+            for i,call in enumerate(draw.call_args_list):
+                t,u=call.args[2:4]
+                self.assertAlmostEqual(t,1+5*cue+(i/8-.5)*.42/30)
+                self.assertAlmostEqual(t,1+5*u)
+
+    @unittest.skipUnless(os.getenv("SMOKE"),"set SMOKE=1 to run EGL")
+    def test_rendered_camera_moves_do_not_jump(self):
+        with pulse_gl.renderer(True,False) as stage:
+            for variant in range(len(scenes.CAMERAS)):
+                beat=dict(visual="postcard",start=0,end=7,cuts=[.33,.67],motion={"variant":variant})
+                for cue in beat["cuts"]:
+                    a,b=[scenes.exposure(stage,beat,u*7,u,1,30) for u in (cue-.00001,cue+.00001)]
+                    delta=ImageChops.difference(a,b).convert("L")
+                    self.assertLess(sum(delta.histogram()[25:]),a.width*a.height*.01)
 
     def test_varied_repeatable_camera_selection(self):
         beats=[dict(line="Same topic",start=6*i,end=6*i+6,visual="patch") for i in range(4)]
@@ -85,6 +119,15 @@ class Director(unittest.TestCase):
             self.assertEqual(len(set(variants[:3])),3)
             self.assertEqual(variants,plan("first"))
             self.assertTrue(any(variants!=plan(str(i)) for i in range(6)))
+
+    def test_preview_and_report_use_the_same_camera_times(self):
+        beat=dict(line="A patch.",start=6,end=12,visual="patch",cuts=[.5])
+        with patch.object(scenes,"capture",return_value=Image.new("RGBA",(30,24))) as render:
+            stats=scenes.prepare(object(),[beat],"edition",None,900,False)
+        self.assertEqual(stats["moves"],1)
+        self.assertEqual(beat["motion"]["move_windows_s"],[[7.9,9,10.1]])
+        for mark in beat["motion"]["move_windows_s"][0]:
+            self.assertEqual(sum(round(call.args[2],3)==mark for call in render.call_args_list),8)
 
     @unittest.skipUnless(os.getenv("SMOKE"),"set SMOKE=1 to run EGL")
     def test_every_physical_analogy_has_visible_motion(self):

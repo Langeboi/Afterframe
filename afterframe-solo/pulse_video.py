@@ -477,8 +477,7 @@ def render(folder, beats, settings, cache, stills=None, timings=None):
                     log.event("Pulse cameras selected",**stats)
                     for i,b in enumerate(beats,1):
                         if b.get("motion"):
-                            log.event("Pulse scene framed",scene=i,visual=b["visual"],
-                                      cuts=b.get("cuts",[]),**b["motion"])
+                            log.event("Pulse scene framed",scene=i,visual=b["visual"],**b["motion"])
             clock=time.monotonic()
             for n in range(frames):
                 if n%FPS==0:

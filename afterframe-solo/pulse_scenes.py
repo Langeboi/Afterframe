@@ -262,14 +262,18 @@ def cuts_for(beat):
     return [beat["cut_at"]] if beat.get("cut_at") is not None else []
 
 
-def camera(params,variant,u,cuts,focus=0):
-    az,el,width,target=params
-    index=sum(u>=mark for mark in cuts)
+def camera_moves(cuts,duration):
+    """Keep the saved cut times as narration cues. Travel for up to 2.2 seconds."""
     bounds=[0,*cuts,1]
-    q=ease((u-bounds[index])/(bounds[index+1]-bounds[index]))
+    for left,cue,right in zip(bounds,bounds[1:],bounds[2:]):
+        half=min(1.1/duration,.48*(cue-left),.48*(right-cue))
+        yield cue-half,cue,cue+half
+
+
+def camera_offsets(variant,index,q,el):
     sweep=sin(pi*q)
     # Pan and tilt are relative to the component's own animated camera.
-    pan,rise,zoom,travel=(
+    return (
         (-30+54*q,9*sweep,1.08-.15*q,0),
         (16-27*q,-19+39*q,.91+.19*q,.022*sweep),
         (-17+31*q,78-el+6*sweep,1.1-.18*q,0),
@@ -279,6 +283,24 @@ def camera(params,variant,u,cuts,focus=0):
         (9-20*q,-7+17*sweep,1.02-.14*sweep,.063*(2*q-1)),
         (-27+36*q,24-el+10*q,1.03-.11*q,.035*sweep),
     )[SEQUENCES[variant][index]]
+
+
+def camera(params,variant,u,cuts,focus=0,duration=6):
+    az,el,width,target=params
+    bounds=[0,*cuts,1]
+    def pose(i):
+        return camera_offsets(variant,i,phase(u,bounds[i],bounds[i+1]),el)
+
+    # Both paths use the same live subject pose. Ease the camera offsets in
+    # 3D so the moving parts, lighting and focus keep advancing through a cue.
+    for i,(start,cue,end) in enumerate(camera_moves(cuts,duration)):
+        if start<u<end:
+            weight=phase(u,start,end)
+            offsets=tuple(mix(a,b,weight) for a,b in zip(pose(i),pose(i+1)))
+            break
+    else:
+        offsets=pose(sum(u>=mark for mark in cuts))
+    pan,rise,zoom,travel=offsets
     x,y,z=target
     offset=(travel+.085*focus)*width
     return az+pan,max(13,min(86,el+rise)),width*zoom,(x+offset,y,z)
@@ -305,7 +327,8 @@ def capture(stage,beat,t,u,variant):
     view=beat["visual"]
     action=pulse_visuals.progress(beat,u)
     def rig(params):
-        az,el,width,target=camera(params,variant,u,cuts_for(beat),focus_offset(view,action))
+        az,el,width,target=camera(params,variant,u,cuts_for(beat),focus_offset(view,action),
+                                  beat["end"]-beat["start"])
         # A top view hides front-panel connectors and turns a screen edge-on.
         if beat.get("shot") in ("network","stack","laptop","microphone","signal") and view in (
                 beat["shot"],"macro","assembly"):
@@ -350,7 +373,7 @@ def sample_count(seconds,frames,deadline):
 
 def prepare(stage,beats,edition,deadline,frames,detail):
     """Audition complete angles at scene landmarks before encoding the final take."""
-    stats=dict(scenes=0,previews=0,cuts=0,samples=1)
+    stats=dict(scenes=0,previews=0,moves=0,samples=1)
     for beat in beats:
         beat.pop("motion",None)
     if stage is None:
@@ -366,9 +389,10 @@ def prepare(stage,beats,edition,deadline,frames,detail):
                 continue
         length=beat["end"]-beat["start"]
         cuts=cuts_for(beat)
-        # Sample both sides of every camera change as well as the action.
+        moves=list(camera_moves(cuts,length))
+        # Check framing along the path, including the intermediate angle.
         marks=sorted({.04,.24,.5,.76,.96,beat.get("action_at",.42)}
-                     |{c+delta for c in cuts for delta in (-.01,.01)})
+                     |{u for move in moves for u in move})
         seed=hashlib.blake2s((edition+beat["line"]).encode()).digest()
         candidates=[]
         for variant in sorted(range(len(CAMERAS)),key=seed.__getitem__):
@@ -388,10 +412,12 @@ def prepare(stage,beats,edition,deadline,frames,detail):
         score,variant=max(candidates,default=(None,seed[0]%4))
         beat["motion"]=dict(variant=variant,score=round(score,3) if score is not None else None,
                             cameras=[CAMERAS[k] for k in SEQUENCES[variant][:1+len(cuts)]],
+                            move_windows_s=[[round(beat["start"]+u*length,3) for u in move]
+                                            for move in moves],
                             previews=len(candidates)*len(marks))
         recent.append(variant)
         stats["scenes"]+=1
-        stats["cuts"]+=len(cuts)
+        stats["moves"]+=len(moves)
     if detail and stats["previews"]:
         stats["samples"]=sample_count((time.monotonic()-start)/stats["previews"],frames,deadline)
     return stats
@@ -414,12 +440,9 @@ def shutter(stage,count,fps,draw):
 
 def exposure(stage,beat,t,u,count,fps):
     length=beat["end"]-beat["start"]
-    cuts=cuts_for(beat)
     variant=beat["motion"]["variant"]
     def draw(dt):
         q=max(0,min(1,u+dt/length))
-        if any((q<cut)!=(u<cut) for cut in cuts):
-            q=u
         return capture(stage,beat,t+(q-u)*length,q,variant)
     return shutter(stage,count,fps,draw)
 

@@ -106,7 +106,7 @@ Kokoro narrates each scene separately. Sentence timings use the synthesized audi
 
 ### Illustrated explanations
 
-[Watch the 38-second continuous photo demonstration](design/Pulse-Continuity.mp4)
+[Watch the 38-second smooth camera example](design/Pulse-Smooth.mp4) · [Compare the earlier angle changes](design/Pulse-Continuity.mp4)
 
 In **Quality mode** with **3D animation** enabled, Pulse can carry a shared object from one scene to the next. The camera moves between the two views while the same components change position. A photo can split into strips and become packets, a repair arm can fill the socket highlighted by a scanner, and a close-up can follow a component on the same graphics board. The compositor also connects compatible device, conveyor and document views.
 
@@ -122,7 +122,11 @@ Spoken device names help select the subject. Short tracking labels identify part
 
 **3D animation** and **High-detail animation** are enabled by default. Pulse combines procedural diagrams with 3D subjects using a bundled kit of meshes made in Blender. It moves the camera through the scene and animates individual parts such as impellers, cooling fins, lenses and chip packages. The style is illustrative. Dimensions and component counts can differ from an actual product.
 
-With **Quality mode** and **3D animation** enabled, Pulse tries up to eight camera sequences in each eligible scene. It samples the action and checks framing on both sides of each cut. It scores movement, framing and edge clipping, favors different angles across scenes and uses the daily edition and spoken line to vary its choices. The camera can orbit, track an object, rise, push closer or reveal the whole assembly. Pulse keeps front panels visible on switches and servers. Scenes of at least 4.5 seconds can change angle at a phrase boundary or pause. Scenes of at least 6.5 seconds can change twice if the narration allows roughly 1.8 seconds per view. Captions stay sharp and in place. The review desk shows the preview count, planned angle changes and sampling level. Search Activity for **Pulse scene framed** to see a single choice. The Studio ZIP records the camera plan for each scene in `pulse.json`.
+With **Quality mode** and **3D animation** enabled, Pulse tries up to eight camera sequences in each eligible scene. It samples the action and checks framing at the start, midpoint and end of each camera move. It scores movement, framing and edge clipping, favors different angles across scenes and uses the daily edition and spoken line to vary its choices. The camera can orbit, track an object, rise, push closer or reveal the whole assembly. Pulse keeps front panels visible on switches and servers.
+
+In scenes lasting at least 4.5 seconds, a phrase boundary or pause can mark the midpoint of a smooth camera move. Scenes lasting at least 6.5 seconds can include two moves if the narration allows roughly 1.8 seconds per view. The camera takes up to 2.2 seconds to change angle, adjusting the window to keep neighboring moves separate. The subject keeps moving and captions stay on the original timeline. Existing renders keep their original camera work.
+
+The review desk shows the preview count, smooth camera moves and sampling level. Search Activity for **Pulse scene framed** or open the Studio ZIP’s `pulse.json`. Each `motion.move_windows_s` entry contains the start, midpoint and end in seconds from the start of the video. The older `cuts` and `cut_at` fields store normalized narration cues.
 
 A photo can break into strips, travel along separate paths, lose one piece and receive the missing data. A security story can use a scanner to find a fault and a mechanical arm to place a patch. Conveyors show a queue forming or parallel work. Pulse chooses from a library of animated examples. Charts, text examples and comparisons keep their illustrated presentation.
 
