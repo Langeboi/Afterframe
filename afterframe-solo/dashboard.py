@@ -122,7 +122,7 @@ def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds
             if status=="Local" and autopilot.eligible(STATE,config,key,details,i,holds):
                 status="Scheduled"
             item["clips"].append(dict(index=i,sync=clip.get("sync"),edit=clip.get("edit"),genre=clip.get("genre"), poster=(STATE/"thumbnails"/f"{key}-{i}.jpg").is_file(), **prefs.draft(STATE,key,i,clip),
-                                      render_s=clip.get("render_s"),elapsed_s=clip.get("elapsed_s"),seconds=clip["end"]-clip["start"], status=status))
+                                      render_s=clip.get("render_s"),elapsed_s=clip.get("elapsed_s"),score=clip.get("score"),seconds=clip["end"]-clip["start"], status=status))
     elif failure.exists() or (job/"analysis-error.json").exists():
         issue = failure if failure.exists() else job/"analysis-error.json"
         value = load(issue, "See service logs")
@@ -500,6 +500,8 @@ def mutate(params,data):
                 autopilot.disable(STATE)
             elif data.get("enabled") is True:
                 autopilot.enable(STATE,INBOX,data)
+            elif "perDay" in data:
+                autopilot.set_limit(STATE,data["perDay"])
             else:
                 raise prefs.Invalid("Choose a publishing mode.")
         elif op=="processing":

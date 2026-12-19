@@ -47,6 +47,7 @@ function drawPulse(){
      '<div class="field"><span id="voiceLabel">Voice preview</span>'+
      '<audio controls preload="none" id="voicePreview" aria-labelledby="voiceLabel"></audio></div>'+
      field('cinematic','3D animation · moving parts and camera transitions',c.cinematic,'check')+
+     '<small>With Quality mode also on, the writer designs a story model for each edition and uses it in up to three scenes. The review desk shows which one.</small>'+
      field('detail','High-detail animation · smoother motion, edges and shadows',c.detail,'check')+
      field('backgrounds','Scene backgrounds · dim scenery behind the subject',c.backgrounds,'check')+
      field('backgroundMotion','Animate scenery and background lights',c.backgroundMotion,'check')+
