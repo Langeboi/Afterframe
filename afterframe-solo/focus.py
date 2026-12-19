@@ -431,14 +431,14 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     marks=accents.highlights(clip)
     lines = headline(clip["title"].upper())
     size = min(fontsize(part,HEAD_SIZE,820) for part in lines)
-    # A compact opening headline slides away, leaving the scene unobstructed.
-    end = min(duration,max(5.2,min(7.5,len(clip["title"].split())*.55)))
-    until = round(end*1000)
-    top = 470 if not lower and ratio >= 1.5 and not any(c[0] < end for c in crops) else 263
+    # The headline stays at the top for the whole Short, above the picture, including
+    # the held last frame.
+    end = max(duration, clip.get("_output_length", 0))
+    top = 263
     for n,part in enumerate(lines):
         y = int(top + (n-(len(lines)-1)/2)*size*.98)
         text=accents.headline(part,clip["words"],marks)
-        add(2,"Head",0,end,rf"\an5\move(535,{y},535,{y-36},{until-300},{until})\fad(0,250)\fs{size}"
+        add(2,"Head",0,end,rf"\an5\pos(535,{y})\fs{size}"
             r"\bord3\blur1\shad2\c&HFFFFFF&\fscx94\fscy94\t(0,170,\fscx100\fscy100)",text)
 
     windows = list(caption_windows(clip))
