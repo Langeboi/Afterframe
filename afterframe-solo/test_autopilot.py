@@ -315,12 +315,12 @@ class Publishing(unittest.TestCase):
         start=time.time()
         self.run_scheduler()
         self.verify.assert_called_with(self.state,"channel","media")
-        # The second channel starts half a gap later so the two never upload together.
+        # Both channels start right away, one transfer per scheduler run.
         self.run_scheduler()
-        self.assertEqual(self.send.call_count,1)
-        with patch("time.time",return_value=start+ap.DAY/25/2+5):
-            self.run_scheduler()
         self.verify.assert_called_with(self.state,"second","media2")
+        self.assertEqual(self.send.call_count,2)
+        self.run_scheduler()
+        self.assertEqual(self.send.call_count,2)
         with patch("time.time",return_value=start+ap.DAY/25+10):
             self.run_scheduler()
         self.assertEqual(self.send.call_count,3)
@@ -344,19 +344,43 @@ class Publishing(unittest.TestCase):
         self.assertEqual(set(status["channels"]),{"media","media2","media3"})
         self.finish(count=3)
         start=time.time()
-        self.run_scheduler()
-        self.assertEqual(self.send.call_count,1)
-        # With three channels the extras start a third and two thirds of a gap later.
-        with patch("time.time",return_value=start+ap.DAY/25/3+5):
+        for _ in range(4):
             self.run_scheduler()
-        self.verify.assert_called_with(self.state,"second","media2")
-        with patch("time.time",return_value=start+2*ap.DAY/25/3+5):
-            self.run_scheduler()
-        self.verify.assert_called_with(self.state,"third","media3")
+        # All three start at once; a fourth run waits for the next slot.
+        self.assertEqual(self.send.call_count,3)
         receipts=[read(p) for p in sorted((self.state/"uploads").glob("*.sent"))]
         self.assertEqual(sorted(r["channel"] for r in receipts),["channel","second","third"])
         with self.assertRaises(prefs.Invalid):
             youtube.check_binding(self.state,dict(id="third"),"media2")
+
+    def test_each_channel_can_have_its_own_daily_limit(self):
+        for name,cid in (("media2","second"),("media3","third")):
+            write(youtube.DIRECTORY/f"{name}-token.json",{})
+            write(youtube.DIRECTORY/f"{name}-verified.json",dict(id=cid,name=cid))
+        ap.enable(self.state,self.inbox,dict(self.policy,includeSecond=True,secondChannel="second",
+                                               includeThird=True,thirdChannel="third"))
+        for bad in (dict(media=70,media2=15),dict(media=70,media2=20,media3=15),
+                    dict(media=70,media2=15,media3=0),dict(media=70,media2=15,media3=15,pulse=1)):
+            with self.assertRaises(prefs.Invalid):
+                ap.set_limits(self.state,bad)
+        ap.set_limits(self.state,dict(media=70,media2=15,media3=15))
+        channels=ap.status(self.state)["channels"]
+        self.assertEqual({k:c["perDay"] for k,c in channels.items()},dict(media=70,media2=15,media3=15))
+        config=ap.configuration(self.state)
+        self.assertAlmostEqual(ap.gap(config,"media"),ap.DAY/70)
+        self.assertAlmostEqual(ap.gap(config,"media3"),ap.DAY/15)
+        now=time.time()
+        ledger=self.state/"uploads"
+        ledger.mkdir(exist_ok=True)
+        for i in range(15):
+            write(ledger/f"{'e'*20}-{i}.sent",dict(channel="third",started=now-3600-i))
+        recent=ap.recent_uploads(self.state,now)
+        # Fifteen in 24 hours fills the third channel; the first still has room.
+        self.assertGreater(ap.next_slot(config,"media3",recent),now+ap.DAY-3700)
+        self.assertLessEqual(ap.next_slot(config,"media",recent),now)
+        # One shared number again clears the split.
+        ap.set_limit(self.state,20)
+        self.assertEqual({c["perDay"] for c in ap.status(self.state)["channels"].values()},{20})
 
     def test_third_channel_alone_is_allowed(self):
         write(youtube.DIRECTORY/"media3-token.json",{})

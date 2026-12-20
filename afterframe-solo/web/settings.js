@@ -215,6 +215,18 @@ function buildSettings(){
      }catch(err){notice($('modeStatus'),err.message,true)}
      return;
    }
+   if(op==='limits'){
+     const limits=Object.fromEntries([...$('health').querySelectorAll('input[data-limit]')].map(el=>[el.dataset.limit,el.valueAsNumber]));
+     const total=Object.values(limits).reduce((a,b)=>a+b,0);
+     if(Object.values(limits).some(n=>!Number.isInteger(n)||n<1||n>100)){notice($('modeStatus'),'Choose between 1 and 100 Shorts a day for each channel.',true);return}
+     if(total>100){notice($('modeStatus'),'The channels share 100 uploads a day. These add up to '+total+'.',true);return}
+     try{
+       state.settings=await post('settings/autopilot',{limits});
+       refreshMode();
+       notice($('modeStatus'),'Daily limits saved.');
+     }catch(err){notice($('modeStatus'),err.message,true)}
+     return;
+   }
    if(op==='limit'){
      const perDay=$('perDayLimit').valueAsNumber;
      if(!Number.isInteger(perDay)||perDay<1||perDay>100){notice($('modeStatus'),'Choose between 1 and 100 Shorts a day.',true);return}
@@ -339,8 +351,8 @@ function refreshMode(){
  const when=a.next_at>state.now?'Next slot · '+new Date(a.next_at*1000).toLocaleString():'Waiting for an eligible short';
  const scope=state.settings.pulse.pulseOnly?'News station':'Every new Short';
  const info=!a.available?'This installation only supports manual uploads.':
- a.enabled?scope+(a.includeSecond?' · Two TV & movies channels':'')+(a.includePulse?' · Pulse → '+esc(state.settings.pulseConnection.channel.name):'')+' · '+esc(state.settings.youtube.privacy)+
-   ' · Up to '+a.perDay+' a day per channel, one about every '+a.gapMinutes+' min. Save a draft to hold a Short.':
+ a.enabled?scope+(a.includeThird&&a.includeSecond?' · Three TV & movies channels':a.includeSecond||a.includeThird?' · Two TV & movies channels':'')+(a.includePulse?' · Pulse → '+esc(state.settings.pulseConnection.channel.name):'')+' · '+esc(state.settings.youtube.privacy)+
+   (a.ownLimits?' · Own daily limit per channel':' · Up to '+a.perDay+' a day per channel, one about every '+a.gapMinutes+' min')+'. Save a draft to hold a Short.':
  ready?'Review the channel, visibility and eligible sources before turning this on. Shorts that are already finished can be added with Add to upload queue.':
  'Connect a channel and save the audience under Video defaults to enable auto-upload.';
  const action='<button type="button" class="uploadSwitch" data-account="autopilot" role="switch" aria-label="YouTube auto-upload" aria-checked="'+a.enabled+'" '+
@@ -348,12 +360,18 @@ function refreshMode(){
  const html=head('Auto-upload',action)+'<div class="fields"><p>'+info+'</p>'+
  (a.enabled?'<small>'+esc(when)+'</small>'+channelCounts(a)+
    '<div class="line"><label class="field">Shorts per day, per channel<input type="number" id="perDayLimit" min="1" max="100" value="'+Number(a.perDay)+'"></label>'+
-   '<button type="button" data-account="limit">Change limit</button></div>':'')+'<output id="modeStatus" role="status"></output></div>';
+   '<button type="button" data-account="limit">Same for all</button></div>'+
+   (Object.keys(a.channels||{}).length>1?'<div class="line">'+Object.entries(a.channels).map(([k,c])=>
+     '<label class="field">'+esc(channelName(k))+'<input type="number" data-limit="'+esc(k)+'" min="1" max="100" value="'+Number(c.perDay)+'"></label>').join('')+
+   '<button type="button" data-account="limits">Split limits</button></div><small>All channels share one Google project, which allows 100 uploads a day in total.</small>':''):'')+'<output id="modeStatus" role="status"></output></div>';
  if(panel._mode!==html){panel.innerHTML=html;panel._mode=html}
 }
-function channelCounts(a){
+function channelName(k){
  const names={media:state.settings.connection,media2:state.settings.secondConnection,media3:state.settings.thirdConnection,pulse:state.settings.pulseConnection};
- return Object.entries(a.channels||{}).map(([k,c])=>'<small>'+esc(names[k]?.channel.name||k)+' · '+c.today+' of '+a.perDay+' in the last 24 hours</small>').join('');
+ return names[k]?.channel.name||k;
+}
+function channelCounts(a){
+ return Object.entries(a.channels||{}).map(([k,c])=>'<small>'+esc(channelName(k))+' · '+c.today+' of '+(c.perDay||a.perDay)+' in the last 24 hours</small>').join('');
 }
 function reviewMode(){
  const ch=state.settings.connection.channel,defaults=state.settings.youtube,pulse=state.settings.pulseConnection.channel,only=state.settings.pulse.pulseOnly;
