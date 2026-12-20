@@ -263,10 +263,19 @@ function showEditor(j,c,buttons){
  '<output role="status"></output></form>';
  dialog(nameOf(j)+' · Short '+n,'<div class="player"><div><video src="/video/'+target+'" controls playsinline preload="metadata"></video>'+
  '<div class="line">'+buttons+redoButton(j,c)+'<button class="danger" id="deleteLocal" title="Delete key" '+(c.status==='Check Studio'?'disabled':'')+'>'+icon('trash',16)+'Delete Short</button></div>'+info+'</div><div>'+formHtml+
- (local&&channel.id?'<button id="review">'+icon('youtube')+'Review upload</button>':local?link('youtube','YouTube settings'):'')+'</div></div>');
+ (local&&channel.id?'<button id="review">'+icon('youtube')+'Review upload</button>':local?link('youtube','YouTube settings'):'')+
+ (c.status==='Check Studio'?'<div class="fields"><p class="wait">This upload did not finish. Look for it in YouTube Studio, then tell Solo what you found. Auto-upload stays paused until you do.</p><div class="line"><button id="studioFound">It is on YouTube</button><button id="studioMissing">It is not on YouTube</button></div><output id="studioStatus" role="status"></output></div>':'')+'</div></div>');
  $('modal').classList.add('wide');
  const form=$('draftForm'),out=form.querySelector('output'),review=$('review'),bundle=$('bundle');
  const base='clip/'+target+'/';
+ for(const [id,found] of [['studioFound',true],['studioMissing',false]]){
+   const b=$(id);
+   if(b)b.onclick=async()=>{
+     b.disabled=true;
+     try{await post(base+'studio',{found});await update();player(key,n)}
+     catch(err){notice($('studioStatus'),err.message,true);b.disabled=false}
+   };
+ }
  $('deleteLocal').onclick=()=>{
     // After deleting, carry on with the next Short so a batch can be reviewed in one pass.
     const i=j.clips.findIndex(x=>x.index===n),after=j.clips[i+1]||j.clips[i-1];

@@ -127,6 +127,64 @@ class Publishing(unittest.TestCase):
         for body in [dict(shorts=[]),dict(shorts=["../x/1"]),dict(shorts=["a"*20+"/1"],add="yes"),dict(shorts=["a"*20+"/1"],extra=1)]:
             self.assertEqual(d.mutate({"op":"upload-queue"},body).status_code,400)
 
+    def test_upload_limit_waits_instead_of_stopping(self):
+        self.enable()
+        self.finish(count=2)
+        self.send.side_effect=youtube.Rejected(400,"uploadLimitExceeded","The user has exceeded the number of videos they may upload.")
+        start=time.time()
+        self.run_scheduler()
+        self.assertTrue(ap.status(self.state)["enabled"])
+        self.assertEqual(list((self.state/"uploads").glob("*.pending")),[])
+        self.assertFalse(prefs.draft_path(self.state,"b"*20,1).exists())
+        self.assertGreaterEqual(ap.status(self.state)["next_at"],start+ap.LIMIT_BACKOFF-5)
+        self.send.side_effect=None
+        self.send.reset_mock()
+        with patch("time.time",return_value=start+ap.LIMIT_BACKOFF-60):
+            self.run_scheduler()
+        self.send.assert_not_called()
+        with patch("time.time",return_value=start+ap.LIMIT_BACKOFF+60):
+            self.run_scheduler()
+        self.assertEqual(self.send.call_args.args[4],1)
+        self.assertTrue((self.state/"uploads"/f"{'b'*20}-1.sent").exists())
+
+    def test_refused_short_is_skipped(self):
+        self.enable()
+        self.finish(count=2)
+        self.send.side_effect=youtube.Rejected(400,"invalidTitle","The request metadata specifies an invalid video title.")
+        start=time.time()
+        self.run_scheduler()
+        self.assertTrue(ap.status(self.state)["enabled"])
+        self.assertTrue((self.state/"uploads"/f"{'b'*20}-1.rejected").exists())
+        self.send.side_effect=None
+        self.send.reset_mock()
+        with patch("time.time",return_value=start+ap.DAY):
+            self.run_scheduler()
+        self.assertEqual(self.send.call_args.args[4],2)
+        self.assertIn("refused",ap.enqueue(self.state,["b"*20+"/1"],d.clip_file)["skipped"].popitem()[0])
+
+    def test_rejection_reads_youtube_reason(self):
+        class Resp: status=400
+        class Exc(Exception):
+            resp=Resp()
+            content=b'{"error":{"code":400,"message":"The user has exceeded the number of videos they may upload.","errors":[{"reason":"uploadLimitExceeded"}]}}'
+        r=youtube.rejection(Exc())
+        self.assertEqual((r.http,r.reason,r.limit),(400,"uploadLimitExceeded",True))
+        Exc.content=b"not json"
+        self.assertEqual(youtube.rejection(Exc()).reason,"unknown")
+
+    def test_studio_check_releases_or_confirms(self):
+        self.finish(count=2)
+        key="b"*20
+        ledger=self.state/"uploads"
+        ledger.mkdir()
+        write(ledger/f"{key}-1.pending",dict(started=1))
+        write(ledger/f"{key}-2.pending",dict(started=1))
+        self.assertEqual(d.mutate({"op":"studio","key":key,"n":1},dict(found=False)).status_code,200)
+        self.assertEqual(d.mutate({"op":"studio","key":key,"n":2},dict(found=True)).status_code,200)
+        self.assertEqual(sorted(p.name for p in ledger.iterdir()),[f"{key}-2.sent"])
+        self.assertEqual(d.mutate({"op":"studio","key":key,"n":1},dict(found=True)).status_code,400)
+        self.assertEqual(d.mutate({"op":"studio","key":key,"n":2},dict(found="no")).status_code,400)
+
     def test_redo_holds_only_selected_originals(self):
         self.enable()
         self.finish(count=2)
