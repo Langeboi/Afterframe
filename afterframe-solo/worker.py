@@ -215,7 +215,7 @@ class NoClips(ValueError):
     """The ranking pass produced no eligible scenes."""
 
 
-def select(words, duration, judge=None, arc=None, admitted=None, final=None, cues=None):
+def select(words, duration, judge=None, arc=None, admitted=None, final=None, cues=None, stitch=None):
     judge = judge or ask
     rows = sentences(words)
     picks = []
@@ -348,9 +348,18 @@ def select(words, duration, judge=None, arc=None, admitted=None, final=None, cue
                 p["end"]+3 <= a or p["start"] >= b+3 for a,b in used):
             pool.append(p)
             used.append((p["start"],p["end"]))
+    limit=SETTINGS.get("limit",10)
+    if not arc and stitch and len(pool)>=3:
+        arc=stitch(pool)
+        if arc:
+            selected=[arc]
+            pool=[p for p in pool if all(p["end"]+3<=a or p["start"]>=b+3 for a,b in arc["segments"])]
+    if arc:
+        # A story Short replaces most of the separate Shorts from the same episode.
+        limit=min(limit,1+SETTINGS.get("storyClips",1))
     if final and len(pool)>=2:
         pool=final(pool)
-    selected.extend(pool[:max(0,SETTINGS.get("limit",10)-len(selected))])
+    selected.extend(pool[:max(0,limit-len(selected))])
     if not selected:
         best=max((p["score"] for p in picks),default=None)
         if not words:
@@ -500,13 +509,22 @@ def rank(words,duration,kind=None,admitted=None,source=None,request=None,cues=No
                 PROFILE["ranking"]=PROFILE["llm"]
                 t.event("Scoring with local language model",model=PROFILE["llm"])
                 arc=None
+                stitch=None
                 if kind=="tv" and duration>=120 and SETTINGS.get("stories",True):
+                    def stitch(pool):
+                        try:
+                            story=story_arc.stitch(pool,duration,SETTINGS,admitted)
+                        except (OSError,ValueError,TypeError,KeyError,AttributeError,IndexError) as exc:
+                            t.event("Skipping scene stitching",level="warn",error=type(exc).__name__)
+                            return None
+                        t.event("Best scenes stitched into a story" if story else "Best scenes share no storyline")
+                        return story
                     try:
                         arc=story_arc.build(sentences(words),words,duration,SETTINGS,admitted,source)
                         t.event("Episode story selected" if arc else "No supported episode callback")
                     except (OSError,ValueError,TypeError,KeyError,AttributeError,IndexError) as exc:
                         t.event("Skipping episode story pass",level="warn",error=type(exc).__name__)
-                plan=select(words,duration,arc=arc,admitted=admitted,final=head_to_head,cues=cues)
+                plan=select(words,duration,arc=arc,admitted=admitted,final=head_to_head,cues=cues,stitch=stitch)
                 return write_metadata(plan,words,source,request or {"kind":kind},admitted,True)
             if mode=="ollama":
                 raise RuntimeError("Ranking model unavailable")

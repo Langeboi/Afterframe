@@ -58,8 +58,8 @@ function pipelineFields(d){
  '<small>TV and movies use English audio only. Whisper checks untagged tracks. Files without a verified English track are held for review.</small>'+
  field('profanity','Mask swear words and bleep speech',d.profanity,'check')+
  field('stories','Make a story Short from each TV episode',d.stories,'check')+
- number('storyMax','Story Short length limit (seconds)',60,175)+
- '<small>The story Short follows one storyline through the episode: how it starts, what changes in the middle and how it pays off at the end. It can run past a minute, up to this limit.</small>'+
+ pair(number('storyMax','Story Short length limit (seconds)',60,175),number('storyClips','Separate Shorts alongside a story',0,9))+
+ '<small>The story Short follows one storyline through the episode: how it starts, what changes in the middle and how it pays off at the end. It can run past a minute, up to this limit. When no storyline turns up moment by moment, Qwen tries to stitch the best scenes together into one. Episodes with a story get the story plus this many separate Shorts. Episodes without one keep the usual number of Shorts.</small>'+
  field('audio','Listen for laughter, raised voices and sudden silences',d.audio,'check')+
  '<small>Measures the loudness of the English track to spot reactions after a line, shouting and dramatic pauses. These are hints for choosing scenes, never proof. When subtitles are reused it reads the audio once more.</small>'+
  field('vision','Episode frame analysis',d.vision,{auto:'Automatic · installed vision models only',off:'Dialogue only','moondream:latest':'Moondream · download if allowed'})+

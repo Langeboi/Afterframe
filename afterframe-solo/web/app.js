@@ -207,7 +207,7 @@ function editInfo(c){
  return '<div class="editBeats">'+beats+'</div>'+(e.thread?'<small class="syncNote">Storyline · '+esc(e.thread)+'</small>':'')+
  (filters.length?'<div class="editBeats">'+filters.join('')+'</div>':'')+
  '<small class="syncNote">'+esc((e.editor==='rules'?'Dialogue rules':e.model?'Ranked by '+modelName(e.model):'Local model')+
- (e.arc?' · Story across '+Number(e.scenes||3)+' scenes':'')+(e.visual?' · Frames and dialogue':'')+(e.context?' · Extra context for '+e.context:'')+(e.reframes?' · '+e.reframes+' framing cuts':'')+
+ (e.arc?' · Story across '+Number(e.scenes||3)+' scenes'+(e.stitched?' · Stitched from the best scenes':''):'')+(e.visual?' · Frames and dialogue':'')+(e.context?' · Extra context for '+e.context:'')+(e.reframes?' · '+e.reframes+' framing cuts':'')+
  ' · '+secondsLabel(e.tail)+' after closing line'+(e.fade?' · '+esc(e.fade)+'s fade':'')+
  (e.soundtrack&&e.soundtrack!=='off'?' · Music · '+esc(e.soundtrack):'')+(e.cuts?' · '+e.cuts+' trims ('+secondsLabel(e.trim_s)+' removed)':''))+'</small>';
 }
