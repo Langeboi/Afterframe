@@ -106,7 +106,8 @@ def validate(spec):
         if not isinstance(raw,dict):
             continue
         name=clean_name(raw.get("name",""))
-        if not name or name in names or raw.get("shape") not in SHAPES:
+        # "ground" is the floor every root part stands on, never a part of its own.
+        if not name or name=="ground" or name in names or raw.get("shape") not in SHAPES:
             continue
         names.add(name)
         try:
@@ -212,7 +213,8 @@ class Model:
         self.parts={p["name"]:p for p in spec["parts"]}
         self.children={}
         for p in spec["parts"]:
-            self.children.setdefault(p["on"],[]).append(p["name"])
+            if p["on"]!=p["name"]:
+                self.children.setdefault(p["on"],[]).append(p["name"])
         self.copies=[]  # dict(name, center, size, depth, parent index, hidden)
         roots=self.children.get("ground",[])
         cursor=0.
@@ -231,14 +233,16 @@ class Model:
             self._place(name,[(cx+o[0],o[1],h/2+o[2]) for o in offsets],(w,d,h),None,0)
         self._normalize()
 
-    def _place(self,name,centers,size,parent,depth,hidden=False,container=None):
+    def _place(self,name,centers,size,parent,depth,hidden=False,container=None,lineage=()):
         p=self.parts[name]
+        lineage=lineage+(name,)
         for center in centers:
             index=len(self.copies)
             self.copies.append(dict(name=name,center=center,size=size,depth=depth,parent=parent,hidden=hidden,
                                     shape=p["shape"],color=COLORS[p["color"]],side=p["side"],
                                     container=container if hidden else None))
-            kids=self.children.get(name,[])
+            # A part never sits on itself or on one of its own descendants.
+            kids=[kid for kid in self.children.get(name,[]) if kid not in lineage]
             by_side={}
             for kid in kids:
                 by_side.setdefault(self.parts[kid]["side"],[]).append(kid)
@@ -246,9 +250,9 @@ class Model:
                 for slot,kid in enumerate(names):
                     inner=hidden or side=="inside"
                     box=self.copies[index]["container"] if hidden else index if side=="inside" else None
-                    self._attach(kid,index,side,slot,len(names),depth+1,inner,box)
+                    self._attach(kid,index,side,slot,len(names),depth+1,inner,box,lineage)
 
-    def _attach(self,name,index,side,slot,slots,depth,hidden,container=None):
+    def _attach(self,name,index,side,slot,slots,depth,hidden,container=None,lineage=()):
         host=self.copies[index]
         hx,hy,hz=host["center"]
         hw,hd,hh=host["size"]
@@ -292,13 +296,13 @@ class Model:
             r=max(hw,hd)/2+max(w,d)*.8
             n=p["count"]
             centers=[(hx+r*cos(i*tau/n+lane),hy+r*sin(i*tau/n+lane),hz) for i in range(n)]
-            self._place(name,centers,(w,d,h),index,depth,hidden,container)
+            self._place(name,centers,(w,d,h),index,depth,hidden,container,lineage)
             return
         # Centre the group of copies on the slot, offsets grow from the first copy.
         mx=sum(o[0] for o in offsets)/len(offsets)
         my=sum(o[1] for o in offsets)/len(offsets)
         centers=[(base[0]+x-mx,base[1]+y-my,base[2]+z) for x,y,z in offsets]
-        self._place(name,centers,(w,d,h),index,depth,hidden,container)
+        self._place(name,centers,(w,d,h),index,depth,hidden,container,lineage)
 
     def _normalize(self):
         lo=[min(c["center"][i]-c["size"][i]/2 for c in self.copies) for i in range(3)]
