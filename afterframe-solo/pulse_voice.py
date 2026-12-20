@@ -11,10 +11,9 @@ SPEEDS = (1.0, .94, 1.04, .97, 1.08)
 
 
 def reviewer(threads):
-    from faster_whisper import WhisperModel
-    return WhisperModel(os.getenv("PULSE_WHISPER_MODEL","base.en"), device="cpu",
-                        compute_type="int8", cpu_threads=threads,
-                        local_files_only=os.getenv("AUTO_PULL","1")!="1")
+    import resources
+    return resources.speech_engine(os.getenv("PULSE_WHISPER_MODEL","base.en"),threads,
+                                   local_files_only=os.getenv("AUTO_PULL","1")!="1")
 
 
 def tokens(text):

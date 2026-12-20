@@ -97,21 +97,55 @@ class SoloTests(unittest.TestCase):
             self.assertEqual(plan[0]["edit"]["model"],"example")
             self.assertIn(b'"keep_alive": 0',post.call_args.args[1])
 
-    @patch.dict("os.environ",RANKING="lightweight")
+    @patch.dict("os.environ",RANKING="lightweight",CPU_ONLY="0")
     def test_retry_cuda_on_cpu_then_reuse_words(self):
-        def transcribe(job):
-            if worker.PROFILE["device"]=="cuda":
+        def transcribe(job,model,device):
+            if device=="cuda":
                 raise subprocess.CalledProcessError(-6,["speech"])
+            self.assertEqual(model,"tiny")
             write(job/"words.json",dialogue())
         with tempfile.TemporaryDirectory() as tmp, patch.dict(worker.PROFILE,
-             device="cuda",speech="turbo",cpu_model="tiny"),patch.object(worker,"run_speech",side_effect=transcribe) as run:
+             device="cuda",speech="turbo",cpu_model="tiny",speech_strikes=0),\
+             patch.object(worker,"run_speech",side_effect=transcribe) as run:
             job=Path(tmp)
             write(job/"request.json",{"duration":42})
             worker.analyze(job)
-            self.assertEqual(worker.PROFILE["device"],"cpu")
             self.assertEqual(run.call_count,2)
+            # One crash keeps the GPU for the next job. Repeated crashes settle on the CPU.
+            self.assertEqual(worker.speech_plan(),("cuda","turbo"))
             worker.analyze(job)
             self.assertEqual(run.call_count,2)
+            worker.PROFILE["speech_strikes"]=worker.GPU_SPEECH_STRIKES
+            self.assertEqual(worker.speech_plan(),("cpu","tiny"))
+
+    @patch.dict("os.environ",CPU_ONLY="0")
+    def test_speech_moves_to_gpu_once_vram_frees(self):
+        with patch.dict(worker.PROFILE,device="cpu",speech="small",cpu_model="small",threads=12,
+                        gpu_name="RTX 2060",gpu_index=0,speech_strikes=0),\
+             patch("resources.limits",return_value=(12,32000,20000)):
+            with patch("resources.gpu_free",return_value=900):
+                self.assertEqual(worker.speech_plan(),("cpu","small"))
+            with patch("resources.gpu_free",return_value=5600):
+                self.assertEqual(worker.speech_plan(),("cuda","turbo"))
+
+    def test_helper_speech_prefers_gpu(self):
+        import resources
+        loads=[]
+        class Model:
+            def __init__(self,name,device,compute_type,**options):
+                loads.append((device,compute_type))
+                if device=="cuda" and fail:
+                    raise RuntimeError("CUDA failed with error out of memory")
+        fake=type("faster_whisper",(),{"WhisperModel":Model})
+        with patch.dict("sys.modules",faster_whisper=fake):
+            fail=False
+            with patch.dict("os.environ",CPU_ONLY="0",AF_SPEECH_DEVICE="cuda"):
+                resources.speech_engine("base")
+                fail=True
+                resources.speech_engine("base")
+            with patch.dict("os.environ",CPU_ONLY="1",AF_SPEECH_DEVICE="cuda"):
+                resources.speech_engine("base")
+        self.assertEqual(loads,[("cuda","int8_float16"),("cuda","int8_float16"),("cpu","int8"),("cpu","int8")])
 
     def test_inference_heartbeat(self):
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(t,root=Path(tmp),role="controller",

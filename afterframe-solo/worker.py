@@ -581,9 +581,9 @@ def rank(words,duration,kind=None,admitted=None,source=None,request=None,cues=No
     return write_metadata(plan,words,source,request or {"kind":kind},admitted,False)
 
 
-def run_speech(job):
+def run_speech(job,model,device):
     cmd=[sys.executable,str(Path(__file__).with_name("speech.py")),str(job),
-         PROFILE["speech"],PROFILE["device"],str(PROFILE["threads"])]
+         model,device,str(PROFILE["threads"])]
     with subprocess.Popen(cmd,stdout=subprocess.PIPE,text=True) as proc:
         for line in proc.stdout:
             if line.startswith("speech:") and line[7:].strip().isdigit():
@@ -593,18 +593,41 @@ def run_speech(job):
             raise subprocess.CalledProcessError(proc.returncode,cmd)
 
 
+GPU_SPEECH_STRIKES=2  # Consecutive GPU crashes before speech stays on the CPU.
+
+
+def speech_plan():
+    """Choose the device per transcript, so a GPU that was busy at startup is still used later."""
+    device,model=PROFILE["device"],PROFILE["speech"]
+    if PROFILE.get("speech_strikes",0)>=GPU_SPEECH_STRIKES or os.getenv("CPU_ONLY")=="1":
+        return "cpu",PROFILE.get("cpu_model",model) if device=="cuda" else model
+    if device=="cpu" and PROFILE.get("gpu_name"):
+        import resources
+        _,_,ram=resources.limits()
+        p=resources.choose(PROFILE["threads"],ram,resources.gpu_free(PROFILE.get("gpu_index",0)))
+        if p["device"]=="cuda":
+            chosen=model if model!=PROFILE.get("cpu_model") else p["speech"]
+            return "cuda",chosen
+    return device,model
+
+
 def analyze(job,admitted=None,source=None):
     transcript=job/"words.json"
     if not transcript.exists():
-        t.stage("Transcribing",job.name,device=PROFILE["device"],model=PROFILE["speech"])
+        device,model=speech_plan()
+        t.stage("Transcribing",job.name,device=device,model=model)
         try:
-            run_speech(job)
+            run_speech(job,model,device)
+            if device=="cuda":
+                PROFILE["speech_strikes"]=0
         except subprocess.CalledProcessError as exc:
-            if PROFILE["device"]=="cpu":
+            if device=="cpu":
                 raise
-            PROFILE.update(device="cpu",speech=PROFILE["cpu_model"])
-            t.event("GPU speech failed. Retrying on CPU",level="warn",model=PROFILE["speech"],**t.describe(exc))
-            run_speech(job)
+            PROFILE["speech_strikes"]=PROFILE.get("speech_strikes",0)+1
+            model=PROFILE.get("cpu_model") or model
+            t.event("GPU speech failed. Retrying on CPU",level="warn",model=model,
+                    strikes=PROFILE["speech_strikes"],**t.describe(exc))
+            run_speech(job,model,"cpu")
         t.finished("Transcript ready")
     words=read(transcript)
     if not words:

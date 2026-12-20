@@ -194,9 +194,8 @@ def recognize(path,model,pull,pulse,words,start,end):
     audio=samples(path)
     if not len(audio) or np.max(np.abs(audio))<.003:
         return align(words,[],start,end)
-    from faster_whisper import WhisperModel
-    engine=WhisperModel(model,device="cpu",compute_type="int8",cpu_threads=min(6,os.cpu_count() or 2),
-                        local_files_only=not pull)
+    import resources
+    engine=resources.speech_engine(model,min(6,os.cpu_count() or 2),local_files_only=not pull)
     segments,info=engine.transcribe(audio,language="en",
                                  word_timestamps=True,beam_size=5,condition_on_previous_text=False)
     heard=[[float(w.start),float(w.end),w.word,float(w.probability)]
@@ -224,15 +223,27 @@ def recognize(path,model,pull,pulse,words,start,end):
     return aligned,report
 
 
+def recognize_in_child(path,model,pull,pulse,words,start,end):
+    import resources
+    cmd=[sys.executable,str(Path(__file__).resolve()),str(path),model,str(int(pull)),str(int(pulse))]
+    payload=json.dumps([words,start,end]).encode()
+    try:
+        proc=subprocess.run(cmd,input=payload,capture_output=True,check=True,timeout=180+int(end-start))
+    except subprocess.CalledProcessError:
+        # A GPU that runs out of memory mid-check gets one CPU retry before the check gives up.
+        if resources.speech_device()!="cuda":
+            raise
+        proc=subprocess.run(cmd,input=payload,capture_output=True,check=True,timeout=180+int(end-start),
+                            env=dict(os.environ,AF_SPEECH_DEVICE="cpu"))
+    return json.loads(proc.stdout)
+
+
 def review(path,words,start,end,pulse=False,pull=True):
     model=os.getenv("PULSE_WHISPER_MODEL","base.en") if pulse else os.getenv("AF_CAPTION_MODEL","base")
     before=time.monotonic()
     try:
         # Keep the model's RAM lifetime and download/recognition time bounded per Short.
-        proc=subprocess.run([sys.executable,str(Path(__file__).resolve()),str(path),model,
-                             str(int(pull)),str(int(pulse))],input=json.dumps([words,start,end]).encode(),
-                            capture_output=True,check=True,timeout=180+int(end-start))
-        words,report=json.loads(proc.stdout)
+        words,report=recognize_in_child(path,model,pull,pulse,words,start,end)
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         report=dict(status="unavailable",reason="Speech check timed out" if isinstance(exc,subprocess.TimeoutExpired)
                     else "Check the local Whisper model and audio stream")
