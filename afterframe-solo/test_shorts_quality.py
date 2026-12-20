@@ -219,6 +219,19 @@ class Feedback(unittest.TestCase):
         self.assertEqual(taste["counts"], dict(kept=6, deleted=6))
         self.assertEqual(taste["deleted"][0]["reason"], "Not interesting")
 
+    def test_uploads_read_each_manifest_once(self):
+        self.kept("a"*20, 80)
+        clips = json.loads((self.out/("a"*20)/"episode.json").read_text())["clips"]
+        (self.out/("a"*20)/"episode.json").write_text(json.dumps(dict(clips=clips*3)))
+        for n in (2, 3):
+            (self.state/"uploads"/f"{'a'*20}-{n}.sent").write_text(json.dumps(dict(automatic=False)))
+        with patch.object(feedback, "_load", wraps=feedback._load) as load:
+            uploads = feedback.kept(self.state, self.out)
+        self.assertEqual(len(uploads), 3)
+        self.assertEqual(sum(c.args[0].name == "episode.json" for c in load.call_args_list), 1)
+        self.deleted("b"*20, 60)
+        self.assertEqual(feedback.summary(self.state, self.out, 65, uploads)["counts"], dict(kept=3, deleted=1))
+
     def test_render_reasons_and_autopilot_are_not_taste(self):
         for n in range(6):
             self.deleted(f"{n+50:020x}", 95, "framing")

@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import time
 
 from starlette.applications import Starlette
@@ -63,6 +64,27 @@ def load(path, default=None):
         return default
 
 
+MANIFESTS={}
+
+
+def manifest(path, default=None):
+    """Read an episode manifest from the output share, reusing the last read while the
+    file is unchanged. One lstat replaces an open and read on every dashboard refresh."""
+    try:
+        st=path.lstat()
+        if stat.S_ISLNK(st.st_mode) or st.st_size > 1_000_000:
+            return default
+        version=(st.st_ino,st.st_size,st.st_mtime_ns)
+        cached=MANIFESTS.get(path)
+        if not cached or cached[0]!=version:
+            cached=(version,path.read_text())
+            MANIFESTS[path]=cached
+        return json.loads(cached[1])
+    except (OSError, ValueError):
+        MANIFESTS.pop(path,None)
+        return default
+
+
 def modified(path):
     try:
         return path.stat().st_mtime
@@ -93,7 +115,7 @@ def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds
     job = EXCHANGE/key
     local = STATE/f"{key}.json"
     failure = STATE/f"{key}.error.json"
-    manifest = OUT/key/"episode.json"
+    manifest_path = OUT/key/"episode.json"
     info = load(local, {})
     heading = source or info.get("file", key)
     item = dict(key=key, percent=0, source=heading, poster=(STATE/"thumbnails"/f"{key}-0.jpg").is_file(), duration=info.get("duration"), clips=[],
@@ -104,13 +126,13 @@ def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds
         item["ts"]=indexed["modified"]
     active = next((h for h in nodes.values() if h["online"] and h.get("job")==key), None)
     # Avoid a network stat for every waiting title when output lives on a NAS.
-    if (key in manifests if manifests is not None else manifest.is_file()):
-        details = load(manifest)
+    if (key in manifests if manifests is not None else manifest_path.is_file()):
+        details = manifest(manifest_path)
         if not details:
             return dict(item, stage="Failed", reason="Unreadable episode manifest")
         item.update({k:v for k,v in details.get("media",{}).items() if k in fields})
         item["destination"]=youtube.destination(details)
-        item.update(stage="Complete", percent=100, elapsed_s=details.get("elapsed_s"), ts=modified(manifest), source=details["source"])
+        item.update(stage="Complete", percent=100, elapsed_s=details.get("elapsed_s"), ts=modified(manifest_path), source=details["source"])
         if config is None:
             config=autopilot.configuration(STATE)
         for i, clip in enumerate(details["clips"], 1):
@@ -317,13 +339,20 @@ def preview(request):
     return FileResponse(path,media_type="image/jpeg")
 
 
-def clip_file(key,n):
+def clip_file(key,n,manifests=None):
+    """The file and manifest entry of an available Short. Pass a dict as manifests to
+    read each episode manifest once across several calls; it then holds the clip lists."""
     if not KEY.fullmatch(key) or not 1<=n<=10:
         return None
     folder=OUT/key
     if folder.is_symlink() or (folder/"episode.json").is_symlink() or media.deleted(STATE,key,n).exists():
         return None
-    clips=load(folder/"episode.json",{}).get("clips",[])
+    if manifests is not None and key in manifests:
+        clips=manifests[key]
+    else:
+        clips=manifest(folder/"episode.json",{}).get("clips",[])
+        if manifests is not None:
+            manifests[key]=clips
     if n>len(clips):
         return None
     clip=clips[n-1]
@@ -352,13 +381,21 @@ TASTE={"at":0,"value":None}
 
 
 def taste(base):
-    """What the ranker has learned from kept and deleted Shorts. Refreshed once a minute."""
-    if TASTE.get("base")!=(base,STATE) or time.monotonic()-TASTE["at"]>60:
+    """What the ranker has learned from kept and deleted Shorts.
+
+    Manual uploads are read from the output share once a minute. A deletion only
+    re-reads the local deletion markers, so the refresh after it stays quick."""
+    now=time.monotonic()
+    if TASTE.get("root")!=(STATE,OUT) or now-TASTE["at"]>60:
+        TASTE.update(root=(STATE,OUT),at=now,uploads=None,score=None)
+    if TASTE.get("score")!=base:
         try:
-            value=feedback.summary(STATE,OUT,base)
+            if TASTE["uploads"] is None:
+                TASTE["uploads"]=feedback.kept(STATE,OUT)
+            value=feedback.summary(STATE,OUT,base,TASTE["uploads"])
         except OSError:
             value=None
-        TASTE.update(at=time.monotonic(),value=value,base=(base,STATE))
+        TASTE.update(value=value,score=base)
     return TASTE["value"]
 
 
@@ -378,21 +415,25 @@ def delete_reason(data):
     return value
 
 
-def check_delete(key,n,path):
+def check_delete(key,n,path,clips=None):
     if (STATE/"uploads"/f"{key}-{n}.pending").exists():
         raise prefs.Invalid("Check the pending transfer in YouTube Studio first.")
-    clips=read(OUT/key/"episode.json")["clips"]
+    if clips is None:
+        clips=read(OUT/key/"episode.json")["clips"]
     if sum(c["file"]==path.name for c in clips)!=1:
         raise prefs.Invalid("A different Short uses the same file.")
 
 
-def delete_short(key,n,path,clip,why=None):
-    """Queue one local Short for removal and keep what it teaches about scene choice."""
-    check_delete(key,n,path)
+def delete_short(key,n,path,clip,why=None,clips=None):
+    """Queue one local Short for removal and keep what it teaches about scene choice.
+
+    clips is the episode's clip list when the caller has already read it."""
+    check_delete(key,n,path,clips)
     st=path.stat()
     write(STATE/f"purge-{key}-{n}.json",True)
     write(media.deleted(STATE,key,n),dict(file=path.name,version=[st.st_size,st.st_mtime_ns],**feedback.snapshot(clip,why)))
-    TASTE.pop("base",None)
+    # Only the local deletion markers changed. Keep the cached manual uploads.
+    TASTE["score"]=None
     t.event("Local Short deletion requested",key,clip=n,reason=why)
 
 
@@ -405,14 +446,15 @@ def mutate(params,data):
     try:
         if op in ("draft","upload","delete") and "key" in params:
             key,n=params["key"],params["n"]
-            item=clip_file(key,n)
+            manifests={}
+            item=clip_file(key,n,manifests)
             if not item:
                 return Response(status_code=404)
             path,clip=item
             if op=="delete":
                 if data.get("confirm")!=f"{key}/{n}" or set(data)-{"confirm","reason"}:
                     raise prefs.Invalid("Confirm the selected Short.")
-                delete_short(key,n,path,clip,delete_reason(data))
+                delete_short(key,n,path,clip,delete_reason(data),manifests[key])
                 return JSONResponse({"queued":True},202)
             if op=="upload":
                 return JSONResponse(youtube.send_one(STATE,key,n,path,prefs.draft(STATE,key,n,clip),data))
@@ -430,16 +472,19 @@ def mutate(params,data):
                 raise prefs.Invalid("Select the Shorts to delete.")
             why=delete_reason(data)
             targets=[]
+            # Read each episode manifest once, however many of its Shorts are selected.
+            manifests={}
             for x in dict.fromkeys(shorts):
                 key,n=x.split("/")
-                item=clip_file(key,int(n))
+                item=clip_file(key,int(n),manifests)
                 if not item:
                     raise prefs.Invalid("One of the selected Shorts is no longer available. Refresh and try again.")
                 targets.append((key,int(n),*item))
+            # Check every Short before deleting any, so a refusal leaves the batch untouched.
             for key,n,path,clip in targets:
-                check_delete(key,n,path)
+                check_delete(key,n,path,manifests[key])
             for key,n,path,clip in targets:
-                delete_short(key,n,path,clip,why)
+                delete_short(key,n,path,clip,why,manifests[key])
             return JSONResponse({"queued":len(targets)},202)
         if op=="upload-queue":
             shorts=data.get("shorts")

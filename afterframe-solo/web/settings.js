@@ -388,8 +388,13 @@ function deleteShorts(targets,done){
    try{
      await post('settings/delete-shorts',body);
      $('modal').close();
-     await update();
+     // Hide the deleted Shorts at once and refresh in the background, so the next
+     // Short opens without waiting for the full library state.
+     const gone=new Set(targets);
+     for(const j of state.jobs)if(j.clips)j.clips=j.clips.filter(c=>!gone.has(j.key+'/'+c.index));
+     draw();
      if(done)done();
+     update(true);
    }catch(err){notice($('deleteStatus'),err.message,true);go.disabled=false}
  };
 }

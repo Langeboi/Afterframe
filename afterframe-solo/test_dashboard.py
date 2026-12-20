@@ -444,6 +444,46 @@ class Dashboard(TestCase):
             controller.purge_short(d.STATE,d.OUT,request)
         self.assertFalse((folder/"next.mp4").exists())
 
+    def test_delete_reads_each_manifest_once_and_keeps_upload_cache(self):
+        self.finished()
+        folder=d.OUT/self.key
+        data=d.read(folder/"episode.json")
+        for name in ("two.mp4","three.mp4"):
+            data["clips"].append(dict(data["clips"][0],file=name))
+            (folder/name).write_bytes(name.encode())
+        write(folder/"episode.json",data)
+        (d.STATE/"uploads").mkdir()
+        write(d.STATE/"uploads"/f"{self.key}-1.sent",dict(automatic=False))
+        d.TASTE["root"]=None  # Uploads are otherwise picked up within a minute.
+        self.assertEqual(self.state()["settings"]["taste"]["counts"],dict(kept=1,deleted=0))
+        reads=[]
+        original=Path.read_text
+        def counted(path,*args,**kwargs):
+            if path.name=="episode.json":
+                reads.append(path)
+            return original(path,*args,**kwargs)
+        with patch.object(Path,"read_text",counted), patch.object(d.feedback,"kept",wraps=d.feedback.kept) as kept:
+            response=self.post("/api/settings/delete-shorts",json=dict(shorts=[self.key+"/2",self.key+"/3"]))
+            self.assertEqual(response.status_code,202)
+            self.assertLessEqual(len(reads),1)
+            # The refresh after a deletion re-reads local markers, not every upload's manifest.
+            self.assertEqual(self.state()["settings"]["taste"]["counts"],dict(kept=1,deleted=2))
+            kept.assert_not_called()
+        self.assertEqual([c["index"] for c in self.state()["jobs"][0]["clips"]],[1])
+
+    def test_manifest_cache_follows_changes(self):
+        self.finished()
+        path=d.OUT/self.key/"episode.json"
+        self.assertEqual(d.manifest(path)["source"],"Test.mkv")
+        data=d.read(path)
+        data["source"]="Changed.mkv"
+        write(path,data)
+        self.assertEqual(d.manifest(path)["source"],"Changed.mkv")
+        path.unlink()
+        self.assertEqual(d.manifest(path,{}),{})
+        path.symlink_to(d.PASSWORD)
+        self.assertIsNone(d.manifest(path))
+
     def test_single_delete_accepts_reason(self):
         import media
         self.finished()
