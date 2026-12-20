@@ -45,7 +45,7 @@ class SoloTests(unittest.TestCase):
         self.assertEqual(resources.choose(12,15000,0)["device"],"cpu")
         self.assertEqual(resources.choose(12,15000,0)["llm"],"qwen3:8b")
         self.assertEqual(resources.choose(24,26000,5400)["llm"],"qwen3:4b")
-        self.assertEqual(resources.choose(8,7200,5200)["speech"],"turbo")
+        self.assertEqual(resources.choose(8,7200,5200)["speech"],"small")
         self.assertEqual(resources.choose(8,7200,3000)["speech"],"small")
         self.assertEqual(resources.choose(8,7200,600)["device"],"cpu")
 
@@ -143,7 +143,7 @@ class SoloTests(unittest.TestCase):
             with patch("resources.gpu_free",return_value=900):
                 self.assertEqual(worker.speech_plan(),("cpu","small"))
             with patch("resources.gpu_free",return_value=5600):
-                self.assertEqual(worker.speech_plan(),("cuda","turbo"))
+                self.assertEqual(worker.speech_plan(),("cuda","small"))
 
     def test_helper_speech_prefers_gpu(self):
         import resources

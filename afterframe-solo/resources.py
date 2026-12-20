@@ -65,7 +65,9 @@ def choose(threads, ram, free_gpu):
     """Use headroom rather than assigning the largest model that might fit."""
     cuda = free_gpu >= 2100 and ram >= 2304
     cpu_model = "small" if ram>=5600 and threads>=6 else "base" if ram>=3000 else "tiny"
-    whisper = ("turbo" if free_gpu>=4800 and ram>=3800 else "small") if cuda else cpu_model
+    # Turbo's word timings drifted out of sync on full episodes, so automatic stays on small.
+    # Turbo and large-v3 remain available as explicit choices in System.
+    whisper = "small" if cuda else cpu_model
     if (free_gpu>=8000 and ram>=5600) or (not free_gpu and threads>=10 and ram>=12000):
         llm = "qwen3:8b"
     elif (free_gpu>=4400 and ram>=4000) or (threads>=5 and ram>=6700):
