@@ -207,6 +207,26 @@ class EpisodeStory(unittest.TestCase):
         story=stitched[0]["segments"][0]
         self.assertTrue(all(p["end"]<=story[0] or p["start"]>=story[1] for p in stitched[1:]))
 
+    def test_story_shorts_are_off_even_with_the_old_saved_switch(self):
+        import preferences,json
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp,"processing.json").write_text(json.dumps(dict(stories=True,limit=5)))
+            settings=preferences.pipeline(Path(tmp))
+        self.assertFalse(settings["storyShorts"])
+        self.assertNotIn("stories",settings)
+        self.assertEqual(settings["limit"],5)
+        preferences.validate_pipeline(settings)
+        with patch.dict(worker.SETTINGS,dict(ranking="ollama"),clear=True), \
+                patch.object(worker,"ollama_ready",return_value=True), \
+                patch.object(worker.story_arc,"build") as build, \
+                patch.object(worker,"select",return_value=[]) as select, \
+                patch.object(worker,"write_metadata",side_effect=lambda plan,*a:plan), \
+                patch.object(worker.urllib.request,"urlopen"), \
+                patch.dict(worker.PROFILE,llm="qwen3:4b"):
+            worker.rank([[0,1,"Hi."]],1300,"tv")
+        build.assert_not_called()
+        self.assertIsNone(select.call_args.kwargs["stitch"])
+
     def test_extended_scene_only_if_supported(self):
         words=[[i*.5,i*.5+.4,"answer." if i%10==9 else "dialogue"] for i in range(160)]
         def choose(rows,choices):
