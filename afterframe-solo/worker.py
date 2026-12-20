@@ -611,6 +611,23 @@ def speech_plan():
     return device,model
 
 
+def garbled(words):
+    """A reason when a transcript looks like broken GPU output rather than dialogue, else ''."""
+    if len(words)<40:
+        return ""
+    texts=[re.sub(r"[^\w']","",w[2].casefold()) for w in words]
+    if sum(not x for x in texts)>.2*len(texts):
+        return "symbols instead of words"
+    common=max(texts.count(x) for x in set(texts) if x) if any(texts) else 0
+    if common>.25*len(texts):
+        return "one word repeated"
+    return ""
+
+
+class GarbledSpeech(subprocess.CalledProcessError):
+    pass
+
+
 def analyze(job,admitted=None,source=None):
     transcript=job/"words.json"
     if not transcript.exists():
@@ -619,6 +636,11 @@ def analyze(job,admitted=None,source=None):
         try:
             run_speech(job,model,device)
             if device=="cuda":
+                # The GPU can return confident nonsense instead of failing. Check before trusting it.
+                reason=garbled(read(transcript)) if transcript.exists() else ""
+                if reason:
+                    transcript.unlink()
+                    raise GarbledSpeech(0,["speech",model,device],stderr=reason)
                 PROFILE["speech_strikes"]=0
         except subprocess.CalledProcessError as exc:
             if device=="cpu":

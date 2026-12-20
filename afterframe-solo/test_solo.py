@@ -118,6 +118,23 @@ class SoloTests(unittest.TestCase):
             worker.PROFILE["speech_strikes"]=worker.GPU_SPEECH_STRIKES
             self.assertEqual(worker.speech_plan(),("cpu","tiny"))
 
+    @patch.dict("os.environ",RANKING="lightweight",CPU_ONLY="0")
+    def test_garbled_gpu_transcript_is_redone_on_cpu(self):
+        self.assertEqual(worker.garbled(dialogue()),"")
+        self.assertEqual(worker.garbled([[i,i+.5,"!"] for i in range(60)]),"symbols instead of words")
+        self.assertEqual(worker.garbled([[i,i+.5,"you"] for i in range(60)]),"one word repeated")
+        def transcribe(job,model,device):
+            write(job/"words.json",[[i,i+.5,"!!"] for i in range(80)] if device=="cuda" else dialogue())
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(worker.PROFILE,
+             device="cuda",speech="turbo",cpu_model="small",speech_strikes=0),\
+             patch.object(worker,"run_speech",side_effect=transcribe) as run:
+            job=Path(tmp)
+            write(job/"request.json",{"duration":42})
+            worker.analyze(job)
+            self.assertEqual([c.args[1:] for c in run.call_args_list],[("turbo","cuda"),("small","cpu")])
+            self.assertEqual(read(job/"words.json"),dialogue())
+            self.assertEqual(worker.PROFILE["speech_strikes"],1)
+
     @patch.dict("os.environ",CPU_ONLY="0")
     def test_speech_moves_to_gpu_once_vram_frees(self):
         with patch.dict(worker.PROFILE,device="cpu",speech="small",cpu_model="small",threads=12,
