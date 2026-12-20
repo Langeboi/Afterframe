@@ -46,7 +46,7 @@ class Close(unittest.TestCase):
     def test_caption_position(self):
         clip=dict(title="What?", start=8, end=45, words=[[8,9,"What?"]])
         cue = focus.overlay(clip,render.HEADER,render.stamp,render.headline,lower=True)
-        self.assertIn(r"\move(510,1282,510,1272,0,140)",cue)
+        self.assertIn(r"\move(510,1355,510,1345,0,140)",cue)
         self.assertIn("0:00:00.00,0:00:37.00,Head",cue)  # Stays for the whole Short.
         self.assertIn(r"\pos(535,263)",cue)
 

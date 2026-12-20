@@ -382,8 +382,10 @@ def caption_windows(clip, max_chars=30):
 
 # Caption and headline sizes in pixels on the 1080x1920 frame. Kept modest so text
 # never covers much of the scene.
-CAPTION_SIZE = dict(speech=50, strong=53, accent=58)
+CAPTION_SIZE = dict(speech=44, strong=47, accent=51)
 HEAD_SIZE = 52
+# Centre of the caption block in the Close layout, near the bottom of the picture.
+CAPTION_Y = 1345
 BIG = 1.18
 
 
@@ -446,7 +448,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     for k,(i,j,begin,finish) in enumerate(windows):
         tokens = [clean(w[2],32).upper() for w in clip["words"][i:j]]
         tight = ratio < 1.35 or any(c[0]<=begin<c[1] for c in crops)
-        y = 1272 if lower else (1060 if tight else 1120)
+        y = CAPTION_Y if lower else (1140 if tight else 1200)
         face,slant,kind = caption_face(clip,i,j)
         # Both rows enter together on the first word, even during rapid dialogue.
         split = row_split(tokens)
