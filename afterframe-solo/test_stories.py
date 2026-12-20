@@ -17,38 +17,59 @@ from test_pulse import PAIR,writer_output
 
 
 class EpisodeStory(unittest.TestCase):
+    SCENES=[(30,"Tom finds a hungry cat by the bins. I will share my lunch with you, little one."),
+            (47,"The cat follows him to the door. Mum says we cannot keep a cat in this flat."),
+            (700,"The other kids laughed at Tom. He walked home alone and cried all the way."),
+            (1150,"Tom sat alone on the balcony that night. The cat he fed came back to him.")]
+
     def events(self):
         words=[]
-        for at,line in [(0,"This hungry cat has nowhere to go. I will share my lunch with you."),
-                        (250,"The other kids laughed at Tom. He walked home alone and cried."),
-                        (515,"Tom sat alone on the balcony. The cat he fed came back.")]:
+        for at,line in self.SCENES:
             words.extend([at+i,at+i+.8,w] for i,w in enumerate(line.split()))
         return words
 
-    def build(self,faithful=True):
-        guesses=[dict(events=[dict(first=0,last=1,event=e)]) for e in ("Tom feeds cat","Tom bullied","Cat returns")]
-        guesses+=[dict(connected=True,setup=0,setback=1,payoff=2,score=96),
-                  dict(same_subject=True,setup_returns=True,clear_setback=True,faithful=faithful,
+    def scout(self):
+        # One reply per 180 s window with dialogue. Each event spans its whole scene.
+        names={30:"Tom feeds a cat",47:"Mum forbids the cat",700:"Tom is bullied",1150:"The cat returns to Tom"}
+        rows=worker.sentences(self.events())
+        replies=[]
+        for offset in range(0,1301,180):
+            block=[r for r in rows if offset<=r[0]<offset+215]
+            if not block:
+                continue
+            events=[]
+            for n,(at,line) in enumerate(self.SCENES):
+                ids=[i for i,r in enumerate(block) if at<=r[0]<at+len(line.split())]
+                if ids and at<offset+180:
+                    events.append(dict(first=ids[0],last=ids[-1],event=names[at]))
+            replies.append(dict(events=events))
+        return replies
+
+    def build(self,faithful=True,pick=None,settings=None):
+        guesses=self.scout()
+        guesses+=[pick or dict(connected=True,thread="Tom and the stray cat",setup=[0,1],impact=[2],payoff=[3],score=92),
+                  dict(same_subject=True,clear_impact=True,setup_returns=True,standalone=True,faithful=faithful,
                        title="Who stayed with Tom?",description="Tom shares his lunch.",tone="quiet")]
         words=self.events()
         with patch.object(story_arc,"request",side_effect=guesses):
-            return story_arc.build(worker.sentences(words),words,600,{})
+            return story_arc.build(worker.sentences(words),words,1300,settings or {})
 
     def test_visual_payoff_keeps_silent_footage_without_inventing_captions(self):
-        words=self.events()[:-12]
+        words=self.events()[:-len(self.SCENES[-1][1].split())]
         rows=worker.sentences(words)
-        observed=[(0,16,"[Frame] Tom feeds a cat."),(250,266,"[Frame] Tom walks home crying."),
-                  (515,531,"[Frame] The same cat sits beside Tom.")]
+        observed=[(30,50,"[Frame] Tom feeds a cat."),(700,720,"[Frame] Tom walks home crying."),
+                  (1150,1170,"[Frame] The same cat sits beside Tom.")]
         guesses=[dict(events=[dict(first=0,last=0,event=e)]) for _,_,e in observed]
-        guesses+=[dict(connected=True,setup=0,setback=1,payoff=2,score=96),
-                  dict(same_subject=True,setup_returns=True,clear_setback=True,faithful=True,
+        guesses+=[dict(connected=True,thread="Tom and the cat",setup=[0],impact=[1],payoff=[2],score=96),
+                  dict(same_subject=True,clear_impact=True,setup_returns=True,standalone=True,faithful=True,
                        title="Who stayed with Tom?",description="Tom shares his lunch.",tone="quiet")]
         with patch.object(story_arc,"observe",return_value=observed),patch.object(
                 story_arc,"request",side_effect=guesses) as call:
-            clip=story_arc.build(rows,words,600,{},source=Path("demo"))
-        controller.validate([clip],600)
+            clip=story_arc.build(rows,words,1300,{},source=Path("demo"))
+        controller.validate([clip],1300)
         self.assertTrue(clip["edit"]["visual"])
-        self.assertIn("same cat",call.call_args.args[1][-1])
+        self.assertIn("same cat",call.call_args.args[1][-1]["excerpt"])
+        self.assertEqual(call.call_args.args[1][-1]["act"],"payoff")
         self.assertTrue(all("[Frame]" not in w[2] for w in clip["words"]))
         self.assertLess(clip["words"][-1][1],clip["edit"]["payoff"])
 
@@ -61,17 +82,52 @@ class EpisodeStory(unittest.TestCase):
     def test_return_is_required(self):
         self.assertIsNone(self.build(False))
 
-    def test_three_separate_ranges_share_one_timeline(self):
+    def test_storyline_spans_setup_impact_and_payoff(self):
         clip=self.build()
-        controller.validate([clip],600)
+        controller.validate([clip],1300)
+        # The two setup moments sit in one scene and play as one excerpt.
         self.assertEqual(len(clip["segments"]),3)
-        self.assertLess(clip["end"],45)
+        self.assertEqual([label for label,_ in clip["edit"]["acts"]],["Setup","Setup","Impact","Payoff"])
+        self.assertEqual(clip["edit"]["thread"],"Tom and the stray cat")
         self.assertLess(clip["edit"]["turn"],clip["edit"]["payoff"])
         self.assertLess(clip["words"][-1][1],clip["end"])
         self.assertTrue(all(y[0]-x[1]<2 for x,y in zip(clip["words"],clip["words"][1:])))
         clip["segments"].reverse()
         with self.assertRaises(ValueError):
-            controller.validate([clip],600)
+            controller.validate([clip],1300)
+
+    def test_beats_must_run_through_the_episode(self):
+        # A payoff in the middle of the episode is not an ending.
+        late=dict(connected=True,thread="Tom",setup=[0],impact=[1],payoff=[2],score=92)
+        self.assertIsNone(self.build(pick=late))
+        backwards=dict(connected=True,thread="Tom",setup=[2],impact=[0],payoff=[3],score=92)
+        self.assertIsNone(self.build(pick=backwards))
+
+    def test_story_can_run_past_a_minute_but_respects_the_limit(self):
+        long_scenes=[(30+i*14,f"Line {i} about the stolen ring and the promise Ana made to her brother today.")
+                     for i in range(3)]+[(600+i*14,f"Line {i} where Ana pawns the ring and her brother finds the ticket now.")
+                     for i in range(3)]+[(1100+i*14,f"Line {i} when Ana buys the ring back and keeps her promise at last.")
+                     for i in range(3)]
+        words=[]
+        for at,line in long_scenes:
+            words.extend([at+i*.9,at+i*.9+.7,w] for i,w in enumerate(line.split()))
+        rows=worker.sentences(words)
+        guesses=[]
+        for offset in range(0,1201,180):
+            found=[n for n,(a,_,_) in enumerate(r for r in rows if offset<=r[0]<offset+215) if a<offset+180]
+            if any(offset<=r[0]<offset+215 for r in rows):
+                guesses.append(dict(events=[dict(first=n,last=n,event="Ana and the ring") for n in found]))
+        guesses+=[dict(connected=True,thread="Ana's ring",setup=[0,1],impact=[3,4,5],payoff=[6,7],score=90),
+                  dict(same_subject=True,clear_impact=True,setup_returns=True,standalone=True,faithful=True,
+                       title="Why did Ana sell it?",description="Ana promises to protect a ring.",tone="reveal")]
+        with patch.object(story_arc,"request",side_effect=list(guesses)):
+            clip=story_arc.build(rows,words,1300,{})
+        controller.validate([clip],1300)
+        self.assertGreater(clip["end"],60)
+        with patch.object(story_arc,"request",side_effect=list(guesses)):
+            short=story_arc.build(rows,words,1300,{"storyMax":60})
+        self.assertLessEqual(short["end"],75)
+        self.assertEqual({label for label,_ in short["edit"]["acts"]},{"Setup","Impact","Payoff"})
 
     def test_extended_scene_only_if_supported(self):
         words=[[i*.5,i*.5+.4,"answer." if i%10==9 else "dialogue"] for i in range(160)]
@@ -119,6 +175,9 @@ class EpisodeStory(unittest.TestCase):
             self.assertIn("a test frame",frames[0][2])
             story_arc.assemble(src,[[0,22],[34,56],[75,97]],cut)
             self.assertAlmostEqual(len(caption_sync.samples(cut))/16000,66,places=1)
+            four=Path(tmp)/"four.mkv"
+            story_arc.assemble(src,[[0,10],[20,30],[40,50],[80,90]],four)
+            self.assertAlmostEqual(len(caption_sync.samples(four))/16000,40,places=1)
             for i,at in enumerate([20,23,65]):
                 pixel=subprocess.check_output(render.FF+["-ss",str(at),"-i",str(cut),"-vf","scale=1:1,format=rgb24",
                     "-frames:v","1","-f","rawvideo","pipe:1"])

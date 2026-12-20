@@ -145,6 +145,8 @@ def tighten(source,clip,minimum):
     clip["end"]=start+shift(clip["end"]-start)
     clip["edit"]=dict(edit,cuts=len(cuts),trim_s=round(sum(b-a for a,b in cuts)/30,2),
                       turn=round(shift(edit["turn"]),3),payoff=round(shift(edit["payoff"]),3))
+    if edit.get("acts"):
+        clip["edit"]["acts"]=[[label,round(shift(at),3)] for label,at in edit["acts"]]
     telemetry.event("Tightened quiet pauses",cuts=len(cuts),trim_s=clip["edit"]["trim_s"])
 
 
@@ -169,7 +171,7 @@ def ending(clip):
         fade=clip.get("fade","1.25")
         fade=0 if fade=="off" else min(float(fade),length)
         tail=max(0,clip["end"]-clip["words"][-1][1]) if clip["words"] else length
-        clip["_output_length"]=min(120,max(length,length-tail+fade))
+        clip["_output_length"]=min(180,max(length,length-tail+fade))
         clip["_fade"]=fade
         clip["_dry_fade"]=min(length,max(.04,min(tail,fade)))
     return clip["_output_length"],clip["_fade"],clip["_dry_fade"]

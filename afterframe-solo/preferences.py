@@ -21,7 +21,7 @@ class Invalid(ValueError):
 def options():
     return dict(episodeOrder="chronological", ranking=os.getenv("RANKING","auto"), score=int(os.getenv("MIN_SCORE","65")),
                 speech=os.getenv("WHISPER_MODEL") or "auto", model=os.getenv("LLM_MODEL") or "auto",
-                pull=os.getenv("AUTO_PULL","1")=="1", limit=10, minimum=30, maximum=59, contextMax=90, stories=True, vision="auto",
+                pull=os.getenv("AUTO_PULL","1")=="1", limit=10, minimum=30, maximum=59, contextMax=90, storyMax=150, stories=True, vision="auto",
                 brand="AF   /   AFTERFRAME", profanity=True, captions=True, captionLead=160, style="close", fade="1.25", soundtrack="auto", mirror="always", framing="medium")
 
 
@@ -33,7 +33,7 @@ def validate_pipeline(data):
                         ("episodeOrder",("chronological","newest")),("vision",("auto","off","moondream:latest")),("style",("close","focus","poster")),("ranking",("auto","ollama","lightweight")),("speech",SPEECH),("model",MODELS)):
         if data[key] not in values:
             raise Invalid("Select a supported model and ranking method.")
-    for key,low,high in (("captionLead",0,200),("score",0,100),("minimum",30,58),("maximum",31,59),("contextMax",59,120),("limit",1,10)):
+    for key,low,high in (("captionLead",0,200),("score",0,100),("minimum",30,58),("maximum",31,59),("contextMax",59,120),("storyMax",60,175),("limit",1,10)):
         if type(data[key]) is not int or not low<=data[key]<=high:
             raise Invalid(f"Set {key} between {low} and {high}.")
     if data["minimum"]>=data["maximum"]:
