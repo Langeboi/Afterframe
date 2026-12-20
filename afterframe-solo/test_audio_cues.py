@@ -93,7 +93,7 @@ class Ranking(unittest.TestCase):
             def hints(self, start, payoff_start, payoff_end):
                 return ["reaction"]
 
-        def ask(rows, choices, extended=(), hints=None):
+        def ask(rows, choices, extended=(), hints=None, seconds=None):
             seen["hints"] = hints
             return [{"id": 0, "title": "The missing key", "description": "A clock holds a secret.", "score": 90, "turn": 2}]
 

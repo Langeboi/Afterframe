@@ -24,7 +24,7 @@ def dialogue():
     return [[i*.5, i*.5+.43, word] for i,word in enumerate(line)]
 
 
-def judge(rows, choices):
+def judge(rows, choices, *_):
     return [{"id": 0, "title": "The missing key", "description": "A clock holds a secret.", "score": 90},
             {"id": 1, "title": "A second take", "description": "Overlap.", "score": 71},
             {"id": -1}]
