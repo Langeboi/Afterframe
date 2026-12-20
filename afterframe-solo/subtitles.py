@@ -47,8 +47,8 @@ def english_audio(source,probe,duration,pull):
         return min(matches)[-1],"metadata"
     if unknown:
         import numpy as np
-        from faster_whisper import WhisperModel
-        engine=WhisperModel("base",device="cpu",compute_type="int8",cpu_threads=4,local_files_only=not pull)
+        import resources
+        engine=resources.speech_engine("base",4,local_files_only=not pull)
         for _,_,i in sorted(unknown):
             samples=[]
             for fraction in (.18,.45,.72):

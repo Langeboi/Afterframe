@@ -78,6 +78,35 @@ def choose(threads, ram, free_gpu):
                 cpu_model=cpu_model,llm=llm)
 
 
+def gpu_free(index):
+    return next((g["free"] for g in nvidia() if g["index"]==index),0)
+
+
+def speech_device():
+    """Where the small helper Whisper models run: the GPU whenever this host exposes one."""
+    if os.getenv("CPU_ONLY")=="1":
+        return "cpu"
+    chosen=os.getenv("AF_SPEECH_DEVICE")
+    if chosen in ("cuda","cpu"):
+        return chosen
+    try:
+        import ctranslate2
+        return "cuda" if ctranslate2.get_cuda_device_count()>0 else "cpu"
+    except (ImportError,RuntimeError,OSError):
+        return "cpu"
+
+
+def speech_engine(model, threads=4, **options):
+    """Load faster-whisper on the GPU, or on the CPU when CUDA is missing or out of memory."""
+    from faster_whisper import WhisperModel
+    if speech_device()=="cuda":
+        try:
+            return WhisperModel(model,device="cuda",compute_type="int8_float16",**options)
+        except (RuntimeError,ValueError,OSError):
+            pass
+    return WhisperModel(model,device="cpu",compute_type="int8",cpu_threads=threads,**options)
+
+
 def encoder_args(encoder, gpu=0):
     if encoder=="NVENC":
         return [],["-c:v","h264_nvenc","-gpu",str(gpu),"-b:v","7M"]
@@ -117,6 +146,8 @@ def configure():
             break
     else:
         raise RuntimeError("FFmpeg encoder check failed")
+    # Child processes and helper models follow the card the probe found, even when it was busy.
+    os.environ["AF_SPEECH_DEVICE"]="cuda" if card else "cpu"
     if card:
         os.environ["CUDA_VISIBLE_DEVICES"]=card["uid"]
     os.environ["OMP_NUM_THREADS"]=str(threads)
