@@ -122,14 +122,21 @@ def height(span, default):
     return span[3] if len(span) > 3 else default
 
 
-ZOOMS = 2     # Changes of picture size the rhythm may add per Short.
+ZOOMS = 2     # Fewest changes of picture size the rhythm adds per Short.
+MAX_ZOOMS = 5
+ZOOM_EVERY = 12  # Seconds of Short per change of picture size.
 NUDGE = .06   # Sideways reframe that hides a removed pause.
+
+
+def zooms_for(length):
+    """How many times the picture changes size: 2 for a 30 s Short, 5 for a minute."""
+    return max(ZOOMS,min(MAX_ZOOMS,round(length/ZOOM_EVERY)))
 
 
 def rhythm(clip,ratio,tight,medium,cuts=()):
     """Plan the framing between face crops.
 
-    The picture changes size only ZOOMS times, near the turn and the payoff, so the
+    The picture changes size a few times (zooms_for), near the turn, the payoff and in long stretches, so the
     view no longer pulses in and out. The two tighter sizes swap there and the widest cuts in to the usual size (see
     close.SIZES). Stretches without a planned crop use the usual size, never the letterbox. Pauses removed by tighten() always change the view
     with a small sideways reframe, so the jump is hidden instead of a visible skip."""
@@ -184,15 +191,24 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
             bounds.append((boundary,bool(forced) or boundary in jumps))
             a=boundary
         plans.append((x,h,other,view,bounds))
-    # Zoom in or out only a couple of times per Short, at the turn and the payoff
-    # when they are near a beat, otherwise spread across the Short.
+    # Zoom in or out a few times per Short: at the turn and the payoff when they are
+    # near a beat, then in the longest stretches left, about one zoom per ZOOM_EVERY seconds.
     beats=[t for t,_ in (b for *_,bounds in plans for b in bounds)]
-    goals=[edit[k] for k in ("turn","payoff") if k in edit] or [length/3,2*length/3]
+    count=zooms_for(length)
+    gap=max(hold,length/(max(1,count)*2.5))
+    goals=[edit[k] for k in ("turn","payoff") if k in edit and 0<edit[k]<length][:count]
     zooms=set()
-    for goal in goals[:ZOOMS]:
-        free=[t for t in beats if t not in zooms and all(abs(t-z)>=hold for z in zooms)]
-        if free:
-            zooms.add(min(free,key=lambda t:abs(t-goal)))
+    while len(zooms)<count:
+        if goals:
+            goal=goals.pop(0)
+        else:
+            marks_=sorted({0,length,*zooms})
+            a,b=max(zip(marks_,marks_[1:]),key=lambda p:p[1]-p[0])
+            goal=(a+b)/2
+        free=[t for t in beats if t not in zooms and all(abs(t-z)>=gap for z in zooms)]
+        if not free:
+            break
+        zooms.add(min(free,key=lambda t:abs(t-goal)))
     result=[]
     changes=0
     last=None
