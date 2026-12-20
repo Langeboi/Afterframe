@@ -47,6 +47,25 @@ class Validation(unittest.TestCase):
         self.assertEqual(len(clean["subject"]),models.LIMITS["subject"])
         self.assertIn(clean["focus"],{"a","b","base"})
 
+    def test_part_named_ground_does_not_recurse(self):
+        # A writer once named its floor part "ground", which made the layout
+        # place it on itself forever (RecursionError while aligning captions).
+        spec=dict(parts=[dict(name="Ground",shape="slab",on="ground"),dict(name="case",shape="block",on="ground"),
+                         dict(name="lid",shape="slab",on="ground",side="top"),
+                         dict(name="chip",shape="chip",on="case")],
+                  scenes=[dict(scene="mechanism",action="glow",part="chip",target="")])
+        clean=models.validate(spec)
+        self.assertNotIn("ground",[p["name"] for p in clean["parts"]])
+        self.assertEqual(len(models.Model(clean).copies),3)
+
+    def test_layout_skips_self_and_circular_parents(self):
+        parts=[dict(name=n,shape="block",size="medium",color="body",on=on,side="top",count=1,arrange="single")
+               for n,on in (("base","ground"),("a","base"),("b","a"),("c","c"))]
+        parts[1]["on"]="b"  # a and b sit on each other
+        parts.append(dict(parts[0],name="top",on="base"))
+        model=models.Model(dict(parts=parts,scenes=[]))
+        self.assertEqual([c["name"] for c in model.copies],["base","top"])
+
     def test_rejects_unusable_descriptions(self):
         for spec in (None,[],dict(parts=[dict(name="a",shape="block")]),
                      dict(parts=[dict(name=n,shape="block") for n in "abc"],scenes=[])):
