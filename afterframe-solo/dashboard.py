@@ -445,6 +445,22 @@ def mutate(params,data):
     if not youtube.LOCK.acquire(blocking=stopping):
         return JSONResponse({"error":"A save or transfer is in progress."},409)
     try:
+        if op=="studio" and "key" in params:
+            key,n=params["key"],params["n"]
+            found=data.get("found")
+            pending=STATE/"uploads"/f"{key}-{n}.pending"
+            if not KEY.fullmatch(key) or not 1<=n<=10:
+                return Response(status_code=404)
+            if type(found) is not bool or set(data)-{"found"}:
+                raise prefs.Invalid("Say whether the Short is on YouTube.")
+            if not pending.is_file() or pending.is_symlink():
+                raise prefs.Invalid("This Short has no unfinished upload.")
+            if found:
+                pending.replace(pending.with_suffix(".sent"))
+            else:
+                pending.unlink()
+            t.event("Studio check recorded",key,clip=n,found=found)
+            return JSONResponse({"found":found})
         if op in ("draft","upload","delete") and "key" in params:
             key,n=params["key"],params["n"]
             manifests={}
@@ -592,6 +608,10 @@ def mutate(params,data):
         return JSONResponse(settings())
     except prefs.Invalid as exc:
         return JSONResponse({"error":str(exc)},400)
+    except youtube.Rejected as exc:
+        why=("YouTube's upload limit is reached for now. Try again in a few hours." if exc.limit else
+             "YouTube refused this Short: "+(exc.message or exc.reason)[:200]+" Nothing was uploaded.")
+        return JSONResponse({"error":why},409)
     except Exception as exc:
         t.failure("Settings or YouTube request failed",exc,params.get("key"))
         reason="Check YouTube Studio before trying again." if op=="upload" else "Check credentials, storage permissions and activity logs."

@@ -13,6 +13,7 @@ from common import read, write
 
 DAY = 86400
 PER_DAY = 25    # default daily limit; YouTube allows 100 API uploads per project per day
+LIMIT_BACKOFF = 3*3600   # wait after YouTube reports its upload limit, then try again
 QUEUE = "upload-queue.json"   # Shorts added by hand, sent before newly finished ones
 SAMPLES = {430432:"e45b447f67bc5384c69277537b7ca57244e1c5c833ba413a56665c5bfa00db1c",
            6070196:"c5398e40cd21b14f8597fedac4689054c07ebe6a0a275b90723616436ebf99f6"}
@@ -242,6 +243,8 @@ def blocked(state,key,n,holds=None):
         return "already uploaded"
     if (ledger/f"{key}-{n}.pending").exists():
         return "needs checking in Studio"
+    if (ledger/f"{key}-{n}.rejected").exists():
+        return "refused by YouTube"
     return ""
 
 
@@ -351,12 +354,31 @@ def tick(state,out,clip_file):
             # Reserve the slot before starting. The upload ledger also blocks ambiguous retries.
             config["slots"]={**slots,**due,name:time.time()+gap(config)}
             write(state/"autopilot.json",config)
-            youtube.transfer(state,key,n,video,data,channels[name],automatic=True,target=name)
+            try:
+                youtube.transfer(state,key,n,video,data,channels[name],automatic=True,target=name)
+            except youtube.Rejected as exc:
+                refused(state,config,name,key,n,exc)
+                return
             config["slots"][name]=time.time()+gap(config)
             write(state/"autopilot.json",config)
             if (key,n) in picked:
                 save_queue(state,[row for row in queue(state) if row!=(key,n)])
             return
+
+
+def refused(state,config,name,key,n,exc):
+    """YouTube refused to open an upload. Nothing was sent, so carry on instead of stopping auto-upload."""
+    if exc.limit:
+        # The channel or Google project is out of uploads for now. Try the same Short again later.
+        config["slots"][name]=time.time()+LIMIT_BACKOFF
+        write(state/"autopilot.json",config)
+        t.event("Auto-upload waiting for YouTube's upload limit",level="warn",destination=name,reason=exc.reason,
+                retry_in_h=LIMIT_BACKOFF//3600)
+        return
+    # Something about this Short was refused (title, tags, file). Skip it and move on to the next one.
+    write(state/"uploads"/f"{key}-{n}.rejected",dict(http=exc.http,reason=exc.reason,detail=exc.message[:240],at=time.time()))
+    save_queue(state,[row for row in queue(state) if row!=(key,n)])
+    t.event("Short skipped by auto-upload",key,level="warn",clip=n,reason=exc.reason,detail=exc.message[:240])
 
 
 def candidates(state,config,ordered,destination,holds,picked):

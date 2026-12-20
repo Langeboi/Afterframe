@@ -15,7 +15,7 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import urlopen
 
 from common import read, write
-from preferences import Invalid, stored, validate, save_draft
+from preferences import Invalid, stored, validate, save_draft, draft_path
 import telemetry as t
 
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
@@ -231,7 +231,38 @@ def disconnect(destination="media"):
     t.event("YouTube disconnected locally",destination=destination)
 
 
+# Reasons YouTube gives when a channel or Google project has used up its uploads for now.
+LIMITS={"uploadLimitExceeded","quotaExceeded","dailyLimitExceeded","rateLimitExceeded","userRateLimitExceeded"}
+
+
+class Rejected(Exception):
+    """YouTube refused to open the upload, so no video was created and nothing needs checking in Studio."""
+    def __init__(self,http,reason,message):
+        super().__init__(f"YouTube refused the upload ({http} {reason}): {message}"[:300])
+        self.http,self.reason,self.message=http,reason,message
+
+    @property
+    def limit(self):
+        return self.reason in LIMITS
+
+
+def rejection(exc):
+    """Turn the error from opening a resumable upload into a Rejected with YouTube's own reason."""
+    http=getattr(getattr(exc,"resp",None),"status",0) or 0
+    reason,message="",""
+    try:
+        body=json.loads(getattr(exc,"content",b"") or b"{}")
+        error=body.get("error",{}) if isinstance(body,dict) else {}
+        rows=error.get("errors") or [{}]
+        reason=str(rows[0].get("reason") or error.get("status") or "")
+        message=str(error.get("message") or rows[0].get("message") or "")
+    except (ValueError,TypeError,AttributeError):
+        pass
+    return Rejected(int(http),reason or "unknown",message or str(exc)[:200])
+
+
 def upload(api,path,data,key,n):
+    from googleapiclient.errors import ResumableUploadError
     from googleapiclient.http import MediaFileUpload
     snippet=dict(title=data["title"],description=data["description"],categoryId=data["category"])
     if data["tags"]:
@@ -245,7 +276,11 @@ def upload(api,path,data,key,n):
                             media_body=media,notifySubscribers=data["notify"])
     result=None
     while result is None:
-        progress,result=req.next_chunk(num_retries=0)
+        try:
+            progress,result=req.next_chunk(num_retries=0)
+        except ResumableUploadError as exc:
+            # Raised only when YouTube refuses to open the upload session, before any video exists.
+            raise rejection(exc) from exc
         if progress:
             t.event("Upload progress",key,clip=n,percent=round(progress.progress()*100))
     return result["id"]
@@ -284,6 +319,8 @@ def transfer(state,key,n,path,data,channel,*,automatic,target=None):
     if target not in channels_for(kind):
         raise Invalid("This Short belongs on a different channel.")
     api=verify(state,channel,target)
+    draft=draft_path(state,key,n)
+    had_draft=draft.exists()
     save_draft(state,key,n,data)
     write(ledger/(prefix(target)+"channel.json"),channel)
     receipt=dict(destination=target,automatic=automatic,file=path.name,channel=channel,visibility=data["privacy"],started=time.time())
@@ -292,7 +329,16 @@ def transfer(state,key,n,path,data,channel,*,automatic,target=None):
         f.flush()
         os.fsync(f.fileno())
     t.event("Autopilot upload started" if automatic else "Manual upload started",key,clip=n,visibility=data["privacy"])
-    video_id=upload(api,path,data,key,n)
+    try:
+        video_id=upload(api,path,data,key,n)
+    except Rejected as exc:
+        # Nothing reached YouTube, so release the clip instead of leaving it for a Studio check.
+        pending.unlink(missing_ok=True)
+        if automatic and not had_draft:
+            draft.unlink(missing_ok=True)
+        t.event("YouTube refused the upload",key,level="warn",clip=n,http=exc.http,reason=exc.reason,
+                detail=exc.message[:240],destination=target)
+        raise
     write(pending,dict(receipt,id=video_id))
     pending.replace(sent)
     t.event("Upload confirmed",key,clip=n,destination=target)

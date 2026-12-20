@@ -205,7 +205,9 @@ Use **Download diagnostics** to get recent structured events and hardware detail
 journalctl -u afterframe-solo-controller -u afterframe-solo-dashboard -n 100 --no-pager
 ```
 
-Fix the reported problem and use **Retry video**. Completed transcripts and plans are reused. Keep state and work together across upgrades. Renaming or modifying a source creates a new job. If the upload response is lost, check YouTube Studio before touching the .pending receipt in state/uploads. With the dashboard stopped, rename it to .sent if the upload exists. Only remove the pending marker if the clip definitely did not upload.
+Fix the reported problem and use **Retry video**. Completed transcripts and plans are reused. Keep state and work together across upgrades. Renaming or modifying a source creates a new job. If the upload response is lost, the Short shows **Check Studio**. Look for it in YouTube Studio, then open the Short and choose **It is on YouTube** or **It is not on YouTube**. Auto-upload stays paused until you do.
+
+When YouTube refuses to start an upload, nothing is created on YouTube and auto-upload keeps running. If the reason is an upload limit (for example `uploadLimitExceeded`, which YouTube sets per channel and is separate from the daily limit in Solo), auto-upload waits three hours and tries the same Short again. Any other refusal skips that Short and moves on. Activity records **YouTube refused the upload** with YouTube's reason, and the skipped Short can still be uploaded by hand.
 
 ## YouTube settings and offline exports
 
