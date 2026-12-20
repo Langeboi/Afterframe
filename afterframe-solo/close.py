@@ -122,8 +122,65 @@ PAN = .6     # Seconds for an eased reframe within the same shot.
 SWING = .2   # Larger moves between speakers cut instead of panning.
 
 
+@dataclass(frozen=True)
+class Track:
+    """A crop centre that follows the subject: ((seconds, x), ...) on the source clock,
+    eased between keys so faces stay centred as people move."""
+    keys: tuple
+
+    def at(self, t):
+        keys = self.keys
+        if t <= keys[0][0]:
+            return keys[0][1]
+        for (t0, x0), (t1, x1) in zip(keys, keys[1:]):
+            if t <= t1:
+                u = (t-t0)/max(t1-t0, 1e-6)
+                return x0+(x1-x0)*u*u*(3-2*u)
+        return keys[-1][1]
+
+
+DEADBAND = .025  # Ignore subject drift smaller than this share of the frame width.
+MAX_KEYS = 14    # Bound the FFmpeg expression per span.
+
+
+def track(samples, start, stop, x, height, ratio):
+    """Follow the faces the crop was framed on, keeping their centre in the middle.
+
+    samples are (frame, faces) inside [start, stop) frames. Returns a Track, or x when the
+    subject barely moves. A short median ignores single-sample detection jitter."""
+    width = 1080/height/ratio
+    if width >= 1:
+        return x
+    half = width/2
+    base = settled(x)
+    points = []
+    for n, faces in samples:
+        if not start <= n < stop:
+            continue
+        inside = [f for f in faces if abs(f.x-base) <= half+f.width*.25]
+        if inside:
+            points.append((n, (min(f.x for f in inside)+max(f.x for f in inside))/2))
+    if len(points) < 2:
+        return x
+    xs = [p for _, p in points]
+    smooth = [median(xs[max(0, i-2):i+3]) for i in range(len(xs))]
+    keys = [(start/FPS, smooth[0])]
+    for (n, _), value in zip(points, smooth):
+        if abs(value-keys[-1][1]) >= DEADBAND:
+            keys.append((n/FPS, value))
+    if len(keys) == 1 and abs(keys[0][1]-base) < DEADBAND:
+        return x
+    if len(keys) > MAX_KEYS:
+        step = (len(keys)-1)/(MAX_KEYS-1)
+        keys = [keys[round(i*step)] for i in range(MAX_KEYS)]
+    keys = tuple((round(t, 3), round(max(half, min(1-half, v)), 4)) for t, v in keys)
+    return Track(keys) if len(keys) > 1 else keys[0][1]
+
+
 def settled(x):
-    """A span's x is a centre, or (from, to, seconds) for an eased move."""
+    """A span's x is a centre, (from, to, seconds) for an eased move, or a Track."""
+    if isinstance(x, Track):
+        return x.keys[-1][1]
     return x[1] if isinstance(x, (tuple, list)) else x
 
 
@@ -282,6 +339,8 @@ def analyze(source, clip, ratio):
             followed = follow(part, stop, ratio, sizes)
             if followed:
                 for a, b, height, x in followed:
+                    if not isinstance(x, tuple):  # An eased move between speakers stays as planned.
+                        x = track(part, round(a*FPS), round(b*FPS), x, height, ratio)
                     keep(tight, medium, a, b, x, height, sizes)
                 continue
             choice = framing([g for _,g in part], ratio, sizes)
@@ -290,6 +349,7 @@ def analyze(source, clip, ratio):
                 tight.append((start/FPS, stop/FPS, choice[1], sizes[1]))
             elif choice:
                 height, x = choice
+                x = track(part, start, stop, x, height, ratio)
                 keep(tight, medium, start/FPS, stop/FPS, x, height, sizes)
     # Bound filter expression size on high-motion footage.
     if len(tight)+len(medium)>90:
