@@ -72,6 +72,8 @@ def targets(config):
         found["media"]=config.get("channel")
         if config.get("secondChannel"):
             found["media2"]=config["secondChannel"]
+        if config.get("thirdChannel"):
+            found["media3"]=config["thirdChannel"]
     if config.get("includePulse") and config.get("pulseChannel"):
         found["pulse"]=config["pulseChannel"]
     return found
@@ -99,12 +101,22 @@ def status(state):
                 channels=channels, next_at=min((c["next_at"] for c in channels.values()),default=0),
                 includeQueue=config.get("includeQueue",False), includePulse=config.get("includePulse",False),
                 includeSecond=bool(config.get("secondChannel")),
+                includeThird=bool(config.get("thirdChannel")),
                 stopped=config.get("stopped",""))
 
 
 def disable(state, reason=""):
     write(state/"autopilot.json", {"stopped":reason})
     t.event("Autopilot stopped", level="warn" if reason else "info")
+
+
+def offsets(daily,second,third):
+    """Spread the extra TV and movie channels evenly inside one gap so they never upload together."""
+    extra=[name for name,on in (("media2",second),("media3",third)) if on]
+    now,step=time.time(),DAY/daily/(len(extra)+1)
+    found=dict(media2=0,media3=0)
+    found.update({name:now+step*(i+1) for i,name in enumerate(extra)})
+    return found
 
 
 def enable(state, inbox, data):
@@ -139,24 +151,28 @@ def enable(state, inbox, data):
         if not pulse_channel or pulse_channel==channel or data.get("pulseChannel")!=pulse_channel:
             raise prefs.Invalid("Connect and confirm a separate Pulse channel first.")
         youtube.verify(state,pulse_channel,"pulse")
-    second=None
-    if data.get("includeSecond",False) is not False:
-        second=youtube.connection("media2")["channel"].get("id") if primary=="media" else None
-        if (data.get("includeSecond") is not True or not second or second==channel
-                or data.get("secondChannel")!=second):
-            raise prefs.Invalid("Connect and confirm the second TV and movies channel first.")
-        youtube.verify(state,second,"media2")
+    def extra(destination,include,field,label):
+        if data.get(include,False) is False:
+            return None
+        found=youtube.connection(destination)["channel"].get("id") if primary=="media" else None
+        if data.get(include) is not True or not found or found==channel or data.get(field)!=found:
+            raise prefs.Invalid(f"Connect and confirm the {label} TV and movies channel first.")
+        youtube.verify(state,found,destination)
+        return found
+    second=extra("media2","includeSecond","secondChannel","second")
+    third=extra("media3","includeThird","thirdChannel","third")
+    if third and third==second:
+        raise prefs.Invalid("Use a different YouTube channel for each destination.")
     youtube.verify(state,channel,primary)
     excluded = []   # kept for older readers; admission no longer skips files already in the library
     roots={name:str(path) for name,path in media.roots(inbox).items()}
     config = dict(policy=1, pulseChannel=pulse_channel, includeQueue=include_queue, includePulse=include_pulse,
                   session=secrets.token_hex(16), channel=channel, defaults=defaults,
-                  secondChannel=second, perDay=daily, next_at=0,
-                  # Offset the second channel by half a gap so the two don't upload together.
-                  slots=dict(media=0,pulse=0,media2=time.time()+DAY/daily/2 if second else 0), excluded=excluded, roots=roots, started=time.time_ns())
+                  secondChannel=second, thirdChannel=third, perDay=daily, next_at=0,
+                  slots=dict(media=0,pulse=0,**offsets(daily,second,third)), excluded=excluded, roots=roots, started=time.time_ns())
     write(state/"autopilot.json",config)
     t.event("Autopilot enabled for new episodes",visibility=defaults["privacy"],perDay=daily,
-            includeQueue=include_queue,includePulse=include_pulse,secondChannel=bool(second))
+            includeQueue=include_queue,includePulse=include_pulse,secondChannel=bool(second),thirdChannel=bool(third))
 
 
 def set_limit(state, daily):
