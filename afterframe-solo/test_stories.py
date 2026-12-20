@@ -116,7 +116,10 @@ class EpisodeStory(unittest.TestCase):
         with patch.object(story_arc,"request",side_effect=self.scout()+[dict(sloppy,connected=False)]), \
                 patch.object(story_arc.log,"event") as event:
             self.assertIsNone(story_arc.build(worker.sentences(words),words,1300,{}))
-        event.assert_called_with("Episode story rejected",reason="Qwen found no connected storyline",moments=4)
+        event.assert_called_with("Episode story rejected",reason="Qwen found no connected storyline (score 70)",moments=4)
+        # A confident score outweighs a cautious "not connected".
+        with patch.object(story_arc,"request",side_effect=self.scout()+[dict(sloppy,connected=False,score=85),audit]):
+            self.assertIsNotNone(story_arc.build(worker.sentences(words),words,1300,{}))
 
     def test_story_can_run_past_a_minute_but_respects_the_limit(self):
         long_scenes=[(30+i*14,f"Line {i} about the stolen ring and the promise Ana made to her brother today.")
@@ -189,7 +192,15 @@ class EpisodeStory(unittest.TestCase):
             worker.SETTINGS["storyClips"]=0
             alone=worker.select(words,1300,judge,stitch=stitch)
         self.assertGreaterEqual(len(plain),3)
-        self.assertEqual(pools[0],len(plain))
+        self.assertGreaterEqual(pools[0],len(plain))
+        # Scenes below the Shorts threshold still reach the stitcher.
+        pools.clear()
+        with patch.dict(worker.SETTINGS,dict(score=100),clear=True):
+            with self.assertRaises(worker.NoClips):
+                worker.select(words,1300,judge)
+            weak=worker.select(words,1300,judge,stitch=stitch)
+        self.assertGreaterEqual(pools[0],3)
+        self.assertEqual(weak[0]["title"],"Story")
         self.assertEqual(stitched[0]["title"],"Story")
         self.assertEqual(len(stitched),2)
         self.assertEqual(len(alone),1)
