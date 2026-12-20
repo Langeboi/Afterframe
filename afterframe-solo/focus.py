@@ -122,12 +122,17 @@ def height(span, default):
     return span[3] if len(span) > 3 else default
 
 
-def rhythm(clip,ratio,tight,medium,cuts=()):
-    """Cut between framings on speech beats so no view holds for long.
+ZOOMS = 2     # Changes of picture size the rhythm may add per Short.
+NUDGE = .06   # Sideways reframe that hides a removed pause.
 
-    The two tighter sizes alternate and the widest cuts in to the usual size (see
-    close.SIZES). Stretches without a planned crop use the usual size, never the letterbox. Pauses removed by tighten() always change the view,
-    so the jump is hidden behind a reframe instead of a visible skip."""
+
+def rhythm(clip,ratio,tight,medium,cuts=()):
+    """Plan the framing between face crops.
+
+    The picture changes size only ZOOMS times, near the turn and the payoff, so the
+    view no longer pulses in and out. The two tighter sizes swap there and the widest cuts in to the usual size (see
+    close.SIZES). Stretches without a planned crop use the usual size, never the letterbox. Pauses removed by tighten() always change the view
+    with a small sideways reframe, so the jump is hidden instead of a visible skip."""
     if not clip.get("edit") or ratio<=1.51:
         return tight,medium,0
     edit=clip["edit"]
@@ -152,13 +157,13 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
         if a<b:
             segments.append((a,b,x,h,other))
         cursor=b
-    result=[]
-    changes=0
     fast=edit.get("tone")=="urgent" or clip.get("genre") in ("Action","Thriller")
     # Prefer changes of framing at the turn and payoff, with shorter holds for tense scenes.
     hold,target,minimum=(2.8,1.9,1.25) if fast else (3.4,2.4,1.5)
+    plans=[]
     for a,b,x,h,other in segments:
         view=other if h>=1200 and b-a>=hold*1.6 else h
+        bounds=[]
         while b-a>=hold or any(a+.8<=j<=b-.8 for j in jumps):
             forced=[j for j in jumps if a+.8<=j<=min(a+hold,b-.8)]
             if forced:
@@ -176,12 +181,41 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
                 else:
                     boundary=min(options)[1]
             boundary=round(boundary*30)/30
-            result.append((a,boundary,x,view))
+            bounds.append((boundary,bool(forced) or boundary in jumps))
             a=boundary
-            x=settled(x)  # A move happens once, at the start of the span.
-            view=other if view==h else h
-            changes+=1
+        plans.append((x,h,other,view,bounds))
+    # Zoom in or out only a couple of times per Short, at the turn and the payoff
+    # when they are near a beat, otherwise spread across the Short.
+    beats=[t for t,_ in (b for *_,bounds in plans for b in bounds)]
+    goals=[edit[k] for k in ("turn","payoff") if k in edit] or [length/3,2*length/3]
+    zooms=set()
+    for goal in goals[:ZOOMS]:
+        free=[t for t in beats if t not in zooms and all(abs(t-z)>=hold for z in zooms)]
+        if free:
+            zooms.add(min(free,key=lambda t:abs(t-goal)))
+    result=[]
+    changes=0
+    last=None
+    for (x,h,other,view,bounds),(a,b,*_) in zip(plans,segments):
+        if last and last[:2]==(h,other):
+            view=last[2]  # Stay at the chosen size into the next crop instead of popping back.
+        for boundary,forced in bounds:
+            if boundary in zooms:
+                result.append((a,boundary,x,view))
+                view=other if view==h else h
+                x=settled(x)  # A move happens once, at the start of the span.
+                changes+=1
+            elif forced:
+                # A removed pause is hidden by a small sideways reframe at the same size.
+                result.append((a,boundary,x,view))
+                x=settled(x)
+                x=x+NUDGE if x<.5 else x-NUDGE
+                changes+=1
+            else:
+                continue
+            a=boundary
         result.append((a,b,x,view))
+        last=(h,other,view)
     framed=[r for r in result if r[3]]
     if len(framed)>140:
         return tight,medium,0
