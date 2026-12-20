@@ -575,6 +575,8 @@ def mutate(params,data):
                 autopilot.disable(STATE)
             elif data.get("enabled") is True:
                 autopilot.enable(STATE,INBOX,data)
+            elif "limits" in data:
+                autopilot.set_limits(STATE,data["limits"])
             elif "perDay" in data:
                 autopilot.set_limit(STATE,data["perDay"])
             else:

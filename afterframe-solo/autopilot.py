@@ -33,15 +33,24 @@ def configuration(state):
     return config if not config.get("session") or config.get("policy")==1 else {}
 
 
-def per_day(config):
+QUOTA = 100     # uploads one Google project can make in a day, shared by every channel
+
+
+def per_day(config,destination=None):
+    """The daily limit, for one channel when it has its own share."""
+    own=(config.get("limits") or {}).get(destination)
+    if own:
+        return own
     if config.get("perDay"):
         return config["perDay"]
     # Sessions started before the daily limit used a fixed gap in minutes.
     return max(1,min(100,round(1440/config.get("interval",1440/PER_DAY))))
 
 
-def gap(config):
+def gap(config,destination=None):
     """Seconds between upload starts, so the daily limit is spread evenly over 24 hours."""
+    if (config.get("limits") or {}).get(destination):
+        return DAY/per_day(config,destination)
     return DAY/per_day(config) if config.get("perDay") or not config.get("interval") else 60*config["interval"]
 
 
@@ -83,10 +92,10 @@ def targets(config):
 def next_slot(config,destination,recent):
     """When this channel may start its next upload: evenly spaced, at most per_day in any 24 hours."""
     times=recent.get(targets(config).get(destination),[])
-    limit=per_day(config)
+    limit=per_day(config,destination)
     slots=config.get("slots") or {}
     return max(slots.get(destination,config.get("next_at",0)),
-               times[-1]+gap(config) if times else 0,
+               times[-1]+gap(config,destination) if times else 0,
                times[-limit]+DAY if len(times)>=limit else 0)
 
 
@@ -94,7 +103,8 @@ def status(state):
     config = configuration(state)
     recent=recent_uploads(state)
     on=bool(config.get("session"))
-    channels={name:dict(channel=channel,today=len(recent.get(channel,[])),
+    channels={name:dict(channel=channel,today=len(recent.get(channel,[])),perDay=per_day(config,name),
+                        gapMinutes=round(gap(config,name)/60),
                         next_at=next_slot(config,name,recent)) for name,channel in targets(config).items()} if on else {}
     return dict(available=edition.RELEASE, enabled=on,
                 perDay=per_day(config) if on else PER_DAY,
@@ -103,21 +113,13 @@ def status(state):
                 includeQueue=config.get("includeQueue",False), includePulse=config.get("includePulse",False),
                 includeSecond=bool(config.get("secondChannel")),
                 includeThird=bool(config.get("thirdChannel")),
+                ownLimits=bool(config.get("limits")),
                 stopped=config.get("stopped",""))
 
 
 def disable(state, reason=""):
     write(state/"autopilot.json", {"stopped":reason})
     t.event("Autopilot stopped", level="warn" if reason else "info")
-
-
-def offsets(daily,second,third):
-    """Spread the extra TV and movie channels evenly inside one gap so they never upload together."""
-    extra=[name for name,on in (("media2",second),("media3",third)) if on]
-    now,step=time.time(),DAY/daily/(len(extra)+1)
-    found=dict(media2=0,media3=0)
-    found.update({name:now+step*(i+1) for i,name in enumerate(extra)})
-    return found
 
 
 def enable(state, inbox, data):
@@ -170,7 +172,7 @@ def enable(state, inbox, data):
     config = dict(policy=1, pulseChannel=pulse_channel, includeQueue=include_queue, includePulse=include_pulse,
                   session=secrets.token_hex(16), channel=channel, defaults=defaults,
                   secondChannel=second, thirdChannel=third, perDay=daily, next_at=0,
-                  slots=dict(media=0,pulse=0,**offsets(daily,second,third)), excluded=excluded, roots=roots, started=time.time_ns())
+                  slots=dict(media=0,pulse=0,media2=0,media3=0), excluded=excluded, roots=roots, started=time.time_ns())
     write(state/"autopilot.json",config)
     t.event("Autopilot enabled for new episodes",visibility=defaults["privacy"],perDay=daily,
             includeQueue=include_queue,includePulse=include_pulse,secondChannel=bool(second),thirdChannel=bool(third))
@@ -185,9 +187,33 @@ def set_limit(state, daily):
         raise prefs.Invalid("Choose between 1 and 100 Shorts a day.")
     before = per_day(config)
     config.update(perDay=daily)
+    config.pop("limits", None)
     config.pop("interval", None)
     write(state/"autopilot.json", config)
     t.event("Auto-upload daily limit changed", previous=before, perDay=daily)
+
+
+def check_limits(config,limits):
+    """Validate a {destination: Shorts per day} split for the channels of this session."""
+    channels=targets(config)
+    if (type(limits) is not dict or set(limits)!=set(channels)
+            or any(type(n) is not int or not 1<=n<=QUOTA for n in limits.values())):
+        raise prefs.Invalid("Choose between 1 and 100 Shorts a day for each channel.")
+    if sum(limits.values())>QUOTA:
+        raise prefs.Invalid(f"The channels share {QUOTA} uploads a day. Lower one of the limits.")
+    return dict(limits)
+
+
+def set_limits(state, limits):
+    """Give each channel its own daily limit, for example 70, 15 and 15."""
+    config = configuration(state)
+    if not config.get("session"):
+        raise prefs.Invalid("Turn on auto-upload first.")
+    before={name:per_day(config,name) for name in targets(config)}
+    config["limits"]=check_limits(config,limits)
+    config.pop("interval", None)
+    write(state/"autopilot.json", config)
+    t.event("Auto-upload daily limits changed", previous=before, limits=config["limits"])
 
 
 def admission(state,source,inbox=None):
@@ -352,14 +378,14 @@ def tick(state,out,clip_file):
                     continue
                 raise prefs.Invalid("Review visibility and audience.")
             # Reserve the slot before starting. The upload ledger also blocks ambiguous retries.
-            config["slots"]={**slots,**due,name:time.time()+gap(config)}
+            config["slots"]={**slots,**due,name:time.time()+gap(config,name)}
             write(state/"autopilot.json",config)
             try:
                 youtube.transfer(state,key,n,video,data,channels[name],automatic=True,target=name)
             except youtube.Rejected as exc:
                 refused(state,config,name,key,n,exc)
                 return
-            config["slots"][name]=time.time()+gap(config)
+            config["slots"][name]=time.time()+gap(config,name)
             write(state/"autopilot.json",config)
             if (key,n) in picked:
                 save_queue(state,[row for row in queue(state) if row!=(key,n)])
