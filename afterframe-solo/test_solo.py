@@ -45,7 +45,7 @@ class SoloTests(unittest.TestCase):
         self.assertEqual(resources.choose(12,15000,0)["device"],"cpu")
         self.assertEqual(resources.choose(12,15000,0)["llm"],"qwen3:8b")
         self.assertEqual(resources.choose(24,26000,5400)["llm"],"qwen3:4b")
-        self.assertEqual(resources.choose(8,7200,5200)["speech"],"turbo")
+        self.assertEqual(resources.choose(8,7200,5200)["speech"],"small")
         self.assertEqual(resources.choose(8,7200,3000)["speech"],"small")
         self.assertEqual(resources.choose(8,7200,600)["device"],"cpu")
 
@@ -118,6 +118,23 @@ class SoloTests(unittest.TestCase):
             worker.PROFILE["speech_strikes"]=worker.GPU_SPEECH_STRIKES
             self.assertEqual(worker.speech_plan(),("cpu","tiny"))
 
+    @patch.dict("os.environ",RANKING="lightweight",CPU_ONLY="0")
+    def test_garbled_gpu_transcript_is_redone_on_cpu(self):
+        self.assertEqual(worker.garbled(dialogue()),"")
+        self.assertEqual(worker.garbled([[i,i+.5,"!"] for i in range(60)]),"symbols instead of words")
+        self.assertEqual(worker.garbled([[i,i+.5,"you"] for i in range(60)]),"one word repeated")
+        def transcribe(job,model,device):
+            write(job/"words.json",[[i,i+.5,"!!"] for i in range(80)] if device=="cuda" else dialogue())
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(worker.PROFILE,
+             device="cuda",speech="turbo",cpu_model="small",speech_strikes=0),\
+             patch.object(worker,"run_speech",side_effect=transcribe) as run:
+            job=Path(tmp)
+            write(job/"request.json",{"duration":42})
+            worker.analyze(job)
+            self.assertEqual([c.args[1:] for c in run.call_args_list],[("turbo","cuda"),("small","cpu")])
+            self.assertEqual(read(job/"words.json"),dialogue())
+            self.assertEqual(worker.PROFILE["speech_strikes"],1)
+
     @patch.dict("os.environ",CPU_ONLY="0")
     def test_speech_moves_to_gpu_once_vram_frees(self):
         with patch.dict(worker.PROFILE,device="cpu",speech="small",cpu_model="small",threads=12,
@@ -126,7 +143,7 @@ class SoloTests(unittest.TestCase):
             with patch("resources.gpu_free",return_value=900):
                 self.assertEqual(worker.speech_plan(),("cpu","small"))
             with patch("resources.gpu_free",return_value=5600):
-                self.assertEqual(worker.speech_plan(),("cuda","turbo"))
+                self.assertEqual(worker.speech_plan(),("cuda","small"))
 
     def test_helper_speech_prefers_gpu(self):
         import resources
