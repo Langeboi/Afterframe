@@ -125,13 +125,26 @@ class Editing(unittest.TestCase):
         self.assertEqual(close.fit([Face(.5, .08, 100)], 16/9)[0], 1920)
         self.assertEqual(close.fit([Face(.2, .1, 100), Face(.8, .1, 100)], 16/9)[0], 720)
 
-    def test_holds_are_short(self):
+    def test_zooms_only_a_couple_of_times(self):
         clip = dict(self.clip(), framing="large")
         tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 30, .5, 1920)], [])
         views = sorted(tight+medium)
-        self.assertGreaterEqual(changes, 8)
-        self.assertLessEqual(max(b-a for a, b, *_ in views), 3.4+1e-6)
-        self.assertEqual({v[3] for v in tight}, {1920, 1200})  # Full screen alternates with a close-up.
+        sizes = [v[3] for v in views]
+        zooms = [t for (_, t, *_), a, b in zip(views, sizes, sizes[1:]) if a != b]
+        self.assertEqual(len(zooms), focus.ZOOMS)
+        self.assertEqual(changes, focus.ZOOMS)
+        # Near the turn (8 s) and the payoff (20 s).
+        self.assertTrue(all(min(abs(t-8), abs(t-20)) <= 1.5 for t in zooms), zooms)
+        self.assertEqual({v[3] for v in tight}, {1920, 1200})  # Full screen and a close-up.
+
+    def test_removed_pauses_reframe_without_zooming(self):
+        clip = self.clip(10)
+        clip["words"] = [[0, .4, "word"], [9.5, 9.9, "word."]]
+        with patch.object(focus, "ZOOMS", 0):
+            tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 10, .5, 1140)], [], cuts=[(60, 75), (180, 195)])
+        views = sorted(tight+medium)
+        self.assertEqual(len({v[3] for v in views}), 1)
+        self.assertEqual([round(focus.settled(v[2]), 2) for v in views], [.5, .44, .5])
 
     def test_medium_size_is_the_default(self):
         self.assertEqual(close.levels({}), (1140, 960, 760))
