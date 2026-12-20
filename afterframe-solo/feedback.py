@@ -40,26 +40,47 @@ def _load(path):
         return None
 
 
-def decisions(state, out):
-    """Yield (verdict, record, timestamp) for media Shorts, newest first."""
+def deleted(state):
+    """Deleted Shorts as (verdict, record, timestamp). Reads only local state."""
     rows = []
     for marker in state.glob("deleted-*-*.json"):
         record = _load(marker)
         if isinstance(record, dict) and "title" in record:
             rows.append(("deleted", record, marker.stat().st_mtime))
+    return rows
+
+
+def kept(state, out):
+    """Manually uploaded media Shorts as (verdict, record, timestamp).
+
+    Reads each episode manifest in the output folder at most once, because the output
+    folder is often a network share."""
+    rows = []
     ledger = state/"uploads"
-    if ledger.is_dir() and not ledger.is_symlink():
-        for sent in ledger.glob("*.sent"):
-            receipt = _load(sent)
-            if not isinstance(receipt, dict) or receipt.get("automatic") or receipt.get("destination") == "pulse":
-                continue
-            try:
-                key, n = sent.stem.rsplit("-", 1)
-                clip = _load(out/key/"episode.json")["clips"][int(n)-1]
-            except (TypeError, KeyError, IndexError, ValueError):
-                continue
-            if clip.get("kind") in ("tv", "movie", None):
-                rows.append(("kept", snapshot(clip), sent.stat().st_mtime))
+    if not ledger.is_dir() or ledger.is_symlink():
+        return rows
+    manifests = {}
+    for sent in ledger.glob("*.sent"):
+        receipt = _load(sent)
+        if not isinstance(receipt, dict) or receipt.get("automatic") or receipt.get("destination") == "pulse":
+            continue
+        try:
+            key, n = sent.stem.rsplit("-", 1)
+            if key not in manifests:
+                manifests[key] = _load(out/key/"episode.json")
+            clip = manifests[key]["clips"][int(n)-1]
+        except (TypeError, KeyError, IndexError, ValueError):
+            continue
+        if clip.get("kind") in ("tv", "movie", None):
+            rows.append(("kept", snapshot(clip), sent.stat().st_mtime))
+    return rows
+
+
+def decisions(state, out, uploads=None):
+    """Yield (verdict, record, timestamp) for media Shorts, newest first.
+
+    Pass uploads, an earlier result of kept(), to skip reading the output folder again."""
+    rows = deleted(state) + (kept(state, out) if uploads is None else list(uploads))
     rows.sort(key=lambda r: -r[2])
     return rows
 
@@ -79,9 +100,9 @@ def threshold(rows, base):
     return min(range(max(0, base-LOWER), min(100, base+RAISE)+1), key=lambda t: (errors(t), abs(t-base)))
 
 
-def summary(state, out, base):
+def summary(state, out, base, uploads=None):
     """Settings for the ranking pass: an adjusted threshold and a few examples of taste."""
-    rows = decisions(state, out)
+    rows = decisions(state, out, uploads)
     kept = [r["title"] for v, r, _ in rows if v == "kept" and r.get("title")][:4]
     deleted = [dict(title=r["title"], reason=REASONS.get(r.get("reason"), "No reason given"))
                for v, r, _ in rows if v == "deleted" and r.get("reason") in RANKING and r.get("title")][:4]

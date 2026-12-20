@@ -26,7 +26,7 @@ function icon(name,size=18){
  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
 }
 const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to manage episodes, restart a show or redo individual Shorts.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],pulse:['Pulse','Daily tech news with original narration and animated illustrations.'],youtube:['YouTube','Manage your channels, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
-let state,events=[],page,frozen=false,loading=false,failed=false;
+let state,events=[],page,frozen=false,loading=false,failed=false,again=false;
 const fmt=(n)=>Number(n).toLocaleString();
 const time=ts=>new Date(ts*1000).toLocaleTimeString('en-GB');
 const bytes=b=>(b/1073741824).toFixed(1)+' GiB';
@@ -451,11 +451,15 @@ async function request(path,method='GET'){
  if(!r.ok)throw Error('HTTP '+r.status);
  return r.status===204?null:r.json();
 }
-async function update(){
- if(loading||passwordChanged)return;
+async function update(fresh=false){
+ if(passwordChanged)return;
+ // A fresh refresh asked for during another one replaces it, so the view never
+ // shows data read before a change such as a deletion.
+ if(loading){again||=fresh;return}
  loading=true;
  try{
    const [s,e]=await Promise.all([request('/api/state'),request('/api/logs')]);
+   if(again)return;
    state=s;
    clockSync=performance.now();
    if(!frozen)events=e;
@@ -468,7 +472,10 @@ async function update(){
    failed=true;
    $('connection').textContent='Disconnected';
    $('alert').textContent='Cannot load live data. '+err.message+'. Retrying in 5s.';
- }finally{loading=false}
+ }finally{
+   loading=false;
+   if(again){again=false;update()}
+ }
 }
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('button,a');
