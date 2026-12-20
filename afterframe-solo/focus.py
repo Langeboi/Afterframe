@@ -97,12 +97,23 @@ def plan(source, clip, ratio):
 
 
 def settled(x):
-    """A crop centre, or the destination of an eased (from, to, seconds) move."""
+    """A crop centre, or the destination of an eased (from, to, seconds) move.
+    A face track stays a track, so it keeps following the subject after a split."""
+    if hasattr(x,"keys") and not isinstance(x,dict):
+        return x
     return x[1] if isinstance(x,(tuple,list)) else x
 
 
 def position(a,x):
     """FFmpeg expression for a crop centre. Moves ease in and out (smoothstep)."""
+    if hasattr(x,"keys") and not isinstance(x,dict):
+        # A face track: the first centre plus one eased step per key, on the source clock.
+        keys=x.keys
+        terms=[f"{keys[0][1]:.5f}"]
+        for (t0,x0),(t1,x1) in zip(keys,keys[1:]):
+            u=f"clip((t-{t0:.3f})/{max(t1-t0,.05):.3f},0,1)"
+            terms.append(f"{x1-x0:+.5f}*{u}*{u}*(3-2*{u})")
+        return "("+"".join(terms)+")"
     if not isinstance(x,(tuple,list)):
         return f"{x:.5f}"
     x0,x1,d=x
@@ -221,8 +232,9 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
                 view=other if view==h else h
                 x=settled(x)  # A move happens once, at the start of the span.
                 changes+=1
-            elif forced:
+            elif forced and not hasattr(settled(x),"keys"):
                 # A removed pause is hidden by a small sideways reframe at the same size.
+                # A face track keeps the face centred instead, so it is a plain jump cut.
                 result.append((a,boundary,x,view))
                 x=settled(x)
                 x=x+NUDGE if x<.5 else x-NUDGE

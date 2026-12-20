@@ -21,6 +21,24 @@ class Close(unittest.TestCase):
         self.assertIsNone(close.framing([[Face(.24,.14,90,profile=True)]]*5, 2.4))
         self.assertEqual(close.framing([[]]*5, 2.4), (720,.5))
 
+    def test_track_keeps_a_moving_face_centred(self):
+        # A face walks from 0.35 to 0.6 across three seconds, sampled five times a second.
+        samples = [(n, [Face(.35+.25*n/90, .1, 100)]) for n in range(0, 90, 6)]
+        x = close.track(samples, 0, 90, .35, 1140, 16/9)
+        self.assertIsInstance(x, close.Track)
+        self.assertLessEqual(len(x.keys), close.MAX_KEYS)
+        for n, faces in samples[2:-2]:
+            self.assertAlmostEqual(x.at(n/30), faces[0].x, delta=.04)
+        expr = focus.position(0, x)
+        self.assertIn("clip((t-", expr)
+        self.assertEqual(focus.settled(x), x)  # Splits keep following the face.
+        # A face that holds still keeps a fixed crop.
+        still = [(n, [Face(.42+(.004 if n % 12 else 0), .1, 100)]) for n in range(0, 90, 6)]
+        self.assertEqual(close.track(still, 0, 90, .42, 1140, 16/9), .42)
+        # Faces outside the crop (someone else in the background) are not followed.
+        other = [(n, [Face(.42, .1, 100), Face(.9, .1, 100)]) for n in range(0, 90, 6)]
+        self.assertEqual(close.track(other, 0, 90, .42, 1140, 16/9), .42)
+
     def test_requires_consistent_speaker_evidence(self):
         left = Face(.3,.1,100,10)
         right = Face(.7,.1,100)
@@ -59,7 +77,7 @@ class Close(unittest.TestCase):
                             "-f","lavfi","-i","sine=duration=2","-c:v","libx264","-c:a","aac",str(src)],
                            check=True)
             clip=dict(start=0,end=2,words=[],title="Cut",fade="off")
-            self.assertEqual(close.analyze(src,clip,2), ([],[(0,2,.5)]))
+            self.assertEqual(close.analyze(src,clip,2), ([(0,2,.5,960)],[]))  # No faces: a centred crop at the usual size.
             with patch.dict(os.environ, EDIT_STYLE="close"), patch("close.plan",
                     return_value=([(0,17/30,.25)],[(17/30,39/30,.625)])):
                 render.render(src,out,clip,"Test",1)
@@ -68,6 +86,27 @@ class Close(unittest.TestCase):
             self.assertEqual(len(raw),180)
             blue = [i for i in range(60) if raw[3*i+2]>180]
             self.assertEqual(blue,list(range(17,39)))
+
+    @unittest.skipUnless(os.getenv("SMOKE"),"set SMOKE=1 to run FFmpeg")
+    def test_track_moves_the_crop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = Path(tmp)/"walk.mp4", Path(tmp)/"result.mp4"
+            # A blue square walks from left to right on a red background.
+            subprocess.run(render.FF+["-f","lavfi","-i","color=red:s=1280x720:r=30:d=3",
+                            "-f","lavfi","-i","color=blue:s=200x200:r=30:d=3",
+                            "-f","lavfi","-i","sine=duration=3","-filter_complex",
+                            "[0][1]overlay=x='200+600*t/3':y=260[v]","-map","[v]","-map","2:a",
+                            "-c:v","libx264","-c:a","aac",str(src)],check=True)
+            clip=dict(start=0,end=3,words=[],title="Walk",fade="off")
+            centre = lambda t: (300+600*t/3)/1280
+            path = close.Track(tuple((t/2, round(centre(t/2), 4)) for t in range(7)))
+            with patch.dict(os.environ, EDIT_STYLE="close"), patch("close.plan",
+                    return_value=([(0,3,path,1140)],[])):
+                render.render(src,out,clip,"Test",1)
+            raw=subprocess.check_output(render.FF+["-i",str(out),"-vf",
+                "crop=8:8:536:956,scale=1:1,format=rgb24","-f","rawvideo","pipe:1"])
+            blue = sum(raw[3*i+2]>180 for i in range(len(raw)//3))
+            self.assertGreater(blue, len(raw)//3*.9)  # The square stays in the middle.
 
 
 if __name__=="__main__":
