@@ -226,7 +226,12 @@ def render(source, dest, clip, series, index):
             crops,medium=clip["_framing"]
             script = focus.overlay(display, HEADER, stamp, headline, crops, ratio, lower=style=="close")
             Path(tmp, "cue.ass").write_text(script)
-            filters = focus.graph(ratio,crops,medium,clip.get("mirror",False))+output+"[v]"
+            mirror=clip.get("mirror",False)
+            if mirror:
+                # Go back and forth every few cuts instead of mirroring the whole Short.
+                span=clip.get("_source",clip)
+                mirror=focus.mirror_windows(crops,medium,clip.get("cuts",()),span["end"]-span["start"]) or True
+            filters = focus.graph(ratio,crops,medium,mirror)+output+"[v]"
         else:
             Path(tmp, "cue.ass").write_text(overlay(display, series, index))
             filters = (
