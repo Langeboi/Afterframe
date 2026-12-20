@@ -303,11 +303,14 @@ Choose 1 to 2 setup IDs, 1 to 3 impact IDs and 1 to 2 payoff IDs. Keep only the 
 thread, together {low} to {high} seconds; around {min(high,100)} seconds is ideal. A shared character or location
 alone is not a storyline. Most episodes have at least one plot thread that runs from the start to the ending.
 Describe the thread in at most 20 words. Score from 0 to 100 how clearly a new viewer could follow it.
-Set connected false only if the events share no storyline at all.""",index,PICK)
-    if pick.get("connected") is not True:
-        raise Rejected("Qwen found no connected storyline")
-    if type(pick.get("score"))!=int or not STORY_SCORE<=pick["score"]<=100:
-        raise Rejected(f"Storyline scored {pick.get('score')}, below {STORY_SCORE}")
+Always choose the strongest thread you can find. Set connected false only if the events share no storyline at all.""",index,PICK)
+    # Qwen 3 4B often answers "not connected" while still naming a sensible thread and
+    # moments. Its score and the excerpt audit decide instead.
+    score=pick.get("score")
+    if type(score)!=int or not STORY_SCORE<=score<=100:
+        raise Rejected(f"Storyline scored {score}, below {STORY_SCORE}")
+    if pick.get("connected") is not True and score<STORY_SCORE+15:
+        raise Rejected(f"Qwen found no connected storyline (score {score})")
     chosen=fit(acts(pick,events,duration),events,high)
     beats=[(act,events[n]) for act in ACTS for n in chosen[act]]
     if not observed and not beats[-1][1]["words"][-1][2].rstrip(' "”').endswith((".","!","?","。","！","？","…")):

@@ -349,8 +349,14 @@ def select(words, duration, judge=None, arc=None, admitted=None, final=None, cue
             pool.append(p)
             used.append((p["start"],p["end"]))
     limit=SETTINGS.get("limit",10)
-    if not arc and stitch and len(pool)>=3:
-        arc=stitch(pool)
+    # A scene too weak to stand alone can still carry a story, so stitching sees every
+    # non-overlapping candidate, not just the ones above the score threshold.
+    material=[]
+    for p in sorted(picks,key=lambda p:-p["score"]):
+        if all(p["end"]+1<=m["start"] or p["start"]>=m["end"]+1 for m in material):
+            material.append(p)
+    if not arc and stitch and len(material)>=3:
+        arc=stitch(material)
         if arc:
             selected=[arc]
             pool=[p for p in pool if all(p["end"]+3<=a or p["start"]>=b+3 for a,b in arc["segments"])]
