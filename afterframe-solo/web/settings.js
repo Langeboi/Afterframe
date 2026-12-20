@@ -103,9 +103,17 @@ function clientPanel(){
  return '<section class="panel">'+head('Google client',pill(kind||'Not added',kind?'good':''))+'<div class="fields">'+
  (kind?'<p>'+esc(kind)+' · <small>'+esc(con.clientId)+'</small></p>'+
    (con.client==='web'?'<small>Web clients only work at '+esc(con.callback.replace(/\/youtube\/callback$/,''))+'. A Desktop app client works at any local address.</small>':'')+
-   '<details><summary>Replace client</summary>'+guide+form+'<small>A different client disconnects both channels.</small></details>':
+   '<details><summary>Replace client</summary>'+guide+form+'<small>A different client disconnects every channel.</small></details>':
    '<p>Solo uploads through your own free Google Cloud client. This takes about five minutes, once.</p>'+guide+form)+
  '<output role="status" id="accountStatus-client"></output></div></section>';
+}
+// An extra TV & movies card appears once the channel before it is connected, or while it still holds a token.
+function extraCard(name,con,label,previous){
+ return con&&(previous||con.token)?channelCard(name,con,label):'';
+}
+function extraChannels(){
+ return [['media2',state.settings.secondConnection],['media3',state.settings.thirdConnection]]
+   .filter(([,con])=>con?.channel.id).map(([name,con])=>[name,con.channel]);
 }
 function connectionPanel(){
  const oauth=new URLSearchParams(location.hash.split('?')[1]).get('oauth');
@@ -113,9 +121,10 @@ function connectionPanel(){
    oauth==='connected'?'<p class="good">Channel connected.</p>':'';
  return setupSteps()+feedback+'<section class="panel" id="publishMode"></section>'+clientPanel()+
  (state.settings.pulse.pulseOnly?'':channelCard('media',state.settings.connection,'TV & movies'))+
- (state.settings.secondConnection&&(state.settings.connection.channel.id||state.settings.secondConnection.token)?channelCard('media2',state.settings.secondConnection,'TV & movies · second channel'):'')+
+ extraCard('media2',state.settings.secondConnection,'TV & movies · second channel',state.settings.connection.channel.id)+
+ extraCard('media3',state.settings.thirdConnection,'TV & movies · third channel',state.settings.secondConnection?.channel.id)+
  channelCard('pulse',state.settings.pulseConnection,'Pulse news')+
- '<section class="panel"><div class="fields"><p>Pulse stays local until its own channel is connected. A second TV & movies channel shares the same Shorts with the first, and each Short goes to only one of them. Connecting, switching or disconnecting a channel turns off auto-upload.</p></div></section>'+
+ '<section class="panel"><div class="fields"><p>Pulse stays local until its own channel is connected. Up to three TV & movies channels share the same Shorts, and each Short goes to only one of them. Connecting, switching or disconnecting a channel turns off auto-upload.</p></div></section>'+
  '<section class="panel">'+head('Local exports')+'<div class="fields"><p>Open a finished short to review its title, description and audience. Download the video and metadata as a Studio ZIP.</p>'+link('shorts','Open Shorts library')+'</div></section>';
 }
 function values(form){
@@ -240,7 +249,7 @@ function buildSettings(){
 }
 function showEditor(j,c,buttons){
  const key=j.key,n=c.index,target=key+'/'+n,local=['Scheduled','Queued','Local'].includes(c.status);
- const second=j.destination!=='pulse'&&state.settings.secondConnection?.channel.id?state.settings.secondConnection.channel:null;
+ const extra=j.destination!=='pulse'?extraChannels():[];
  const channel=(j.destination==='pulse'?state.settings.pulseConnection:state.settings.connection).channel;
  const info='<div class="line">'+pill(c.status,local?'':'wait')+
  (c.genre?pill(c.genre):'')+(Number.isFinite(c.score)?pill('Score '+c.score):'')+
@@ -288,7 +297,9 @@ function showEditor(j,c,buttons){
  if(review)review.onclick=()=>{
    const draft=values(form);
    if(!draft.audience){notice(out,'Choose an audience and save the draft first.',true);return}
-   const choice=second&&channel.id?'<div class="fields">'+field('destination','Channel','media',{media:channel.name+' · '+channel.id,media2:second.name+' · '+second.id})+'</div>':'<p>'+esc(channel.name)+' · '+esc(channel.id)+'</p>';
+   const options={media:channel.name+' · '+channel.id};
+   for(const [name,ch] of extra)options[name]=ch.name+' · '+ch.id;
+   const choice=extra.length&&channel.id?'<div class="fields">'+field('destination','Channel','media',options)+'</div>':'<p>'+esc(channel.name)+' · '+esc(channel.id)+'</p>';
    dialog('Confirm one upload',choice+'<pre>'+esc(draft.title)+'\n\n'+esc(draft.description)+'</pre>'+
      '<p>Visibility · <b>'+esc(draft.privacy)+'</b><br>Audience · '+(draft.audience==='kids'?'Made for kids':'Not made for kids')+
      '<br>Notify subscribers · '+(draft.notify?'Yes':'No')+'</p>'+
@@ -304,7 +315,7 @@ function showEditor(j,c,buttons){
       notice(msg,'Uploading… Keep this window open.');
       try{
         const destination=pick?pick.value:(j.destination==='pulse'?'pulse':'media');
-        const result=await post(base+'upload',{draft,destination,channel:(destination==='media2'?second:channel).id,confirm:true});
+        const result=await post(base+'upload',{draft,destination,channel:(Object.fromEntries(extra)[destination]||channel).id,confirm:true});
         notice(msg,'YouTube accepted the video. Video ID · '+result.id);
       }catch(err){notice(msg,err.message+' Check Studio before retrying.',true)}
       await update();
@@ -332,12 +343,13 @@ function refreshMode(){
  if(panel._mode!==html){panel.innerHTML=html;panel._mode=html}
 }
 function channelCounts(a){
- const names={media:state.settings.connection,media2:state.settings.secondConnection,pulse:state.settings.pulseConnection};
+ const names={media:state.settings.connection,media2:state.settings.secondConnection,media3:state.settings.thirdConnection,pulse:state.settings.pulseConnection};
  return Object.entries(a.channels||{}).map(([k,c])=>'<small>'+esc(names[k]?.channel.name||k)+' · '+c.today+' of '+a.perDay+' in the last 24 hours</small>').join('');
 }
 function reviewMode(){
  const ch=state.settings.connection.channel,defaults=state.settings.youtube,pulse=state.settings.pulseConnection.channel,only=state.settings.pulse.pulseOnly;
  const second=!only&&state.settings.secondConnection?.channel.id?state.settings.secondConnection.channel:null;
+ const third=!only&&state.settings.thirdConnection?.channel.id?state.settings.thirdConnection.channel:null;
  dialog('Turn on auto-upload?', '<p>'+esc(ch.name)+' · '+esc(ch.id)+'</p>'+
  (only?'<p>New Pulse editions can publish automatically. Finished and in-progress jobs stay manual.</p>':'<p>Every Short from a movie or episode that starts processing from now on uploads automatically. The first verified Short can go live immediately. Shorts that are already finished or rendering stay manual. Add them with Add to upload queue in the Shorts library.</p>')+
  '<p>Each channel uploads at most the daily number below, spread evenly over 24 hours. Manual uploads count too.</p>'+
@@ -346,6 +358,7 @@ function reviewMode(){
  '<form id="activate"><div class="fields">'+field('perDay','Shorts per day, per channel',state.settings.autopilot.perDay||25,'number','min="1" max="100" required')+
  '<small>25 a day means one about every hour. YouTube allows 100 uploads a day per Google project.</small>'+
  (second?field('includeSecond','Also publish to '+esc(second.name)+' · '+esc(second.id)+'. Each Short goes to one channel only.',true,'check'):'')+
+ (third?field('includeThird','Also publish to '+esc(third.name)+' · '+esc(third.id)+'. Each Short goes to one channel only.',true,'check'):'')+
  (pulse.id?field('includePulse','Publish future Pulse editions to '+esc(pulse.name)+' · '+esc(pulse.id),only,'check',only?'required':''):
  '<small>Pulse stays local. Connect the Pulse channel to include it.</small>')+
  field('rights','I have permission to publish all selected material.',false,'check','required')+
@@ -357,7 +370,7 @@ function reviewMode(){
     const button=form.querySelector('button');
     button.disabled=true;
     try{
-       state.settings=await post('settings/autopilot',{...values(form),enabled:true,channel:ch.id,pulseChannel:pulse.id,secondChannel:second?.id,defaults});
+       state.settings=await post('settings/autopilot',{...values(form),enabled:true,channel:ch.id,pulseChannel:pulse.id,secondChannel:second?.id,thirdChannel:third?.id,defaults});
        $('modal').close();
        refreshMode();
        await update();

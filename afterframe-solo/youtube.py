@@ -31,19 +31,25 @@ def primary():
     return "pulse" if os.getenv("PULSE_ONLY")=="1" else "media"
 
 
-# TV and movie Shorts can go to one or two channels; Pulse has its own.
-DESTINATIONS = ("media","media2","pulse")
+# TV and movie Shorts can go to up to three channels; Pulse has its own.
+EXTRA_MEDIA = ("media2","media3")
+DESTINATIONS = ("media",*EXTRA_MEDIA,"pulse")
+
+
+def available(destination):
+    """Extra TV and movie channels exist only on a TV and movies installation."""
+    return destination in DESTINATIONS and (destination not in EXTRA_MEDIA or primary()!="pulse")
 
 
 def prefix(destination):
-    if destination not in DESTINATIONS or (destination=="media2" and primary()=="pulse"):
+    if not available(destination):
         raise Invalid("Choose a TV and movies channel or Pulse.")
     return "" if destination==primary() else destination+"-"
 
 
 def channels_for(kind):
     """Destinations that may carry a Short of this kind ("media" or "pulse")."""
-    return ("pulse",) if kind=="pulse" else ("media","media2")
+    return ("pulse",) if kind=="pulse" else ("media",*EXTRA_MEDIA)
 
 
 def destination(manifest):
@@ -122,7 +128,7 @@ def save_client(raw):
     if changed:
         # Tokens belong to the client that issued them.
         for destination in DESTINATIONS:
-            if destination!="media2" or primary()!="pulse":
+            if available(destination):
                 disconnect(destination)
     t.event("YouTube client saved",kind=kind)
     return changed
@@ -171,7 +177,7 @@ def check_binding(state,channel,destination="media"):
     if bound and channel["id"]!=bound:
         raise Invalid("This destination is bound to another channel.")
     for other in DESTINATIONS:
-        if other!=destination and (other!="media2" or primary()!="pulse") and connection(other)["channel"].get("id")==channel["id"]:
+        if other!=destination and available(other) and connection(other)["channel"].get("id")==channel["id"]:
             raise Invalid("Use a different YouTube channel for each destination.")
 
 
