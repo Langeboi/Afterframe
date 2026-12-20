@@ -3,8 +3,12 @@ from collections import Counter
 import re
 from pathlib import Path
 
-# ASS stores blue first. Violet marks plot threads, organizations and callbacks.
-COLORS={"person":"49D3FF","place":"FFDF4E","object":"5866FF","story":"FF98D9"}
+# Two calm accents only (ASS stores blue first): warm yellow for character names and
+# light blue for every other key detail (places, props, plot threads).
+NAME_COLOR="4AD5FF"    # #FFD54A
+DETAIL_COLOR="FFC87C"  # #7CC8FF
+COLORS={"person":NAME_COLOR,"place":DETAIL_COLOR,"object":DETAIL_COLOR,"story":DETAIL_COLOR}
+MAX_TERMS=4  # Distinct highlighted terms per Short. Every mention of a chosen term is coloured.
 SCHEMA=dict(type="array",maxItems=8,items=dict(type="object",required=["term","kind"],
             properties=dict(term=dict(type="string",maxLength=48),
                             kind=dict(type="string",enum=list(COLORS)))))
@@ -147,21 +151,12 @@ def enrich(plan,transcript,source,request):
         mid=i and not transcript[i-1][2].endswith((".","?","!","…"))
         if text.istitle() and (addressed or (mid and counts[word]>=2 and words[i-1] not in ARTICLES)):
             context.setdefault(word,"place" if words[i-1] in LOCATION_PREPS else "person")
-    # Recurring props with an article or possessive, reinforced by a later mention.
-    nouns=Counter(b for a,b in zip(words,words[1:]) if a in ARTICLES
-                  and distinctive(b) and len(b)>=5)
-    for word,n in nouns.items():
-        if n>=2 and counts[word]>=3:
-            context.setdefault(word,"story")
     for clip in plan:
         local=context.copy()
         for text in titles+tags+clip.get("tags",[]):
             for word in terms(text):
                 if distinctive(word):
                     local.setdefault(word,"story")
-        for word in terms(clip.get("title","")+" "+clip.get("description","")):
-            if distinctive(word) and word in nouns and counts[word]>=2:
-                local.setdefault(word,"story")
         present={token(w[2]) for w in clip["words"]}
         clip["episodeAccents"]={w:local[w] for w in sorted(present.intersection(local))}
 
@@ -233,19 +228,35 @@ def selections(clip):
             candidates.append((priority,i,count,kind))
         i+=count
 
-    # Limit clusters even in evidence lists or frantic exchanges. Favor the model's
-    # selections and episode-specific clues over the fallback dictionary.
-    selected=[]
-    used=[]
-    for _,i,count,kind in sorted(candidates):
+    # Decide once per Short which terms are highlighted and in which colour, then colour
+    # every mention. A name never changes colour or loses it later in the scene.
+    found={}
+    for priority,i,count,kind in candidates:
         key=tuple(words[i:i+count])
-        if any(other==key and kind==other_kind and abs(i-pos)<8 for pos,other,other_kind in used):
-            continue
-        nearby=[other for pos,other,_ in used if abs(i-pos)<9]
-        if len(nearby)>=3 or sum(map(len,nearby))+count>5:
-            continue
-        used.append((i,key,kind))
-        selected.append((i,i+count,kind))
+        entry=found.setdefault(key,dict(priority=priority,first=i,kinds=Counter(),mentions=0))
+        entry["priority"]=min(entry["priority"],priority)
+        entry["kinds"][kind]+=1
+        entry["mentions"]+=1
+    ranked=sorted(found.items(),key=lambda e:(e[1]["priority"],-e[1]["mentions"],e[1]["first"]))
+    chosen={}
+    for key,entry in ranked[:MAX_TERMS]:
+        exact=choices.get(key) or FIXED.get(key)
+        chosen[key]=exact or entry["kinds"].most_common(1)[0][0]
+    selected=[]
+    i=0
+    while i<len(words):
+        for size in range(min(4,len(words)-i),0,-1):
+            key=tuple(words[i:i+size])
+            if key in chosen and not any(w[2].endswith((".","?","!","…")) for w in clip["words"][i:i+size-1]):
+                kind=chosen[key]
+                # "in Sydney" is the city even in a scene about a character called Sydney.
+                if kind=="person" and size==1 and key[0] in PLACES and i and words[i-1] in LOCATION_PREPS:
+                    kind="place"
+                selected.append((i,i+size,kind))
+                i+=size
+                break
+        else:
+            i+=1
     return selected
 
 
