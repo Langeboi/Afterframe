@@ -305,17 +305,55 @@ def redo(state,exchange,index,data):
         history[new]=entry
         ids.append(new)
     write(state/"redo-jobs.json",history)
-    write(state/"queue-first.json",dict(keys=ids))
+    # A redo goes to the front of the priority lane without preempting the active job.
+    lane=priority(state)
+    write_priority(state,ids+[k for k in lane["keys"] if k not in ids],ids,lane["jump"])
     t.event("Local redo queued",ids[0],scope=scope,count=len(ids),original=key)
     return dict(count=len(ids),key=ids[0])
 
 
+def priority(state):
+    """The priority lane: job keys in run order. `front` is the latest Run first title
+    and `jump` changes whenever Run first should take over from the active job."""
+    stored=preferences.stored(state/"queue-first.json",{})
+    keys=[k for k in stored.get("keys",[]) if isinstance(k,str)]
+    front=[k for k in stored.get("front",[]) if k in keys]
+    jump=stored.get("jump",0)
+    return dict(keys=keys,front=front,jump=jump if isinstance(jump,(int,float)) else 0)
+
+
+def write_priority(state,keys,front=(),jump=None):
+    keys=list(dict.fromkeys(keys))
+    write(state/"queue-first.json",dict(keys=keys,front=[k for k in front if k in keys],
+                                        jump=priority(state)["jump"] if jump is None else jump))
+
+
 def run_first(state):
-    return set(preferences.stored(state/"queue-first.json",{}).get("keys",[]))
+    return set(priority(state)["keys"])
 
 
-def prioritize(state,exchange,out,index,key,clear):
-    """Select one title's current jobs. New seasons added later enter normally."""
+def title_of(key,info):
+    show=series(info)
+    return show["id"] if show else key
+
+
+def lane_positions(keys,index):
+    """Number each title in the priority lane from 1, in run order."""
+    titles={}
+    ranks={}
+    for k in keys:
+        if k not in index:
+            continue
+        title=title_of(k,index[k])
+        titles.setdefault(title,len(titles)+1)
+        ranks[k]=titles[title]
+    return ranks
+
+
+def prioritize(state,exchange,out,index,key,clear,mode="first"):
+    """Put one title's current jobs in the priority lane. New seasons added later enter normally.
+    `first` moves the title to the front and takes over from the active job at its next safe
+    point. `next` adds the title to the end of the lane. `clear` takes it out of the lane."""
     row=index.get(key)
     if not row:
         raise preferences.Invalid("This title is no longer in the library.")
@@ -323,28 +361,44 @@ def prioritize(state,exchange,out,index,key,clear):
     if not show and row["kind"]!="movie":
         raise preferences.Invalid("Choose a movie or series.")
     group=[k for k,item in index.items() if series(item)==show] if show else [key]
+    lane=priority(state)
+    current=lane["keys"]
     if clear:
-        if not run_first(state).intersection(group):
+        if not set(current).intersection(group):
             raise preferences.Invalid("The priority selection has changed.")
-        keys=[]
-    else:
-        rules=exclusions(state)
-        keys=[k for k in group if not index[k].get("superseded") and not skipped(k,index[k],rules) and not (out/k).exists()
-              and not (exchange/k/"done.json").exists() and not (exchange/k/"analysis-error.json").exists()
-              and not (state/f"{k}.error.json").exists()]
-        if not keys:
-            raise preferences.Invalid("No waiting work for this title. Restore or retry the video first.")
-    write(state/"queue-first.json",dict(keys=keys))
-    t.event("Queue priority cleared" if clear else "Title selected to run first",key,
-            label=show["label"] if show else row["label"],count=len(keys))
+        members=set(group)
+        write_priority(state,[k for k in current if k not in members],[k for k in lane["front"] if k not in members])
+        t.event("Queue priority cleared",key,label=show["label"] if show else row["label"],count=0)
+        return
+    rules=exclusions(state)
+    keys=[k for k in group if not index[k].get("superseded") and not skipped(k,index[k],rules) and not (out/k).exists()
+          and not (exchange/k/"done.json").exists() and not (exchange/k/"analysis-error.json").exists()
+          and not (state/f"{k}.error.json").exists()]
+    if not keys:
+        raise preferences.Invalid("No waiting work for this title. Restore or retry the video first.")
+    order=preferences.pipeline(state)["episodeOrder"]
+    keys=schedule({k:index[k] for k in keys},"",order)
+    members=set(group)
+    # Drop finished or vanished entries so the lane only holds waiting work.
+    rest=[k for k in current if k not in members and k in index and not (out/k).exists()
+          and not (exchange/k/"done.json").exists()]
+    label=show["label"] if show else row["label"]
+    if mode=="next":
+        if set(current).intersection(group):
+            raise preferences.Invalid("This title is already in Up next.")
+        write_priority(state,rest+keys,[k for k in lane["front"] if k in rest])
+        t.event("Title added to Up next",key,label=label,count=len(keys),position=len(lane_positions(rest+keys,index)))
+        return
+    write_priority(state,keys+rest,keys,time.time())
+    t.event("Title selected to run first",key,label=label,count=len(keys))
 
 
 def queue_order(index,first,order,selected):
     ordered=schedule(index,first,order)
     if selected:
-        # Preserve episode order and any explicit single-video Pulse release.
-        ordered.sort(key=lambda k:(k!=first,k not in selected,
-                                   index[k].get("redo",{}).get("position",0) if k in selected else 0))
+        # The priority lane runs in its own order. A single-video Pulse release still leads.
+        rank={k:i for i,k in enumerate(selected)} if not isinstance(selected,(set,frozenset)) else dict.fromkeys(selected,0)
+        ordered.sort(key=lambda k:(k!=first,k not in rank,rank.get(k,0)))
     return ordered
 
 
@@ -353,7 +407,7 @@ def queue(inbox,state,seen,exchange,first=""):
     now=time.monotonic()
     sources=roots(inbox)
     rules=exclusions(state)
-    ordered=queue_order(index,first,preferences.pipeline(state)["episodeOrder"],run_first(state))
+    ordered=queue_order(index,first,preferences.pipeline(state)["episodeOrder"],priority(state)["keys"])
     for key in ordered:
         if (exchange/"processing.pause").exists():
             return
@@ -381,7 +435,8 @@ def queue(inbox,state,seen,exchange,first=""):
 def dashboard_order(job):
     done=job["stage"] in ("Complete","Archived")
     priority=job.get("priority",[0,0,0,0])
-    return (not job.get("active"),not job.get("runFirst"),done,[-v for v in priority] if not done else [],-job["ts"])
+    lane=job.get("upNext") or 10**6
+    return (not job.get("active"),lane,done,[-v for v in priority] if not done else [],-job["ts"])
 
 
 def series(info):

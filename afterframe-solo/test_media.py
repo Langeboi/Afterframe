@@ -50,6 +50,32 @@ class Media(unittest.TestCase):
         if hasattr(worker,"SETTINGS"):
             self.enterContext(patch.dict(worker.SETTINGS,clear=True))
 
+    def test_run_first_takes_over_from_active_job(self):
+        names=["Alpha (2001).mp4","Bravo (2002).mp4","Charlie (2003).mp4"]
+        for name in names:
+            (self.movies/name).touch()
+        keys=[c.identity(self.movies/n) for n in names]
+        seen={}
+        media.observe(c.INBOX,c.STATE,seen)
+        order=[p.name for p,_,_ in media.queue(c.INBOX,c.STATE,seen,c.EXCHANGE)]
+        running,target=order[0],order[-1]
+        started=[]
+        held=[]
+        def process(path,key,item,admitted):
+            started.append(path.name)
+            if len(started)==1:
+                # The owner presses Run first while this job is working.
+                index=media.jobs(media.catalog(c.INBOX,c.STATE)["items"],media.revisions(c.STATE))
+                target_key=next(k for k in keys if index[k]["relative"].endswith(target))
+                media.prioritize(c.STATE,c.EXCHANGE,c.OUT,index,key=target_key,clear=False)
+                held.append(admitted())
+        with patch.object(c,"process",side_effect=process):
+            c.tick(seen)
+            self.assertEqual(started,[running])
+            self.assertEqual(held,[False])
+            c.tick(seen)
+        self.assertEqual(started[:3],[running,target,running])
+
     def test_one_manual_title_during_pulse_hold(self):
         write(c.STATE/"pulse-settings.json",dict(c.pulse.defaults(),pulseFirst=True))
         self.enterContext(patch.object(c.pulse,"EXCHANGE",c.EXCHANGE))
