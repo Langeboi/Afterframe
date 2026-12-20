@@ -60,6 +60,8 @@ function pipelineFields(d){
  field('stories','Make a story Short from each TV episode',d.stories,'check')+
  number('storyMax','Story Short length limit (seconds)',60,175)+
  '<small>The story Short follows one storyline through the episode: how it starts, what changes in the middle and how it pays off at the end. It can run past a minute, up to this limit.</small>'+
+ field('audio','Listen for laughter, raised voices and sudden silences',d.audio,'check')+
+ '<small>Measures the loudness of the English track to spot reactions after a line, shouting and dramatic pauses. These are hints for choosing scenes, never proof. When subtitles are reused it reads the audio once more.</small>'+
  field('vision','Episode frame analysis',d.vision,{auto:'Automatic · installed vision models only',off:'Dialogue only','moondream:latest':'Moondream · download if allowed'})+
  '<small>Qwen looks for related events. Vision samples a frame every eight seconds and can take longer. Dialogue rules skip both passes.</small>'+
  field('brand','On-screen label',d.brand,'text','required maxlength="24"')+

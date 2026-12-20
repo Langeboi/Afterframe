@@ -207,7 +207,7 @@ def choose_audio(source,key,job,info,probe_data,settings):
         # A legacy plan may contain dialogue from a dub. Keep it only when the old
         # first track and the transcript are both known to match the new selection.
         if audio!=0 or info.get("transcript") not in ("Whisper","Embedded · en","Sidecar · en"):
-            for stale in ("request.json","words.json","speech.flac","plan.json"):
+            for stale in ("request.json","words.json","speech.flac","plan.json","audio.json"):
                 (job/stale).unlink(missing_ok=True)
         info.update(englishAudio=audio,audioSelection=method)
         write(STATE/f"{key}.json",info)
