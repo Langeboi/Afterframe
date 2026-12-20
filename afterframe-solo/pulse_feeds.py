@@ -192,7 +192,12 @@ def official(item):
 
 
 def brief(pair):
-    return len(pair)==1 and pair[0].get("brief") is True and official(pair[0])
+    """One attributed report: an official announcement, or the day's best available story."""
+    return len(pair)==1 and (fallback(pair) or (pair[0].get("brief") is True and official(pair[0])))
+
+
+def fallback(pair):
+    return len(pair)==1 and pair[0].get("fallback") is True
 
 
 def related(a,b):
@@ -287,6 +292,28 @@ def candidates(entries,history,now,quality=False):
     return chosen
 
 
+def best_reports(entries,history,now,limit=8):
+    """Every fresh on-topic article on its own, best score first.
+
+    Pulse falls back to these when no corroborated pair or official brief
+    survives review, so a day with tech news never ends without a story.
+    Disputed stories still need two publishers and are left out."""
+    ranked=[]
+    for item in entries:
+        text=item["title"]+" "+item["text"][:700]
+        if (not (TOPIC.search(text) or MECHANISM.search(text)) or DISPUTE.search(text)
+                or any(related(item,old) for old in history)):
+            continue
+        score=(36-(now-item["ts"])/7200+min(30,10*len(TOPIC.findall(item["title"])))
+               +min(14,len(item["text"])/100)+depth(item["title"]+" "+item["text"])+8*(item["name"] in PRIMARY))
+        ranked.append((score,item))
+    chosen=[]
+    for _,item in sorted(ranked,key=lambda p:-p[0]):
+        if not any(related(item,prior) for prior in chosen):
+            chosen.append(item)
+    return [[dict(item,fallback=True)] for item in chosen[:limit]]
+
+
 def collect(names,history,now,quality=False,briefs=False):
     entries=[]
     for name in names:
@@ -304,8 +331,11 @@ def collect(names,history,now,quality=False,briefs=False):
                 singles.append(item)
         singles.sort(key=lambda x:(depth(x["text"][:1500])+int(bool(SECURITY.search(x["title"])))*5
                                    -(now-x["ts"])/7200),reverse=True)
-    log.event("Pulse stories ranked",articles=len(entries),candidates=len(ranked),official=len(singles))
+    reports=best_reports(entries,history,now)
+    log.event("Pulse stories ranked",articles=len(entries),candidates=len(ranked),official=len(singles),
+              fallback=len(reports))
     ranked.extend([[dict(item,brief=True)] for item in singles])
+    ranked.extend(reports)
     if not ranked:
         raise Skip("No fresh matching reports or eligible official announcements. Check feeds in Activity.")
     return ranked
@@ -325,8 +355,8 @@ def enrich(pair,quality=False):
         item["text"]=item["text"][:limit]
     pair[:]=[x for x in pair if len(x["text"])>=140]
     if single:
-        if not brief(pair) or len(pair[0]["text"].split())<130 or DISPUTE.search(pair[0]["text"]):
-            raise Skip("Official report has insufficient detail or needs corroboration.")
+        if not brief(pair) or len(pair[0]["text"].split())<(80 if fallback(pair) else 130) or DISPUTE.search(pair[0]["text"]):
+            raise Skip(("Report" if fallback(pair) else "Official report")+" has insufficient detail or needs corroboration.")
         return
     if len(pair)<2:
         raise Skip("Fewer than two articles had enough readable detail.")

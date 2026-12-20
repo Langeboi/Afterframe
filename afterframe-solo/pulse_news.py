@@ -16,9 +16,9 @@ import telemetry as log
 
 from pulse_feeds import (  # noqa: F401  Re-exported for callers and tests.
     FEEDS, ORIGINAL_FEEDS, STOP, TOPIC, Skip, EventMismatch, Text, plain, allowed, NoRedirect,
-    fetch, stories, terms, CVE, DISPUTE, SECURITY, ANNOUNCEMENT, coverage, official, brief, related,
+    fetch, stories, terms, CVE, DISPUTE, SECURITY, ANNOUNCEMENT, coverage, official, brief, fallback, related,
     PRIMARY, PARENTS, GENERIC, MECHANISM, EVIDENCE, LIMIT, publisher, depth, passage, affinity,
-    candidates, collect, enrich,
+    candidates, best_reports, collect, enrich,
 )
 
 
@@ -172,7 +172,11 @@ def validate(plan,pair):
     total=sum(len(b["line"].split()) for b in plan["beats"])
     if brief(pair):
         name=publisher(pair[0]["name"])
-        if not re.search(r"\b"+re.escape(name)+r"\b",plan["beats"][0]["line"],re.I):
+        named=lambda line:re.search(r"\b"+re.escape(name)+r"\b",line,re.I)
+        if not named(plan["beats"][0]["line"]) and len(plan["beats"][0]["line"])+len(name)+7<=205:
+            # Attribute the opening directly instead of discarding a checked script.
+            plan["beats"][0]["line"]=f"From {name}: {plan['beats'][0]['line']}"
+        if not named(plan["beats"][0]["line"]):
             raise Skip("Name the official publisher in the opening line.")
         if len({b["quote"].casefold() for b in plan["beats"]})<3:
             raise Skip("Use at least three distinct supporting passages in this brief.")
@@ -288,8 +292,9 @@ what remains uncertain and the practical consequence. Do not invent a technical 
         elif topic=="industry":
             prompt+=" Distinguish allegations, official findings and responses. Attribute contested claims. Do not imply guilt."
         if brief(pair):
-            prompt=prompt.replace("Cover a single shared news event.","Summarize one official announcement.")
-            prompt+=f" This is a single official report. Name {publisher(pair[0]['name'])} in the opening. Attribute claims, and never imply independent confirmation."
+            kind="report" if fallback(pair) else "official announcement"
+            prompt=prompt.replace("Cover a single shared news event.",f"Summarize one {kind}.")
+            prompt+=f" This is a single {'' if fallback(pair) else 'official '}report. Name {publisher(pair[0]['name'])} in the opening. Attribute claims, and never imply independent confirmation."
         prompt+=" "+angle
     elif angle:
         prompt+="""
@@ -445,7 +450,8 @@ def develop(model,articles,draft,technical):
 Keep caveats and attribution. Do not invent people, figures, results, danger, or advice.
 A hypothetical must clearly sound like an illustration. No security exploit instructions."""
     if brief(articles):
-        rules+=f" Name {publisher(articles[0]['name'])} in the opening line. This is a first-party claim."
+        rules+=f" Name {publisher(articles[0]['name'])} in the opening line. "+(
+            "Attribute its claims to that publisher." if fallback(articles) else "This is a first-party claim.")
     log.stage("Planning Pulse examples",model=model)
     errors=(Skip,KeyError,ValueError,TypeError,AttributeError,OSError)
     try:
@@ -659,7 +665,8 @@ def research(settings,history):
     quality=settings.get("quality",False)
     groups=collect(settings["feeds"],history,now,quality,settings.get("briefs",False))
     pairs=[g for g in groups if len(g)>=2]
-    official_reports=[g for g in groups if settings.get("briefs") and brief(g)]
+    official_reports=[g for g in groups if settings.get("briefs") and brief(g) and not fallback(g)]
+    best=[g for g in groups if fallback(g)]
     model=settings["model"]
     # Move the starting point on every retry, including when there are exactly three groups.
     retry=settings.get("retry",0)
@@ -720,6 +727,25 @@ def research(settings,history):
                 reason=str(exc) if isinstance(exc,Skip) else "The writer returned invalid review data."
                 rejected.append(reason)
                 log.event("Pulse official brief declined",level="warn",reason=reason,**context)
+        # There is a story every day: when nothing passed above, write up the
+        # best-scoring single report, attributed to its publisher. Retries move
+        # on to the next reports, and the accuracy audit still applies.
+        if best:
+            log.event("Pulse is using the best available report",declined=len(rejected),reports=len(best))
+        start=retry*4%max(1,len(best))
+        for group in (best[start:]+best[:start])[:4]:
+            single=[dict(group[0])]
+            context=dict(publisher=single[0]["name"],headlines=[single[0]["title"]])
+            try:
+                enrich(single,quality)
+                log.stage("Writing and checking Pulse",model=model,**context)
+                log.event("Trying the best available report",**context)
+                draft=editorial(model,single,concise=True) if quality else write_story(model,single)
+                return with_model(model,draft,settings),single
+            except (Skip,json.JSONDecodeError) as exc:
+                reason=str(exc) if isinstance(exc,Skip) else "The writer returned invalid review data."
+                rejected.append(reason)
+                log.event("Pulse best available report declined",level="warn",reason=reason,**context)
         if not rejected:
             raise Skip("No usable reports. Check the selected feeds.")
         count=len(rejected)
