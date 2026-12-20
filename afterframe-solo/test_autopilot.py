@@ -273,6 +273,39 @@ class Publishing(unittest.TestCase):
         with self.assertRaises(prefs.Invalid):
             youtube.check_binding(self.state,dict(id="second"),"media")
 
+    def test_third_media_channel_gets_its_own_slot(self):
+        for name,cid in (("media2","second"),("media3","third")):
+            write(youtube.DIRECTORY/f"{name}-token.json",{})
+            write(youtube.DIRECTORY/f"{name}-verified.json",dict(id=cid,name=cid))
+        with self.assertRaises(prefs.Invalid):
+            ap.enable(self.state,self.inbox,dict(self.policy,includeThird=True,thirdChannel="wrong"))
+        ap.enable(self.state,self.inbox,dict(self.policy,includeSecond=True,secondChannel="second",
+                                               includeThird=True,thirdChannel="third"))
+        status=ap.status(self.state)
+        self.assertTrue(status["includeThird"])
+        self.assertEqual(set(status["channels"]),{"media","media2","media3"})
+        self.finish(count=3)
+        start=time.time()
+        self.run_scheduler()
+        self.assertEqual(self.send.call_count,1)
+        # With three channels the extras start a third and two thirds of a gap later.
+        with patch("time.time",return_value=start+ap.DAY/25/3+5):
+            self.run_scheduler()
+        self.verify.assert_called_with(self.state,"second","media2")
+        with patch("time.time",return_value=start+2*ap.DAY/25/3+5):
+            self.run_scheduler()
+        self.verify.assert_called_with(self.state,"third","media3")
+        receipts=[read(p) for p in sorted((self.state/"uploads").glob("*.sent"))]
+        self.assertEqual(sorted(r["channel"] for r in receipts),["channel","second","third"])
+        with self.assertRaises(prefs.Invalid):
+            youtube.check_binding(self.state,dict(id="third"),"media2")
+
+    def test_third_channel_alone_is_allowed(self):
+        write(youtube.DIRECTORY/"media3-token.json",{})
+        write(youtube.DIRECTORY/"media3-verified.json",dict(id="third",name="C"))
+        ap.enable(self.state,self.inbox,dict(self.policy,includeThird=True,thirdChannel="third"))
+        self.assertEqual(set(ap.status(self.state)["channels"]),{"media","media3"})
+
     def test_manual_upload_can_pick_the_second_channel(self):
         write(youtube.DIRECTORY/"media2-token.json",{})
         write(youtube.DIRECTORY/"media2-verified.json",dict(id="second",name="B"))
