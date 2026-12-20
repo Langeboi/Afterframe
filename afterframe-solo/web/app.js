@@ -248,6 +248,7 @@ function queueRows(jobs){
     group.episodes=group.sources.size;
     if(canPrioritize(j)&&!group.waitKey)group.waitKey=j.key;
     if(j.runFirst)group.runFirst=true;
+    if(j.upNext)group.upNext=Math.min(group.upNext||Infinity,j.upNext);
     if(j.stage==='Failed')group.failures=(group.failures||0)+1;
     if(j.priority?.[1])group.seasons.add(j.priority[1]);
     if(!['Complete','Archived'].includes(j.stage))group.waiting++;
@@ -273,16 +274,18 @@ function firstButton(j){
  if(state.settings.pulse.pulseOnly||j.skipped)return '';
  const key=j.folder?j.waitKey:j.kind==='movie'&&canPrioritize(j)?j.key:'';
  if(!key)return '';
- const on=!!j.runFirst;
- return '<button class="folderAction firstAction" data-first="'+key+'" aria-pressed="'+on+'" title="'+
- (on?'Return to normal queue order':'Run this title after active work and any Pulse hold')+'">'+
- (on?'First · Undo':'Run first')+'</button>';
+ const button=(mode,on,title,label)=>'<button class="folderAction firstAction" data-first="'+key+'" data-mode="'+mode+
+   '" aria-pressed="'+on+'" title="'+title+'">'+label+'</button>';
+ if(j.runFirst)return button('first',true,'Return to normal queue order','First · Undo');
+ const first=button('first',false,'Start this title now. Active work pauses at its next safe point and resumes later','Run first');
+ if(j.upNext)return first+button('next',true,'Take this title out of Up next','Up next '+j.upNext+' · Undo');
+ return first+button('next',false,'Add this title to the end of Up next, after any Run first title','Add to Up next');
 }
 function folderRow(j){
  const count=j.seasons.size;
  const sub=j.episodes+' episode'+(j.episodes===1?'':'s')+(count?' · '+count+' season'+(count===1?'':'s'):'')+(j.waiting&& !j.series.skipped?' · '+j.waiting+' unfinished':'');
  const activity=j.active?status(j):j.series.skipped?pill('Skipped'):j.failures?pill(j.failures+' failed','bad'):
-    j.runFirst?pill('Run first','busy'):j.waiting?pill('In queue'):pill('Complete','good');
+    j.runFirst?pill('Run first','busy'):j.upNext?pill('Up next '+j.upNext,'busy'):j.waiting?pill('In queue'):pill('Complete','good');
  return '<tr><td><button class="episode" data-folder="'+j.series.id+'"><i class="folderIcon">'+icon('folder',24)+'</i><span><b>'+esc(j.label)+'</b><small>'+sub+'</small>'+seriesTime(j.series.id)+'</span></button></td>'+
  '<td><div class="queueActions">'+activity+'</div>'+'</td><td>'+j.clips.length+'</td><td><button class="icon" aria-label="Manage series" title="Manage series" data-folder="'+j.series.id+'">'+icon('next')+'</button></td></tr>';
 }
@@ -528,7 +531,7 @@ document.addEventListener('click',async ev=>{
     b.disabled=true;
     try{
        const clear=b.getAttribute('aria-pressed')==='true';
-       await post('settings/run-first',{key:d.first,clear});
+       await post('settings/run-first',{key:d.first,clear,mode:d.mode||'first'});
        if($('modal').open)$('modal').close();
        if(!clear)queuePage=0;
        await update();

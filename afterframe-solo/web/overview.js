@@ -91,7 +91,7 @@ function upcomingPanel(upcoming){
     const [name,code]=episodeName(j);
     const subtitle=[code,j.duration?durationLabel(j.duration):'',j.redo?'Redo':''].filter(Boolean).join(' · ');
     const {release,hold}=state.settings.pulse;
-    const status=state.paused.processing?'Paused':release===j.key?'Selected':hold?'On hold':j.runFirst?'Run first':i?'Waiting':'Up next';
+    const status=state.paused.processing?'Paused':release===j.key?'Selected':hold?'On hold':j.runFirst?'Run first':j.upNext?'Up next '+j.upNext:i?'Waiting':'Up next';
     return '<button class="nextJob" data-episode="'+j.key+'">'+poster(j)+'<span class="rowLabel"><b>'+esc(name)+'</b><small>'+esc(subtitle)+'</small></span><small>'+status+'</small>'+icon('next',16)+'</button>';
  }).join('');
  return '<section class="panel nextList">'+head('Up next',link('queue','Media queue'))+

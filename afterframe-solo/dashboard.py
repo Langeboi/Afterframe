@@ -202,7 +202,10 @@ def snapshot(request):
     config=autopilot.configuration(STATE)
     picked=set(autopilot.queue(STATE))
     rules=media.exclusions(STATE)
-    selected=media.run_first(STATE)
+    lane=media.priority(STATE)
+    selected=lane["keys"]
+    front=set(lane["front"])
+    ranks=media.lane_positions(selected,entries)
     jobs=[]
     removed=[]
     for k,v in keys.items():
@@ -230,8 +233,11 @@ def snapshot(request):
             if item["skipped"]:
                 removed.append(item)
                 continue
-            if k in selected and item["stage"] not in ("Failed","Source missing"):
-                item["runFirst"]=True
+            if k in ranks and item["stage"] not in ("Failed","Source missing"):
+                # Up next keeps a numbered spot; the latest Run first title leads it.
+                item["upNext"]=ranks[k]
+                if k in front:
+                    item["runFirst"]=True
         jobs.append(item)
     # Count each episode once, including paused and removed work, before UI filtering.
     totals={}
@@ -525,10 +531,11 @@ def mutate(params,data):
         elif op=="run-first":
             key=data.get("key")
             clear=data.get("clear",False)
+            mode=data.get("mode","first")
             if (not isinstance(key,str) or not KEY.fullmatch(key) or type(clear) is not bool
-                    or os.getenv("PULSE_ONLY")=="1"):
+                    or mode not in ("first","next") or os.getenv("PULSE_ONLY")=="1"):
                 raise prefs.Invalid("Choose a movie or series from the media queue.")
-            media.prioritize(STATE,EXCHANGE,OUT,media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE)),key,clear)
+            media.prioritize(STATE,EXCHANGE,OUT,media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE)),key,clear,mode)
         elif op in ("skip","restore"):
             key,scope=data.get("key"),data.get("scope")
             if not isinstance(key,str) or not KEY.fullmatch(key) or scope not in ("video","series"):
@@ -551,10 +558,10 @@ def mutate(params,data):
                 selection.remove(value)
             write(STATE/"queue-skips.json",rules)
             if op=="skip":
-                selected=media.run_first(STATE)
-                remaining=[k for k in selected if k in entries and not media.skipped(k,entries[k],rules)]
-                if len(remaining)!=len(selected):
-                    write(STATE/"queue-first.json",dict(keys=remaining))
+                lane=media.priority(STATE)
+                remaining=[k for k in lane["keys"] if k in entries and not media.skipped(k,entries[k],rules)]
+                if len(remaining)!=len(lane["keys"]):
+                    media.write_priority(STATE,remaining,lane["front"])
             target=pulse.media_release(STATE,pulse.local_time(pulse.config(STATE)))
             if target in entries and media.skipped(target,entries[target],rules):
                 pulse.release_media(STATE,OUT,"")

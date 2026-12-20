@@ -405,12 +405,18 @@ def tick(seen):
         # Keep the library visible and observe file stability even during a Pulse hold.
         media.observe(INBOX,STATE,seen)
         return
+    lane=media.priority(STATE)
     for path,key,item in media.queue(INBOX,STATE,seen,EXCHANGE,first):
         try:
             if not media_allowed(key):
                 return
+            # The queue order was taken when this pass began. If the priority lane
+            # changed since then, start over so the new order applies right away.
+            if media.priority(STATE)!=lane:
+                return
             def admitted():
-                return not media.skipped(key,item,media.exclusions(STATE)) and media_allowed(key)
+                return (not media.skipped(key,item,media.exclusions(STATE)) and media_allowed(key)
+                        and not overtaken(key,lane))
             if not admitted():
                 continue
             process(path,key,item,admitted)
@@ -418,6 +424,8 @@ def tick(seen):
                 return
             if (OUT/key).exists():
                 return True
+            if media.priority(STATE)!=lane:
+                return
         except Exception as exc:
             progress=t.current if t.current.get("job")==key else {}
             reason=t.failure("Media processing failed",exc,key,label=item.get("label",path.name))
@@ -425,6 +433,21 @@ def tick(seen):
         finally:
             if t.current.get("job"):
                 t.stage("Idle")
+
+
+OVERTAKEN={}
+
+
+def overtaken(key,lane):
+    """Run first on another title takes over at the active job's next safe point.
+    Verified clips, the transcript and the edit plan stay, so the job resumes later."""
+    now=media.priority(STATE)
+    if now["jump"]==lane["jump"] or key in now["front"]:
+        return False
+    if t.current.get("job")==key and OVERTAKEN.get(key)!=now["jump"]:
+        OVERTAKEN[key]=now["jump"]
+        t.event("Paused for Run first",key,next=now["front"][0] if now["front"] else "")
+    return True
 
 
 def dispatch(seen):

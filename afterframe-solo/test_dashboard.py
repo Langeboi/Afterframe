@@ -354,9 +354,12 @@ class Dashboard(TestCase):
             self.assertEqual(sum(bool(x.get("runFirst")) for x in self.state()["jobs"]),2)
             self.assertFalse((d.STATE/"media-release.json").exists())
             self.assertEqual(select(film),200)
+            # The earlier Run first title stays in the lane, right behind the new one.
+            self.assertEqual(queue()[:3],["Escape (2010)","Harbor.S01E01","Harbor.S02E01"])
+            self.assertEqual(self.state()["jobs"][0]["key"],film)
+            self.assertEqual(select(series,True),200)
             self.assertEqual(select(series,True),400)
             self.assertEqual(queue()[0],"Escape (2010)")
-            self.assertEqual(self.state()["jobs"][0]["key"],film)
             self.assertEqual(select(film,True),200)
             self.assertEqual(queue(),normal)
             self.assertEqual(select(series),200)
@@ -365,6 +368,43 @@ class Dashboard(TestCase):
             self.assertEqual(select(series),400)
             write(d.STATE/f"{film}.error.json",{})
             self.assertEqual(select(film),400)
+
+    def test_up_next_lane_keeps_its_order(self):
+        import media
+        for name in ("Harbor.S02E01.mp4","Harbor.S01E01.mp4","Escape (2010).mp4","Top (2025).mp4","Zed (2001).mp4"):
+            (d.INBOX/name).touch()
+        with patch.dict("os.environ",SETTLE_SECONDS="0",LIBRARY_SCAN_SECONDS="0"):
+            def queue():
+                return [p.stem for p,_,_ in media.queue(d.INBOX,d.STATE,{},d.EXCHANGE)]
+            def post(key,mode="first",clear=False):
+                return self.client.post("/api/settings/run-first",json=dict(key=key,clear=clear,mode=mode)).status_code
+            keys={Path(j["source"]).stem:j["key"] for j in self.state()["jobs"]}
+            series,film,top,zed=keys["Harbor.S02E01"],keys["Escape (2010)"],keys["Top (2025)"],keys["Zed (2001)"]
+            self.assertEqual(post(film),200)
+            jump=media.priority(d.STATE)["jump"]
+            self.assertEqual(post(zed,"next"),200)
+            self.assertEqual(post(series,"next"),200)
+            # Adding to Up next never takes over from the active job.
+            self.assertEqual(media.priority(d.STATE)["jump"],jump)
+            self.assertEqual(post(zed,"next"),400)
+            self.assertEqual(post(top,"later"),400)
+            self.assertEqual(queue()[:4],["Escape (2010)","Zed (2001)","Harbor.S01E01","Harbor.S02E01"])
+            jobs={Path(j["source"]).stem:j for j in self.state()["jobs"]}
+            self.assertTrue(jobs["Escape (2010)"]["runFirst"])
+            self.assertEqual([jobs[n].get("upNext") for n in ("Escape (2010)","Zed (2001)","Harbor.S01E01","Top (2025)")],[1,2,3,None])
+            self.assertNotIn("runFirst",jobs["Zed (2001)"])
+            self.assertEqual(self.state()["upcoming"],[film,zed,keys["Harbor.S01E01"]])
+            # Run first on a lane title moves it to the front and marks a takeover.
+            self.assertEqual(post(series),200)
+            self.assertGreater(media.priority(d.STATE)["jump"],jump)
+            self.assertEqual(queue()[:4],["Harbor.S01E01","Harbor.S02E01","Escape (2010)","Zed (2001)"])
+            self.assertEqual(post(film,clear=True),200)
+            self.assertEqual(queue()[:3],["Harbor.S01E01","Harbor.S02E01","Zed (2001)"])
+            # A finished title drops out of the lane the next time it changes.
+            (d.EXCHANGE/zed).mkdir()
+            write(d.EXCHANGE/zed/"done.json",{})
+            self.assertEqual(post(top,"next"),200)
+            self.assertNotIn(zed,media.priority(d.STATE)["keys"])
 
     def test_skip_rescan_restore_and_individual_override(self):
         import media
