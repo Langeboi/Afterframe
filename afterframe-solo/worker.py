@@ -541,7 +541,7 @@ def rank(words,duration,kind=None,admitted=None,source=None,request=None,cues=No
                 t.event("Scoring with local language model",model=PROFILE["llm"])
                 arc=None
                 stitch=None
-                if kind=="tv" and duration>=120 and SETTINGS.get("stories",True):
+                if kind=="tv" and duration>=120 and SETTINGS.get("storyShorts",False):
                     def stitch(pool):
                         try:
                             story=story_arc.stitch(pool,duration,SETTINGS,admitted)

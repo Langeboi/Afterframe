@@ -137,10 +137,21 @@ class Editing(unittest.TestCase):
         self.assertTrue(all(min(abs(t-8), abs(t-20)) <= 1.5 for t in zooms), zooms)
         self.assertEqual({v[3] for v in tight}, {1920, 1200})  # Full screen and a close-up.
 
+    def test_longer_shorts_zoom_more(self):
+        self.assertEqual([focus.zooms_for(t) for t in (20, 30, 45, 60, 90)], [2, 2, 4, 5, 5])
+        clip = dict(self.clip(60), edit=dict(turn=20, payoff=50))
+        tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 60, .5, 1140)], [])
+        views = sorted(tight+medium)
+        sizes = [v[3] for v in views]
+        zooms = [t for (_, t, *_), a, b in zip(views, sizes, sizes[1:]) if a != b]
+        self.assertEqual(len(zooms), 5)
+        self.assertGreaterEqual(min(b-a for a, b in zip(zooms, zooms[1:])), 60/12.5-1e-6)
+        self.assertTrue(any(abs(t-20) <= 1.5 for t in zooms) and any(abs(t-50) <= 1.5 for t in zooms), zooms)
+
     def test_removed_pauses_reframe_without_zooming(self):
         clip = self.clip(10)
         clip["words"] = [[0, .4, "word"], [9.5, 9.9, "word."]]
-        with patch.object(focus, "ZOOMS", 0):
+        with patch.object(focus, "zooms_for", lambda length: 0):
             tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 10, .5, 1140)], [], cuts=[(60, 75), (180, 195)])
         views = sorted(tight+medium)
         self.assertEqual(len({v[3] for v in views}), 1)

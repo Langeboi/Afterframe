@@ -21,7 +21,7 @@ class Invalid(ValueError):
 def options():
     return dict(episodeOrder="chronological", ranking=os.getenv("RANKING","auto"), score=int(os.getenv("MIN_SCORE","65")),
                 speech=os.getenv("WHISPER_MODEL") or "auto", model=os.getenv("LLM_MODEL") or "auto",
-                pull=os.getenv("AUTO_PULL","1")=="1", limit=10, minimum=30, maximum=59, contextMax=90, storyMax=150, storyClips=1, stories=True, audio=True, vision="auto",
+                pull=os.getenv("AUTO_PULL","1")=="1", limit=10, minimum=30, maximum=59, contextMax=90, storyMax=150, storyClips=1, storyShorts=False, audio=True, vision="auto",
                 brand="AF   /   AFTERFRAME", profanity=True, captions=True, captionLead=160, style="close", fade="1.25", soundtrack="auto", mirror="always", framing="medium")
 
 
@@ -38,7 +38,7 @@ def validate_pipeline(data):
             raise Invalid(f"Set {key} between {low} and {high}.")
     if data["minimum"]>=data["maximum"]:
         raise Invalid("The maximum duration must exceed the minimum.")
-    if any(type(data[k]) is not bool for k in ("pull","captions","stories","audio","profanity")):
+    if any(type(data[k]) is not bool for k in ("pull","captions","storyShorts","audio","profanity")):
         raise Invalid("Invalid switch value.")
     if not isinstance(data["brand"],str) or not re.fullmatch(r"[^{}\\<>\x00-\x1f]{1,24}",data["brand"]) or not data["brand"].strip():
         raise Invalid("Enter a label of 1–24 characters without markup.")
@@ -60,6 +60,9 @@ def pipeline(state):
         saved.pop("blood",None)
         if saved.get("captionLead")==90:
             saved.pop("captionLead")
+    # Story Shorts were switched off by default after real episodes came out as loose
+    # montages. Drop the old switch so every install returns to separate Shorts.
+    saved.pop("stories",None)
     return {**options(), **saved}
 
 
