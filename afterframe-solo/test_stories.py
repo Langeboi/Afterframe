@@ -103,6 +103,21 @@ class EpisodeStory(unittest.TestCase):
         backwards=dict(connected=True,thread="Tom",setup=[2],impact=[0],payoff=[3],score=92)
         self.assertIsNone(self.build(pick=backwards))
 
+    def test_small_model_slips_are_repaired_and_rejections_are_logged(self):
+        # Three setup ids, one of them after the impact, still give a story.
+        sloppy=dict(connected=True,thread="Tom and the cat",setup=[0,1,2],impact=[2],payoff=[3,3],score=70)
+        audit=dict(same_subject=True,clear_impact=False,setup_returns=True,standalone=False,faithful=True,
+                   title="Who stayed with Tom?",description="Tom shares his lunch.",tone="quiet")
+        words=self.events()
+        with patch.object(story_arc,"request",side_effect=self.scout()+[sloppy,audit]):
+            clip=story_arc.build(worker.sentences(words),words,1300,{})
+        controller.validate([clip],1300)
+        self.assertEqual([label for label,_ in clip["edit"]["acts"]],["Setup","Setup","Impact","Payoff"])
+        with patch.object(story_arc,"request",side_effect=self.scout()+[dict(sloppy,connected=False)]), \
+                patch.object(story_arc.log,"event") as event:
+            self.assertIsNone(story_arc.build(worker.sentences(words),words,1300,{}))
+        event.assert_called_with("Episode story rejected",reason="Qwen found no connected storyline",moments=4)
+
     def test_story_can_run_past_a_minute_but_respects_the_limit(self):
         long_scenes=[(30+i*14,f"Line {i} about the stolen ring and the promise Ana made to her brother today.")
                      for i in range(3)]+[(600+i*14,f"Line {i} where Ana pawns the ring and her brother finds the ticket now.")

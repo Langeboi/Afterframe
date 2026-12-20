@@ -138,6 +138,8 @@ LOOKAHEAD=215
 # YouTube treats vertical uploads up to three minutes as Shorts. The ending fade can
 # add up to 1.5 s, so story edits stop a few seconds short of that.
 STORY_MIN=45
+# Minimum storyline clarity score from the model. Separate from the Shorts score threshold.
+STORY_SCORE=60
 STORY_LIMIT=175
 ACTS=("setup","impact","payoff")
 # The stitching pass reads at most this many ranked scenes, to fit a 6K-context model.
@@ -178,7 +180,7 @@ Return an empty events list if nothing fits.""",payload,SCOUT)
             dialogue=[w for w in words if first<=w[0] and w[1]<=last]
             if a>first or b<last or (not visual and len(dialogue)<4):
                 continue
-            if not visual and any(y[0]-x[1]>4 for x,y in zip(dialogue,dialogue[1:])):
+            if not visual and any(y[0]-x[1]>7 for x,y in zip(dialogue,dialogue[1:])):
                 continue
             events.append(dict(a=a,b=b,words=dialogue,event=clean(part["event"],144),
                                evidence=" ".join(row[2] for row in block[i:j+1])))
@@ -190,30 +192,44 @@ Return an empty events list if nothing fits.""",payload,SCOUT)
     return kept
 
 
+class Rejected(Exception):
+    """A story candidate failed a check. The message is logged to Activity."""
+
+
 def acts(pick,events,duration):
-    """Return {act:[event ids]} in story order, or None if the beats do not span the episode."""
+    """Return {act:[event ids]} in story order. Small slips by the model are repaired."""
     chosen={}
     seen=set()
-    for act in ACTS:
+    # The impact is the hardest act to find, so it keeps a moment listed twice.
+    for act in ("impact","setup","payoff"):
         ids=pick.get(act)
-        if not isinstance(ids,list) or not 1<=len(ids)<=(3 if act=="impact" else 2):
-            return
-        if any(type(n)!=int or not 0<=n<len(events) or n in seen for n in ids):
-            return
+        ids=[n for n in ids if type(n)==int and 0<=n<len(events)] if isinstance(ids,list) else []
+        ids=[n for n in dict.fromkeys(ids) if n not in seen]
+        if not ids:
+            raise Rejected(f"No usable {act} moment")
         seen.update(ids)
         chosen[act]=sorted(ids,key=lambda n:events[n]["a"])
-    setup,impact,payoff=(chosen[k] for k in ACTS)
     at=lambda n:events[n]["a"]
-    if not (at(setup[-1])<at(impact[0]) and at(impact[-1])<at(payoff[0])):
-        return
+    impact=chosen["impact"]
+    # Keep only setup moments before the impact and payoff moments after it.
+    chosen["setup"]=[n for n in chosen["setup"] if at(n)<at(impact[0])][:2]
+    chosen["payoff"]=[n for n in chosen["payoff"] if at(n)>at(impact[-1])][-2:]
+    if not chosen["setup"] or not chosen["payoff"]:
+        raise Rejected("Setup, impact and payoff are out of order")
+    if len(impact)>3:
+        centre=duration/2
+        chosen["impact"]=sorted(sorted(impact,key=lambda n:abs(at(n)-centre))[:3],key=at)
+    setup,impact,payoff=(chosen[k] for k in ACTS)
     # The thread has to run through the episode: planted early, turned in the middle,
     # paid off late.
-    if at(setup[0])>.45*duration or at(payoff[-1])<.55*duration:
-        return
-    if not any(.2*duration<=(events[n]["a"]+events[n]["b"])/2<=.8*duration for n in impact):
-        return
-    if at(payoff[0])-at(setup[0])<.3*duration:
-        return
+    if at(setup[0])>.5*duration:
+        raise Rejected("Setup starts after the first half")
+    if at(payoff[-1])<.55*duration:
+        raise Rejected("Payoff comes too early in the episode")
+    if not any(.15*duration<=(events[n]["a"]+events[n]["b"])/2<=.85*duration for n in impact):
+        raise Rejected("No impact moment near the middle")
+    if at(payoff[-1])-at(setup[0])<.3*duration:
+        raise Rejected("Story covers too little of the episode")
     return chosen
 
 
@@ -229,7 +245,7 @@ def fit(chosen,events,high):
         elif len(chosen["payoff"])>1:
             chosen["payoff"].pop(0)
         else:
-            return None
+            raise Rejected("Too long even with one moment per act")
     return chosen
 
 
@@ -241,10 +257,16 @@ def build(rows,words,duration,settings,admitted=None,source=None):
         except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError) as exc:
             log.event("Vision unavailable, using dialogue",level="warn",error=type(exc).__name__)
     events=scout(observed or rows,words,duration,admitted,bool(observed))
-    if len(events)<3 or (admitted and not admitted()):
+    if admitted and not admitted():
+        return
+    if len(events)<3:
+        log.event("Episode story rejected",reason="Fewer than three usable plot moments",moments=len(events))
         return
     log.progress(38,phase="Finding the episode storyline")
-    return compose(events,duration,settings,bool(observed))
+    try:
+        return compose(events,duration,settings,bool(observed))
+    except Rejected as exc:
+        log.event("Episode story rejected",reason=str(exc),moments=len(events))
 
 
 def stitch(scenes,duration,settings,admitted=None):
@@ -258,9 +280,12 @@ def stitch(scenes,duration,settings,admitted=None):
     events=[dict(a=p["start"],b=p["end"],words=p["words"],event=clean(p["title"]+". "+p["description"],144),
                  evidence=clean(" ".join(w[2] for w in p["words"]),700)) for p in sorted(scenes,key=lambda p:p["start"])]
     log.progress(47,phase="Stitching the best scenes into a story")
-    story=compose(events,duration,settings,False)
-    if story:
-        story["edit"]["stitched"]=True
+    try:
+        story=compose(events,duration,settings,False)
+    except Rejected as exc:
+        log.event("Stitched story rejected",reason=str(exc),scenes=len(events))
+        return
+    story["edit"]["stitched"]=True
     return story
 
 
@@ -275,19 +300,18 @@ secret or relationship.
 impact: events near the middle where that same thread has a meaningful effect, raising the stakes or turning the situation.
 payoff: late events, in the last 40%, where that specific earlier detail comes back and is resolved or pays off.
 Choose 1 to 2 setup IDs, 1 to 3 impact IDs and 1 to 2 payoff IDs. Keep only the events a viewer needs to follow the
-thread, together {low} to {high} seconds. A shared character or location alone is not a storyline.
+thread, together {low} to {high} seconds; around {min(high,100)} seconds is ideal. A shared character or location
+alone is not a storyline. Most episodes have at least one plot thread that runs from the start to the ending.
 Describe the thread in at most 20 words. Score from 0 to 100 how clearly a new viewer could follow it.
-If no thread connects the start to the ending set connected false.""",index,PICK)
-    if (pick.get("connected") is not True or type(pick.get("score"))!=int or
-            not max(75,settings.get("score",65))<=pick["score"]<=100):
-        return
-    chosen=acts(pick,events,duration)
-    chosen=chosen and fit(chosen,events,high)
-    if not chosen:
-        return
+Set connected false only if the events share no storyline at all.""",index,PICK)
+    if pick.get("connected") is not True:
+        raise Rejected("Qwen found no connected storyline")
+    if type(pick.get("score"))!=int or not STORY_SCORE<=pick["score"]<=100:
+        raise Rejected(f"Storyline scored {pick.get('score')}, below {STORY_SCORE}")
+    chosen=fit(acts(pick,events,duration),events,high)
     beats=[(act,events[n]) for act in ACTS for n in chosen[act]]
-    if not observed and not beats[-1][1]["words"][-1][2].rstrip(' "”').endswith((".","!","。","！")):
-        return
+    if not observed and not beats[-1][1]["words"][-1][2].rstrip(' "”').endswith((".","!","?","。","！","？","…")):
+        raise Rejected("Payoff ends mid-sentence")
     # Neighbouring beats from one scene play as one continuous excerpt, which keeps
     # their context and avoids a jump cut between them.
     ranges=[]
@@ -307,8 +331,10 @@ If no thread connects the start to the ending set connected false.""",index,PICK
             if a<=x and y<=b:
                 timeline.append([length+(x-a),length+(y-a),text])
         length+=b-a
-    if not low<=length<=high or not 1<=len(timeline)<=900:
-        return
+    if not low<=length<=high:
+        raise Rejected(f"Story runs {round(length)} s, outside {low}-{high} s")
+    if not 1<=len(timeline)<=900:
+        raise Rejected("Story has no captions or too many")
     turn=next(at for label,at in marks if label=="Impact")
     payoff=next(at for label,at in marks if label=="Payoff")
     actual=[dict(act=act,excerpt=part["evidence"]) for act,part in beats]
@@ -318,19 +344,25 @@ same_subject: do they follow one storyline? clear_impact: does an impact excerpt
 setup_returns: does a payoff excerpt bring back a specific detail from a setup excerpt and resolve it?
 standalone: can a new viewer follow each excerpt without missing essential context?
 faithful: is the join free of invented connections and implied dialogue between different scenes?
-Mark each criterion false if in doubt.
+Answer each honestly. Small gaps between scenes are expected in a recap.
 Write a punchy hook of up to 60 characters teasing a burning question or surprising contrast from the setup.
 Use a concrete clue, keep the answer hidden and never invent stakes. Add one sentence describing the setup without
 spoiling the payoff. Use the dialogue language. Choose the tone of the payoff. """+accents.PROMPT,actual,CHECK)
-    if not all(check[k] is True for k in ("same_subject","setup_returns","clear_impact","standalone","faithful")):
-        return
+    # A small local model is cautious, so only an unfaithful join is fatal. The other
+    # criteria need a majority.
+    if check.get("faithful") is not True:
+        raise Rejected("Audit found an unfaithful join")
+    passed=[k for k in ("same_subject","setup_returns","clear_impact","standalone") if check.get(k) is True]
+    if len(passed)<2:
+        raise Rejected("Audit passed only "+(", ".join(passed) or "no criteria"))
     title,description=clean(check["title"],60),clean(check["description"],400)
     if not title or not description:
-        return
+        raise Rejected("Audit returned no title or description")
     edit=dict(editor="model",arc=True,visual=bool(observed),turn=turn,payoff=payoff,acts=marks,
               thread=clean(pick.get("thread",""),160),scenes=len(ranges),
               turn_word=sum(w[0]<turn for w in timeline),tail=length-timeline[-1][1],tone=check["tone"])
-    log.event("Episode storyline planned",beats=len(beats),scenes=len(ranges),seconds=round(length,1),score=pick["score"])
+    log.event("Episode storyline planned",beats=len(beats),scenes=len(ranges),seconds=round(length,1),score=pick["score"],
+              audit=",".join(passed))
     return dict(start=0,end=length,segments=ranges,words=timeline,edit=edit,title=title,accents=check.get("accents",[]),
                 description=description,genre="Entertainment",score=pick["score"],tags=[])
 
