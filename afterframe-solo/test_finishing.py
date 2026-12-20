@@ -36,14 +36,15 @@ class Finishing(unittest.TestCase):
                 tag=r"{\c&H"+accents.COLORS[kind]+"&}"+clip["words"][index][2]
                 self.assertIn(tag.casefold(),script.casefold())
             head=" ".join(line for line in script.splitlines() if ",Head," in line)
-            self.assertIn("5866ff&}gun?",head.casefold())
+            self.assertIn(accents.DETAIL_COLOR.casefold()+"&}gun?",head.casefold())
             self.assertNotIn("9FFFC2",head)
             self.assertIn(r"\move(",script)
 
     def test_multiword_and_repeated_mentions(self):
         clip=scene("take the red folder to new york. the red folder!")
         clip["accents"]=[dict(term="Red folder",kind="object"),dict(term="New York",kind="place")]
-        self.assertEqual(accents.highlights(clip),{2:"object",3:"object",5:"place",6:"place"})
+        # Every mention of a chosen term keeps its colour.
+        self.assertEqual(accents.highlights(clip),{2:"object",3:"object",5:"place",6:"place",8:"object",9:"object"})
         self.assertEqual(accents.highlights(scene("WHO DO YOU THINK YOU ARE?")),{})
 
     def test_output_mismatch_reports_both_tracks(self):
@@ -93,7 +94,7 @@ class Finishing(unittest.TestCase):
             clip,prop=read(root/"plan.json")
             self.assertEqual(clip["episodeAccents"],{"zora":"person","pendulum":"story","firefly":"story"})
             self.assertEqual(accents.highlights(clip),{0:"person",3:"story",5:"story"})
-            self.assertEqual(accents.highlights(prop),{3:"story"})
+            self.assertEqual(accents.highlights(prop),{})  # A merely recurring noun is not highlighted.
             self.assertNotIn("Performer",(root/"plan.json").read_text())
 
     def test_invalid_sidecar_and_unspoken_terms(self):
@@ -118,8 +119,15 @@ class Finishing(unittest.TestCase):
                 self.assertIn(accents.COLORS["story"]," ".join(lines))
         dense=scene("gun passport knife letter envelope badge pistol")
         dense["accents"]=[dict(term="badge",kind="object")]
-        self.assertEqual(len(accents.highlights(dense)),3)
+        self.assertEqual(len(accents.highlights(dense)),accents.MAX_TERMS)
         self.assertIn(5,accents.highlights(dense))
+
+    def test_names_keep_their_colour_in_every_sentence(self):
+        clip=scene("Where is Maya? Maya left. I asked Maya twice. Maya said no.")
+        marks=accents.highlights(clip)
+        mentions=[i for i,w in enumerate(clip["words"]) if accents.token(w[2])=="maya"]
+        self.assertEqual({i:marks.get(i) for i in mentions},{i:"person" for i in mentions})
+        self.assertEqual(set(accents.COLORS.values()),{accents.NAME_COLOR,accents.DETAIL_COLOR})
 
     def test_end_does_not_move_with_caption_correction(self):
         clip=scene("Last word.")
