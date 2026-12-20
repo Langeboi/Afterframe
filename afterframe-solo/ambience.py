@@ -4,6 +4,9 @@ import math
 import wave
 
 RATE=24000
+# Bed level before ducking, about 10 dB below dialogue normalised to -16 LUFS.
+LEVEL_DB=-27
+PEAK=.16
 
 
 def mood(clip):
@@ -62,7 +65,7 @@ def compose(path,clip,length,style):
     track*=1-.42*np.exp(-((t-payoff)/1.2)**2)
     track*=np.minimum(1,t/.85)
     rms=float(np.sqrt(np.mean(track**2)))
-    track*=min(.05/max(1e-6,float(np.max(abs(track)))),10**(-37/20)/max(1e-6,rms))
+    track*=min(PEAK/max(1e-6,float(np.max(abs(track)))),10**(LEVEL_DB/20)/max(1e-6,rms))
     with wave.open(str(path),"wb") as file:
         file.setparams((1,2,RATE,0,"NONE","not compressed"))
         file.writeframes((track*32767).astype("<i2").tobytes())

@@ -189,7 +189,7 @@ def mix(clip,tmp,audio,length,duration,fade,dry_fade):
     graph+=",asplit=2[original][side];[1:a]aresample=48000,aformat=channel_layouts=stereo,"
     fade=fade or .08
     graph+=(f"afade=t=out:st={duration-fade}:d={fade}[music];"
-            "[music][side]sidechaincompress=threshold=0.035:ratio=4:attack=15:release=350[bed];"
+            "[music][side]sidechaincompress=threshold=0.05:ratio=2.5:attack=15:release=350[bed];"
             "[original][bed]amix=inputs=2:duration=first:normalize=0[audio]")
     return ["-i","score.wav"],graph
 

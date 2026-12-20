@@ -220,10 +220,16 @@ class Finishing(unittest.TestCase):
             green=np.frombuffer(letters,np.uint8).reshape((-1,38,150,3))[:,:,:,1]
             first=np.flatnonzero((green>150).sum(axis=(1,2))>10)[0]
             samples=caption_sync.samples(out)
-            onset=np.flatnonzero(abs(samples)>.07)[0]/16000
+            onset=np.flatnonzero(abs(samples)>.3)[0]/16000  # Above the music bed.
             self.assertAlmostEqual(onset-first/30,.16,delta=.035)
             self.assertGreater(np.std(samples[3*16000:4*16000]),.04)
-            self.assertLess(np.std(samples[67000:72000]),.025)
+            # The 550 Hz source has stopped by 4.2 s even though the music bed is still audible.
+            def tone(start):
+                block=samples[start:start+5000]
+                spectrum=abs(np.fft.rfft(block*np.hanning(len(block))))
+                return spectrum[165:180].max()
+            self.assertLess(tone(67000),tone(48000)*.05)
+            self.assertLess(np.std(samples[67000:72000]),.06)
             self.assertLess(np.std(samples[-1600:]),.002)
             # The low score occupies a different band from the 550 Hz source.
             def bed(start):
