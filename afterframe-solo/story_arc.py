@@ -140,6 +140,8 @@ LOOKAHEAD=215
 STORY_MIN=45
 STORY_LIMIT=175
 ACTS=("setup","impact","payoff")
+# The stitching pass reads at most this many ranked scenes, to fit a 6K-context model.
+MATERIAL=16
 LABELS=dict(setup="Setup",impact="Impact",payoff="Payoff")
 
 
@@ -206,11 +208,11 @@ def acts(pick,events,duration):
         return
     # The thread has to run through the episode: planted early, turned in the middle,
     # paid off late.
-    if at(setup[0])>.4*duration or at(payoff[-1])<.6*duration:
+    if at(setup[0])>.45*duration or at(payoff[-1])<.55*duration:
         return
     if not any(.2*duration<=(events[n]["a"]+events[n]["b"])/2<=.8*duration for n in impact):
         return
-    if at(payoff[0])-at(setup[0])<.35*duration:
+    if at(payoff[0])-at(setup[0])<.3*duration:
         return
     return chosen
 
@@ -242,6 +244,27 @@ def build(rows,words,duration,settings,admitted=None,source=None):
     if len(events)<3 or (admitted and not admitted()):
         return
     log.progress(38,phase="Finding the episode storyline")
+    return compose(events,duration,settings,bool(observed))
+
+
+def stitch(scenes,duration,settings,admitted=None):
+    """Join the episode's best standalone scenes into one story when they share a storyline.
+
+    Used when the moment-by-moment pass finds nothing. The scenes already passed the
+    normal ranking, so each one makes sense on its own."""
+    scenes=sorted(scenes,key=lambda p:-p["score"])[:MATERIAL]
+    if len(scenes)<3 or (admitted and not admitted()):
+        return
+    events=[dict(a=p["start"],b=p["end"],words=p["words"],event=clean(p["title"]+". "+p["description"],144),
+                 evidence=clean(" ".join(w[2] for w in p["words"]),700)) for p in sorted(scenes,key=lambda p:p["start"])]
+    log.progress(47,phase="Stitching the best scenes into a story")
+    story=compose(events,duration,settings,False)
+    if story:
+        story["edit"]["stitched"]=True
+    return story
+
+
+def compose(events,duration,settings,observed):
     low=STORY_MIN
     high=max(low+15,min(STORY_LIMIT,settings.get("storyMax",150)))
     index={n:[round(e["a"]),round(e["b"]-e["a"],1),e["event"]] for n,e in enumerate(events)}
@@ -256,7 +279,7 @@ thread, together {low} to {high} seconds. A shared character or location alone i
 Describe the thread in at most 20 words. Score from 0 to 100 how clearly a new viewer could follow it.
 If no thread connects the start to the ending set connected false.""",index,PICK)
     if (pick.get("connected") is not True or type(pick.get("score"))!=int or
-            not max(80,settings.get("score",65))<=pick["score"]<=100):
+            not max(75,settings.get("score",65))<=pick["score"]<=100):
         return
     chosen=acts(pick,events,duration)
     chosen=chosen and fit(chosen,events,high)

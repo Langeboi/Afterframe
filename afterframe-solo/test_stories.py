@@ -129,6 +129,58 @@ class EpisodeStory(unittest.TestCase):
         self.assertLessEqual(short["end"],75)
         self.assertEqual({label for label,_ in short["edit"]["acts"]},{"Setup","Impact","Payoff"})
 
+    def scenes(self):
+        # Five ranked standalone scenes spread over a 1300 s episode.
+        lines=[(40,"Ana promises her brother she will never sell the family ring."),
+               (300,"A stranger at the market asks Ana about an old song."),
+               (640,"Ana pawns the ring to pay the rent and hides the ticket."),
+               (900,"The neighbours argue about the broken lift again."),
+               (1150,"Ana buys the ring back and gives it to her brother.")]
+        scenes=[]
+        for n,(at,line) in enumerate(lines):
+            words=[[at+i*2.5,at+i*2.5+2,w] for i,w in enumerate(line.split())]
+            scenes.append(dict(start=at-.1,end=words[-1][1]+.4,words=words,score=90-n,title=f"Scene {n}",
+                               description=line,edit=dict(editor="model",turn=1,payoff=5)))
+        return scenes
+
+    def test_best_scenes_can_be_stitched_into_one_story(self):
+        guesses=[dict(connected=True,thread="Ana and the ring",setup=[0],impact=[2],payoff=[4],score=88),
+                 dict(same_subject=True,clear_impact=True,setup_returns=True,standalone=True,faithful=True,
+                      title="Why did Ana break her promise?",description="Ana makes a promise.",tone="quiet")]
+        with patch.object(story_arc,"request",side_effect=guesses) as ask:
+            story=story_arc.stitch(self.scenes(),1300,{})
+        controller.validate([story],1300)
+        self.assertTrue(story["edit"]["stitched"])
+        self.assertEqual(len(story["segments"]),3)
+        self.assertGreater(story["end"],60)
+        self.assertIn("pawns the ring",ask.call_args_list[0].args[1][2][2])
+
+    def test_a_story_replaces_most_separate_shorts(self):
+        from test_pipeline import dialogue
+        words=[[a+at,b+at,w] for at in range(0,1200,120) for a,b,w in dialogue()]
+        def judge(rows,choices,extended=(),hints=None):
+            # Offer the scene that starts at each copy of the dialogue.
+            firsts=[n for n,(i,j) in enumerate(choices) if rows[i].startswith("I left") and j-i>=6]
+            return [dict(id=n,score=90,title="The missing key",description="A clock holds a secret.") for n in firsts[:2]]
+        pools=[]
+        def stitch(pool):
+            pools.append(len(pool))
+            a,b=pool[0]["start"],pool[0]["end"]
+            return dict(start=0,end=b-a,segments=[[a,b]],words=[[w[0]-a,w[1]-a,w[2]] for w in pool[0]["words"]],
+                        edit=dict(arc=True,stitched=True),title="Story",description="A story.",score=88)
+        with patch.dict(worker.SETTINGS,clear=True):
+            plain=worker.select(words,1300,judge)
+            stitched=worker.select(words,1300,judge,stitch=stitch)
+            worker.SETTINGS["storyClips"]=0
+            alone=worker.select(words,1300,judge,stitch=stitch)
+        self.assertGreaterEqual(len(plain),3)
+        self.assertEqual(pools[0],len(plain))
+        self.assertEqual(stitched[0]["title"],"Story")
+        self.assertEqual(len(stitched),2)
+        self.assertEqual(len(alone),1)
+        story=stitched[0]["segments"][0]
+        self.assertTrue(all(p["end"]<=story[0] or p["start"]>=story[1] for p in stitched[1:]))
+
     def test_extended_scene_only_if_supported(self):
         words=[[i*.5,i*.5+.4,"answer." if i%10==9 else "dialogue"] for i in range(160)]
         def choose(rows,choices):

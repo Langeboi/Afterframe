@@ -173,7 +173,7 @@ def apply_settings(key):
     if taste["score"]!=settings["score"]:
         t.event("Minimum score adjusted from your feedback",key,configured=settings["score"],learned=taste["score"])
     t.event("Processing settings applied",key,style=settings["style"],ranking=settings["ranking"],limit=settings["limit"],
-            minimum=settings["minimum"],maximum=settings["maximum"],contextMax=settings["contextMax"],storyMax=settings["storyMax"],score=settings["score"])
+            minimum=settings["minimum"],maximum=settings["maximum"],contextMax=settings["contextMax"],storyMax=settings["storyMax"],storyClips=settings["storyClips"],score=settings["score"])
     return settings
 
 
