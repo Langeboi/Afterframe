@@ -28,7 +28,7 @@ GENERIC = re.compile(r"(?i)\b(?:you won['’]t believe|what happens next|shockin
 
 
 def setup(clip):
-    # A three-scene edit reserves its entire closing scene. Ordinary clips reserve
+    # A story edit reserves its entire payoff act. Ordinary clips reserve
     # their final line. Never mine a spoiler for a hashtag.
     payoff=clip.get("edit",{}).get("payoff")
     words=clip["words"]

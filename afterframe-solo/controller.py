@@ -45,10 +45,11 @@ def validate(plan, duration):
     intervals = []
     for c in plan:
         a, b = number(c["start"]), number(c["end"])
-        if not (0 <= a < b <= duration and 30 <= b-a <= 120.000001):
+        story="segments" in c
+        if not (0 <= a < b <= duration and 30 <= b-a <= (story_arc.STORY_LIMIT if story else 120)+.000001):
             raise ValueError("Invalid interval")
         spans=c.get("segments",[[a,b]])
-        if "segments" in c and (a!=0 or not isinstance(spans,list) or len(spans)!=3):
+        if story and (a!=0 or not isinstance(spans,list) or not 1<=len(spans)<=7):
             raise ValueError("Invalid story")
         previous=-1
         length=0
@@ -62,7 +63,7 @@ def validate(plan, duration):
             intervals.append((x,y))
         if abs(length-(b-a))>.001:
             raise ValueError("Invalid story length")
-        if not isinstance(c["words"], list) or not 1 <= len(c["words"]) <= 600:
+        if not isinstance(c["words"], list) or not 1 <= len(c["words"]) <= (900 if story else 600):
             raise ValueError("Missing or excessive captions")
         last = a
         for word in c["words"]:
@@ -172,7 +173,7 @@ def apply_settings(key):
     if taste["score"]!=settings["score"]:
         t.event("Minimum score adjusted from your feedback",key,configured=settings["score"],learned=taste["score"])
     t.event("Processing settings applied",key,style=settings["style"],ranking=settings["ranking"],limit=settings["limit"],
-            minimum=settings["minimum"],maximum=settings["maximum"],contextMax=settings["contextMax"],score=settings["score"])
+            minimum=settings["minimum"],maximum=settings["maximum"],contextMax=settings["contextMax"],storyMax=settings["storyMax"],score=settings["score"])
     return settings
 
 
@@ -271,7 +272,7 @@ def render_clip(source,key,c,index,total,settings,series,staging,name,started):
     with tempfile.TemporaryDirectory(dir=staging) as tmp:
         working=source
         if c.get("segments"):
-            t.clip_progress(2,"Joining three scenes")
+            t.clip_progress(2,f"Joining {len(c['segments'])} scenes")
             working=Path(tmp)/"story.mkv"
             story_arc.assemble(source,c["segments"],working,c["audio"])
             c["audio"]=0  # The assembled intermediate contains only English.
