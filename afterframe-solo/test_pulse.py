@@ -191,10 +191,54 @@ class Research(unittest.TestCase):
             plan,selected=news.research(settings,[])
             self.assertEqual(len(selected),1)
             plan["beats"][0]["line"]=plan["beats"][0]["line"].replace("Google says ","")
+            # A missing attribution is added to the opening instead of discarding the script.
+            self.assertTrue(news.validate(plan,selected)["beats"][0]["line"].startswith("From Google: "))
+            plan["beats"][0]["line"]=("Acme introduced a portable computer for students. "*4)[:200].strip()
             with self.assertRaisesRegex(news.Skip,"official publisher"):
                 news.validate(plan,selected)
             with self.assertRaises(news.Skip):
                 news.research(dict(settings,briefs=False),[])
+
+    def test_best_reports_rank_every_fresh_story(self):
+        now=NOW.timestamp()
+        def item(title,name="The Verge",hours=1,text=ARTICLE):
+            return dict(name=name,title=title,text=text,url=f"https://example.com/{len(title)}",ts=now-hours*3600)
+        fresh=item("New GPU memory compression doubles inference bandwidth",
+                   text="Researchers measured inference latency and memory bandwidth. "+ARTICLE*3)
+        older=item("Acme chip cache speeds up databases",hours=20)
+        disputed=item("Acme security chip faces a lawsuit over patents")
+        seen=item("Old processor architecture story repeated")
+        reports=news.best_reports([older,disputed,seen,fresh],[seen],now)
+        self.assertEqual([r[0]["title"] for r in reports],[fresh["title"],older["title"]])
+        self.assertTrue(all(news.brief(r) and news.fallback(r) for r in reports))
+
+    def test_always_writes_the_best_report_when_every_pair_is_declined(self):
+        pair=[dict(x,text=ARTICLE*30,title=f"Acme student computer story {i}") for i,x in enumerate(PAIR)]
+        text=" ".join(f"Acme built the portable computer for {who}, and its keyboard can be detached." for who in
+                      ("students","teachers","schools","colleges","researchers","visitors","families","travellers"))
+        best=[dict(PAIR[0],title="Acme student computer runs software locally",text=text*3,fallback=True)]
+        second=[dict(best[0],title="Another story",url="https://example.com/second")]
+        def answer(model,prompt,payload,schema):
+            if "same_event" in schema["required"] and "all_supported" not in schema["required"]:
+                return dict(same_event=False)
+            if "beats" in schema["required"]:
+                plan=storyboard()
+                for name,beat in zip(news.SCENES,plan["beats"]):
+                    beat.pop("source")
+                    beat.pop("quote")
+                    beat["passage"]=schema["properties"]["beats"]["properties"][name]["properties"]["passage"]["enum"][0]
+                return dict(plan,beats=dict(zip(news.SCENES,plan["beats"])))
+            self.assertNotIn("same_event",schema["required"])
+            return dict.fromkeys(schema["required"],True)
+        settings=dict(pulse.defaults(),model="local",quality=False,briefs=False)
+        with patch.object(news,"collect",return_value=[pair,best,second]),patch.object(news,"load_model"),\
+                patch.object(news,"ollama"),patch.object(news,"ask",side_effect=answer),\
+                patch.object(news,"with_model",side_effect=lambda model,draft,settings:draft),\
+                patch.object(news.log,"event") as events:
+            plan,selected=news.research(settings,[])
+        self.assertEqual(selected[0]["title"],best[0]["title"])
+        self.assertIn(news.publisher(best[0]["name"]),plan["beats"][0]["line"])
+        self.assertTrue(any(c.args[0]=="Pulse is using the best available report" for c in events.call_args_list))
 
     def test_brief_has_three_distinct_citations_even_with_first_choice(self):
         item=dict(name="Google",title="Google released a computer",text=ARTICLE,
