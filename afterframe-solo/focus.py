@@ -253,13 +253,59 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
     return tight,medium,changes
 
 
+MIRROR_EVERY = (3, 4)  # Cuts between mirror flips, taken in turn.
+
+
+def mirror_windows(crops, medium=(), cuts=(), length=None):
+    """Source-time windows [(a, b)] to show mirrored. The picture flips at every 3rd,
+    then 4th cut (framing changes and removed pauses), so it goes back and forth
+    instead of staying mirrored for the whole Short."""
+    spans = list(crops)+list(medium)
+    end = length if length is not None else max((c[1] for c in spans), default=0)
+    bounds = sorted({round(c[0]*30)/30 for c in spans if 0 < c[0] < end-.5}
+                    | {round(b)/30 for _, b in cuts if 0 < b/30 < end-.5})
+    # Merge cuts closer than half a second, which read as one cut.
+    merged = []
+    for t in bounds:
+        if not merged or t-merged[-1] >= .5:
+            merged.append(t)
+    if len(merged) < MIRROR_EVERY[0]:
+        # Too few cuts to alternate: flip once, at the cut nearest the middle.
+        merged = [min(merged, key=lambda t: abs(t-end/2))] if merged else []
+        flips = merged
+    else:
+        flips, i, k = [], 0, 0
+        while True:
+            i += MIRROR_EVERY[k % len(MIRROR_EVERY)]
+            k += 1
+            if i > len(merged):
+                break
+            flips.append(merged[i-1])
+    windows = []
+    for n, t in enumerate(flips):
+        if n % 2 == 0:
+            windows.append((t, flips[n+1] if n+1 < len(flips) else end))
+    return windows
+
+
+def flip_filter(mirror):
+    """hflip for the whole picture (True) or only during the given windows."""
+    if mirror is True:
+        return "hflip,"
+    if not mirror:
+        return ""
+    active = "+".join(f"between(round(t*30),{round(a*30)},{round(b*30)-1})" for a, b in mirror)
+    return f"hflip=enable='{active}',"
+
+
 def graph(ratio, crops, medium=(), mirror=False):
     """Compose the vertical frame. A blurred extension sits behind the uncropped fallback.
 
     Crops are 1080 wide at any even height up to 1920 (1920 fills the screen).
-    Mirroring flips the finished picture before captions, so text stays readable."""
+    Mirroring flips the finished picture before captions, so text stays readable.
+    mirror is True for the whole Short or a list of source-time windows."""
     base = "[0:V:0]fps=30,scale=trunc(ih*dar/2)*2:ih,setsar=1"
-    flip = "hflip," if mirror else ""
+    flip = flip_filter(mirror)
     if ratio <= .64:
         return base+",scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"+flip+"ass=cue.ass,"
     groups = {}

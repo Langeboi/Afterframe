@@ -357,7 +357,8 @@ def produce(source,key,item,admitted,job,final,started):
         c["audio"]=audio
         c.update(style=settings["style"], brand=settings["brand"], captions=settings["captions"],
                  fade=settings["fade"],soundtrack=settings["soundtrack"],captionLead=settings["captionLead"])
-        # Mirroring changes how a familiar scene looks. "alternate" flips every other Short.
+        # Mirroring changes how a familiar scene looks. Close and Focus flip back and forth
+        # every 3rd or 4th cut; "alternate" does that on every other Short.
         c["mirror"]=settings["mirror"]=="always" or (settings["mirror"]=="alternate" and index%2==1)
         c["framing"]=settings["framing"]
         c["profanity"]=settings["profanity"]

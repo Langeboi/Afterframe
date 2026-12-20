@@ -201,6 +201,16 @@ class Editing(unittest.TestCase):
         self.assertTrue(sizes)
         self.assertLessEqual(max(sizes), round(58*focus.BIG))  # Text stays modest.
 
+    def test_mirror_goes_back_and_forth(self):
+        crops = [(i*2, i*2+2, .5, 1140) for i in range(15)]  # 14 framing cuts at 2, 4 ... 28 s.
+        windows = focus.mirror_windows(crops, [], cuts=[(930, 945)], length=30)  # A pause cut past the end is ignored.
+        self.assertEqual(windows, [(6, 14), (20, 28)])  # Flip at the 3rd, 7th, 10th and 14th cut.
+        graph = focus.graph(16/9, crops, [], windows)
+        self.assertIn("hflip=enable='between(round(t*30),180,419)+between(round(t*30),600,839)'", graph)
+        self.assertEqual(focus.mirror_windows([(0, 4, .5), (4, 10, .5)], [], length=10), [(4, 10)])
+        self.assertEqual(focus.mirror_windows([(0, 10, .5)], [], length=10), [])
+        self.assertIn("hflip,", focus.graph(16/9, crops, [], True))
+
     def test_graph_fill_layer_and_mirror(self):
         graph = focus.graph(16/9, [(0, 2, .5, 1920), (2, 4, .4)], [(4, 6, .5)], mirror=True)
         self.assertIn("scale=-2:1920,crop=1080:1920", graph)
