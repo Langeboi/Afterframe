@@ -130,6 +130,7 @@ function pickBar(){
    (n?'<button data-pick-none="1">Clear</button>':'')+
    '<button data-pick-queue="1" '+(n?'':'disabled')+'>'+icon('youtube',16)+'Add to upload queue</button>'+
    ([...picking].some(queuedId)?'<button data-pick-unqueue="1">Remove from queue</button>':'')+
+   '<button data-pick-download="1" '+(n?'':'disabled')+'>'+icon('download',16)+'Download '+(n||'')+'</button>'+
    '<button class="danger" data-pick-delete="1" '+(n?'':'disabled')+'>'+icon('trash',16)+'Delete '+(n||'')+'</button><button data-pick-mode="1">Done</button></div>';
 }
 // Season and episode as a sortable pair, so a series reads in watching order.
@@ -549,6 +550,7 @@ document.addEventListener('click',async ev=>{
  }
  if(d.pickNone){picking.clear();draw();return}
  if(d.pickQueue||d.pickUnqueue){queueShorts([...picking],!!d.pickQueue);return}
+ if(d.pickDownload){downloadShorts([...picking],b);return}
  if(d.pickDelete){deleteShorts([...picking],()=>{picking=null;draw()});return}
  if(d.trash){deleteShorts([d.trash]);return}
  if(d.source){selectedSource=d.source;draw();return}

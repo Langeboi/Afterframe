@@ -16,12 +16,14 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import time
+import zipfile
 
 from starlette.applications import Starlette
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from common import EXCHANGE, read, write
@@ -391,6 +393,103 @@ def video(request):
     return FileResponse(path,media_type="video/mp4")
 
 
+# Selections waiting to be fetched as one zip: token -> (expiry, [(key, n)]). The browser
+# downloads a GET link itself, so a big selection streams to disk instead of into memory.
+DOWNLOADS={}
+DOWNLOAD_LIMIT=1000
+
+
+class Chunks:
+    """A write-only stream that zipfile fills and the response drains."""
+    def __init__(self):
+        self.parts=[]
+        self.size=0
+        self.pending=0
+    def write(self,data):
+        self.parts.append(bytes(data))
+        self.size+=len(data)
+        self.pending+=len(data)
+        return len(data)
+    def tell(self):
+        return self.size
+    def flush(self):
+        pass
+    def take(self):
+        data=b"".join(self.parts)
+        self.parts.clear()
+        self.pending=0
+        return data
+
+
+def download_name(clip,source,n,used):
+    """A readable, unique file name such as "Show S01E02 - 3 Title.mp4"."""
+    stem=re.sub(r"\.[^.]+$","",Path(source or "").name).replace("_"," ").replace("."," ")
+    title=str(clip.get("title") or "").split(" | ")[0]
+    name=re.sub(r'[\x00-\x1f<>:"/\\|?*]+'," "," - ".join(x for x in (stem.strip(),f"{n} {title}".strip()) if x))
+    name=re.sub(r"\s+"," ",name).strip(" .")[:120] or f"Short {n}"
+    candidate,i=name,2
+    while candidate.lower() in used:
+        candidate=f"{name} ({i})"
+        i+=1
+    used.add(candidate.lower())
+    return candidate+".mp4"
+
+
+def prepare_download(data):
+    shorts=data.get("shorts")
+    if isinstance(shorts,list) and all(isinstance(x,str) for x in shorts):
+        shorts=list(dict.fromkeys(shorts))
+    if (not isinstance(shorts,list) or not 1<=len(shorts)<=DOWNLOAD_LIMIT or set(data)-{"shorts"}
+            or not all(re.fullmatch(r"[a-f0-9]{20}/([1-9]|10)",x) for x in shorts)):
+        raise prefs.Invalid(f"Select between 1 and {DOWNLOAD_LIMIT} Shorts to download.")
+    manifests={}
+    picked=[(k,int(n)) for k,n in (x.split("/") for x in shorts) if clip_file(k,int(n),manifests)]
+    if not picked:
+        raise prefs.Invalid("None of the selected Shorts are on the server any more. Refresh and try again.")
+    now=time.monotonic()
+    for token,(expiry,_) in list(DOWNLOADS.items()):
+        if expiry<now:
+            DOWNLOADS.pop(token,None)
+    while len(DOWNLOADS)>=20:
+        DOWNLOADS.pop(next(iter(DOWNLOADS)))
+    token=secrets.token_urlsafe(24)
+    DOWNLOADS[token]=(now+900,picked)
+    return dict(url="/download/"+token,count=len(picked),skipped=len(shorts)-len(picked))
+
+
+def zip_shorts(picked):
+    """Yield a stored (uncompressed) zip of the Shorts, a file at a time. MP4 does not compress."""
+    out=Chunks()
+    used=set()
+    manifests={}
+    with zipfile.ZipFile(out,"w",zipfile.ZIP_STORED) as archive:
+        for key,n in picked:
+            item=clip_file(key,n,manifests)
+            if not item:
+                continue
+            path,clip=item
+            source=(manifest(OUT/key/"episode.json",{}) or {}).get("source")
+            info=zipfile.ZipInfo.from_file(path,download_name(clip,source,n,used))
+            with path.open("rb") as src, archive.open(info,"w") as dst:
+                while chunk:=src.read(1<<20):
+                    dst.write(chunk)
+                    if out.pending>=1<<20:
+                        yield out.take()
+            yield out.take()
+    yield out.take()
+
+
+def download(request):
+    entry=DOWNLOADS.get(request.path_params["token"])
+    if not entry or entry[0]<time.monotonic():
+        return Response("This download link has expired. Select the Shorts and download them again.",404)
+    picked=entry[1]
+    t.event("Shorts download started",count=len(picked))
+    stamp=time.strftime("%Y%m%d-%H%M")
+    return StreamingResponse(zip_shorts(picked),media_type="application/zip",
+                             headers={"Content-Disposition":f'attachment; filename="afterframe-shorts-{stamp}.zip"'})
+
+
 TASTE={"at":0,"value":None}
 
 
@@ -679,6 +778,12 @@ async def edit(request):
             return JSONResponse({"error":"Could not save the password. Check the dashboard auth folder and permissions."},503)
         t.event("Dashboard password changed")
         return JSONResponse({"changed":True})
+    if request.path_params=={"op":"download-shorts"}:
+        # Reading files needs no upload lock, so downloads work during a transfer.
+        try:
+            return JSONResponse(await run_in_threadpool(prepare_download,data))
+        except prefs.Invalid as exc:
+            return JSONResponse({"error":str(exc)},400)
     return await run_in_threadpool(mutate,request.path_params,data)
 
 
@@ -739,7 +844,7 @@ def asset(request):
 app = Starlette(lifespan=startup,routes=[
     Route("/favicon.ico", icon), Route("/",asset), Route("/api/state",snapshot), Route("/api/logs",logs),
     Route("/diagnostics",diagnostics), Route("/preview/{key}/{n:int}",preview), Route("/video/{key}/{n:int}",video),
-    Route("/export/{key}/{n:int}",video), Route("/youtube/callback",callback),
+    Route("/export/{key}/{n:int}",video), Route("/download/{token}",download), Route("/youtube/callback",callback),
     Route("/api/settings/{op}",edit,methods=["POST"]),
     Route("/api/clip/{key}/{n:int}/{op}",edit,methods=["POST"]),
     Route("/api/{name}/{value}",action,methods=["POST"]), Route("/{name}",asset)])
