@@ -12,6 +12,10 @@ import telemetry
 FPS = 30
 STEP = 6  # Test for cuts every frame, run YuNet five times per second.
 MODEL = Path(__file__).with_name("yunet.onnx")
+# Analysis width. Wide shots and groups have small faces, so detect at 768 pixels
+# (was 576) and keep faces from 12 pixels up (was 14), about 1.6% of the frame width.
+ANALYSIS_WIDTH = 768
+MIN_FACE = 12
 
 
 @dataclass(frozen=True)
@@ -32,12 +36,12 @@ def detect(detector, frame, gray, previous, speaking):
     for row in ([] if rows is None else rows):
         x, y, w, h = map(int, row[:4])
         area = gray[max(y, 0):min(y+h, height), max(x, 0):min(x+w, width)]
-        if min(w, h) < 14 or area.size < w*h*.5:
+        if min(w, h) < MIN_FACE or area.size < w*h*.5:
             continue
         sharp = float(cv2.Laplacian(area, cv2.CV_32F).var())
         cx, size = (x+w/2)/width, w/width
         motion = 0
-        if w >= 42:
+        if w >= .073*width:
             # Mouth centre and nose tip from YuNet. No identity data is retained.
             mouth = (row[10:12]+row[12:14])/2
             def patch(point):
@@ -88,12 +92,45 @@ def fit(faces, ratio, sizes=SIZES["large"]):
     return None
 
 
+EDGE = .5  # Half a face's width each side of its centre: the whole face stays inside.
+
+
+def cover(faces, ratio, sizes=SIZES["large"]):
+    """When a group is wider than the widest crop, place that crop over the most faces.
+
+    Detections are pooled across a shot's samples, so people seen more often count more.
+    Ties keep the larger faces, then whoever is talking, then the position closest to
+    the group's centre."""
+    height = sizes[2]
+    width = 1080/height/ratio
+    if width >= 1:
+        return height, .5
+    half = width/2
+    target = median(f.x for f in faces)
+    lefts = [f.x - f.width*EDGE for f in faces]
+    rights = [f.x + f.width*EDGE for f in faces]
+    options = {max(half, min(1-half, x)) for x in
+               [l+half for l in lefts] + [r-half for r in rights] + [target]}
+    def score(x):
+        inside = [f for f, l, r in zip(faces, lefts, rights) if l >= x-half-1e-9 and r <= x+half+1e-9]
+        return (len(inside), round(sum(f.width for f in inside), 4),
+                sum(min(f.mouth_motion, 20) for f in inside), -abs(x-target))
+    best = max(sorted(options), key=score)
+    # Centre the window on the faces it holds so the margin is shared on both sides.
+    held = [f for f, l, r in zip(faces, lefts, rights) if l >= best-half-1e-9 and r <= best+half+1e-9]
+    if held:
+        best = (min(f.x for f in held)+max(f.x for f in held))/2
+    return height, round(max(half, min(1-half, best)), 4)
+
+
 def framing(groups, ratio, sizes=SIZES["large"]):
     visible = [g for g in groups if g]
     if not visible:
         # Keep inserts legible without forcing a portrait crop on an unknown subject.
         return (sizes[2], .5) if ratio > 1.5 else None
-    if len(visible) < max(2, ceil(len(groups)*.45)):
+    # Faces in wide shots are small and the detector misses some samples, so a
+    # third of the samples is enough evidence.
+    if len(visible) < max(2, ceil(len(groups)*.3)):
         return None
     faces = [f for group in visible for f in group]
     # A small off-centre profile often looks at something across the frame.
@@ -114,7 +151,9 @@ def framing(groups, ratio, sizes=SIZES["large"]):
                 and sum(f.mouth_motion > 6 for f in sides[winner]) >= 4
                 and all(f.width >= .075 for pair in pairs for f in pair)):
             return fit(sides[winner], ratio, sizes)
-    return together
+    # A group wider than every crop: keep as many people as possible in the widest one,
+    # instead of leaving the shot to a centred crop that can miss everyone.
+    return together or cover(faces, ratio, sizes)
 
 
 HOLD = 6     # Samples (1.2 s) a speaker must hold before the frame follows them.
@@ -279,12 +318,53 @@ def sections(samples, end):
     return [(samples, end)]
 
 
-def keep(tight, medium, a, b, x, height, sizes=SIZES["large"]):
-    """The widest size goes to the medium list; tighter crops to the tight list, with their height."""
+def centre(x, t):
+    """The crop centre at source second t for a fixed x, an eased move or a Track."""
+    if isinstance(x, Track):
+        return x.at(t)
+    return settled(x)
+
+
+ROOM = .15  # Share of a face's width kept inside the crop when checking a zoom.
+
+
+def zoom_to(samples, a, b, x, height, ratio, sizes=SIZES["large"]):
+    """The size the rhythm may cut to inside this span without cutting a face off.
+
+    The rhythm swaps the two tighter sizes and punches the widest in to the usual size.
+    A group framed wide must not be punched in past its outer faces, so the zoom goes
+    to the usual target if the faces still fit there, else to another size that holds
+    them, else nowhere (the span keeps its own height)."""
+    default = {sizes[0]: sizes[1], sizes[1]: sizes[0], sizes[2]: sizes[1]}.get(height, sizes[1])
+    half = 1080/height/ratio/2
+    needs = []
+    for n, faces in samples:
+        if not a*FPS <= n < b*FPS:
+            continue
+        c = centre(x, n/FPS)
+        inside = [f for f in faces if abs(f.x-c) <= half+f.width*.25]
+        if inside:
+            needs.append(max(max(f.x+f.width*ROOM for f in inside)-c,
+                             c-min(f.x-f.width*ROOM for f in inside)))
+    if not needs:
+        return default
+    need = sorted(needs)[min(len(needs)-1, int(len(needs)*.9))]
+    def fits(h):
+        return 1080/h/ratio >= 1 or 1080/h/ratio/2 >= need
+    for h in (default, *sorted(set(sizes)-{height, default}, reverse=True)):
+        if fits(h):
+            return h
+    return height
+
+
+def keep(tight, medium, a, b, x, height, sizes=SIZES["large"], zoom=None):
+    """The widest size goes to the medium list; tighter crops to the tight list, with their
+    height and, when known, the size a zoom may cut to (see zoom_to)."""
+    span = (a, b, x, height) if zoom is None else (a, b, x, height, zoom)
     if height == sizes[2]:
-        medium.append((a, b, x, height))
+        medium.append(span)
     else:
-        tight.append((a, b, x, height))
+        tight.append(span)
 
 
 def analyze(source, clip, ratio):
@@ -292,7 +372,7 @@ def analyze(source, clip, ratio):
     import numpy as np
     cv2.setNumThreads(2)
     sizes = levels(clip)
-    width, height = 576, max(64, round(288/ratio)*2)
+    width, height = ANALYSIS_WIDTH, max(64, round(ANALYSIS_WIDTH/2/ratio)*2)
     detector = cv2.FaceDetectorYN.create(str(MODEL), "", (width, height), .78)
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", "2", "-ss", str(clip["start"]),
            "-i", str(source), "-t", str(clip["end"]-clip["start"]), "-map", "0:V:0", "-an",
@@ -341,7 +421,8 @@ def analyze(source, clip, ratio):
                 for a, b, height, x in followed:
                     if not isinstance(x, tuple):  # An eased move between speakers stays as planned.
                         x = track(part, round(a*FPS), round(b*FPS), x, height, ratio)
-                    keep(tight, medium, a, b, x, height, sizes)
+                    keep(tight, medium, a, b, x, height, sizes,
+                         zoom_to(part, a, b, x, height, ratio, sizes))
                 continue
             choice = framing([g for _,g in part], ratio, sizes)
             if choice and not any(g for _,g in part):
@@ -350,7 +431,8 @@ def analyze(source, clip, ratio):
             elif choice:
                 height, x = choice
                 x = track(part, start, stop, x, height, ratio)
-                keep(tight, medium, start/FPS, stop/FPS, x, height, sizes)
+                keep(tight, medium, start/FPS, stop/FPS, x, height, sizes,
+                     zoom_to(part, start/FPS, stop/FPS, x, height, ratio, sizes))
     # Bound filter expression size on high-motion footage.
     if len(tight)+len(medium)>90:
         raise RuntimeError("Too many crop transitions")
