@@ -234,7 +234,13 @@ function editInfo(c){
  const filters=(e.bleeps||[]).map(([a])=>jump('Bleep',a));
  const beats=Array.isArray(e.acts)&&e.acts.length?e.acts.map(([label,at])=>jump(esc(label),at)).join(''):
   jump('Opening',0)+jump(e.arc?'Setback':'Turn',e.turn)+jump(e.arc?'Payoff':'Closing line',e.payoff);
+ const review=[];
+ if(e.final_reason)review.push('Ranked #'+Number(e.final_rank||0)+' · '+e.final_reason);
+ if(e.cut)review.push('Cut moved'+(e.cut.reason?' · '+e.cut.reason:''));
+ if(e.complete===false)review.push('May lack a full setup or payoff');
+ if(Array.isArray(e.captions_fixed)&&e.captions_fixed.length)review.push('Captions fixed · '+e.captions_fixed.map(([a,b])=>a+' → '+b).join(', '));
  return '<div class="editBeats">'+beats+'</div>'+(e.thread?'<small class="syncNote">Storyline · '+esc(e.thread)+'</small>':'')+
+ review.map(x=>'<small class="syncNote">'+esc(x)+'</small>').join('')+
  (filters.length?'<div class="editBeats">'+filters.join('')+'</div>':'')+
  '<small class="syncNote">'+esc((e.editor==='rules'?'Dialogue rules':e.model?'Ranked by '+modelName(e.model):'Local model')+
  (e.arc?' · Story across '+Number(e.scenes||3)+' scenes'+(e.stitched?' · Stitched from the best scenes':''):'')+(e.visual?' · Frames and dialogue':'')+(e.context?' · Extra context for '+e.context:'')+(e.reframes?' · '+e.reframes+' framing cuts':'')+

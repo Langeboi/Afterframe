@@ -73,6 +73,10 @@ def validate(plan, duration):
             last = start
             word[2] = clean(text, 60)
         c["title"] = clean(c["title"], 64)
+        if "hook" in c:
+            c["hook"] = clean(c["hook"], 40) if isinstance(c["hook"], str) else ""
+        if "hashtags" in c:
+            c["hashtags"] = [clean(x, 32) for x in c["hashtags"][:4] if isinstance(x, str)] if isinstance(c["hashtags"], list) else []
         c["description"] = clean(c["description"], 600)
         if not c["title"] or not c["description"]:
             raise ValueError("Empty metadata")

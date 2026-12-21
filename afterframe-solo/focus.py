@@ -533,6 +533,12 @@ def fontsize(text, limit, area=820):
     return min(limit, int(area/max(width,1)))
 
 
+def on_screen(clip):
+    """The on-screen headline: the writer's short hook when there is one, else the title."""
+    hook = clip.get("hook")
+    return hook if isinstance(hook,str) and hook.strip() else clip["title"]
+
+
 def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     events = [header]
     offset = clip["start"]
@@ -547,7 +553,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
         brand = "AFTERFRAME"
     add(1,"Tag",0,duration,r"\an5\pos(524,1460)\fs32\fsp5\c&HFFFFFF&\alpha&H45&\bord2\blur2",brand)
     marks=accents.highlights(clip)
-    lines = headline(clip["title"].upper())
+    lines = headline(on_screen(clip).upper())
     size = min(fontsize(part,HEAD_SIZE,820) for part in lines)
     # The headline stays at the top for the whole Short, above the picture, including
     # the held last frame.

@@ -16,6 +16,7 @@ import story_arc
 import accents
 import audio_cues
 import short_metadata
+import short_review
 from caption_sync import sentence_end as terminal
 
 SETTINGS = {}
@@ -149,7 +150,9 @@ def minimum_score():
 
 
 OPENINGS=36
-FINALISTS=8
+# Enough finalists to cover the default ten Shorts per episode, so every kept Short gets a
+# comparable score and a reason.
+FINALISTS=10
 
 
 def shortlist(block,choices,intervals,hints=None):
@@ -178,16 +181,37 @@ def shortlist(block,choices,intervals,hints=None):
     return [pair for i in keep for pair in by_opening[i]]
 
 
+REASON=story_arc.schema(id={"type":"integer"},score={"type":"integer"},reason={"type":"string","maxLength":160})
 FINAL=story_arc.schema(ranking={"type":"array","items":{"type":"integer"}},
-                       weak={"type":"array","items":{"type":"integer"}})
+                       weak={"type":"array","items":{"type":"integer"}},
+                       reasons={"type":"array","items":REASON})
 FINAL_TASK="""Act as a Shorts editor comparing finalist dialogue scenes from one episode or film.
 Each finalist was scored separately, so the scores are not comparable. Read them side by side.
 Return ranking: every finalist id, strongest first, judged on an immediate hook, a clear turn and a satisfying
 payoff for a viewer who has not seen the show. audio, when present, lists loudness clues: reaction (laughter,
 a sting or a crash right after the last line), raised (a raised voice) or hush (silence before the last line). They are hints only. Return weak: ids that are clearly weaker than the rest
 and would disappoint as a standalone Short. Leave weak empty when all finalists are good.
+Return reasons: one entry per finalist with a new score from 0 to 100 on one shared scale, so a better
+scene always scores higher, and one plain sentence of at most 20 words naming what makes it work or fall short.
+Refer to the dialogue, never to ids or other finalists, and do not reveal the payoff.
 owner_kept and owner_deleted, when present, list earlier Shorts the channel owner kept or deleted, with the reason.
 Use them only as a guide to the owner's taste."""
+
+
+def calibrated(ranked,reasons):
+    """Store the final round's shared-scale score and reason. Scores follow the ranking order."""
+    ceiling=100
+    for p in ranked:
+        note=reasons.get(id(p),{})
+        score=note.get("score")
+        if type(score) is int and 0<=score<=100:
+            p["edit"].setdefault("window_score",p["score"])
+            # A later finalist never outscores an earlier one, whatever the model wrote.
+            p["score"]=min(score,ceiling)
+            ceiling=p["score"]
+        reason=note.get("reason")
+        if isinstance(reason,str) and clean(reason,160):
+            p["edit"]["final_reason"]=clean(reason,160)
 
 
 def head_to_head(pool):
@@ -202,9 +226,13 @@ def head_to_head(pool):
         data["owner_kept"]=taste.get("kept",[])[:4]
         data["owner_deleted"]=taste.get("deleted",[])[:4]
     try:
-        reply=story_arc.request(FINAL_TASK,data,FINAL)
+        reply=story_arc.request(FINAL_TASK,data,FINAL,predict=300+60*len(finalists))
         ranking=[n for n in reply["ranking"] if type(n) is int and 0<=n<len(finalists)]
         weak={n for n in reply.get("weak",[]) if type(n) is int and 0<=n<len(finalists)}
+        notes={}
+        for note in reply.get("reasons") or []:
+            if isinstance(note,dict) and type(note.get("id")) is int and 0<=note["id"]<len(finalists):
+                notes.setdefault(id(finalists[note["id"]]),note)
     except (OSError,ValueError,TypeError,KeyError,AttributeError) as exc:
         t.event("Final comparison skipped",level="warn",error=type(exc).__name__)
         return pool
@@ -215,7 +243,9 @@ def head_to_head(pool):
     ranked=[finalists[n] for n in order if n not in weak]
     for position,p in enumerate(ranked,1):
         p["edit"]["final_rank"]=position
-    t.event("Final comparison",finalists=len(finalists),dropped=len(weak))
+    calibrated(ranked,notes)
+    t.event("Final comparison",finalists=len(finalists),dropped=len(weak),
+            scores=[p["score"] for p in ranked],reasons=sum("final_reason" in p["edit"] for p in ranked))
     return ranked+pool[FINALISTS:]
 
 
@@ -481,6 +511,19 @@ def ollama_ready():
         return json.load(response).get("status")=="success"
 
 
+def second_look(plan,words,duration,source,request,admitted):
+    """One request per chosen Short: move its cut to the setup and payoff, fix misheard names."""
+    try:
+        context,titles,_=accents.episode_context(words,source,request)
+    except (OSError,ValueError,TypeError) as exc:
+        t.event("Episode names unavailable",level="warn",error=type(exc).__name__)
+        context,titles={},[]
+    names={w for w,kind in context.items() if kind in ("person","place")}
+    names.update(w for title in titles for w in accents.terms(title) if accents.distinctive(w))
+    rules=dict(resolution=resolution,pacing=pacing,admitted=admitted)
+    return short_review.review(plan,words,sentences(words),duration,SETTINGS,request,names,rules)
+
+
 def write_metadata(plan,words,source,request,admitted,model):
     if not plan:
         return plan
@@ -556,6 +599,7 @@ def rank(words,duration,kind=None,admitted=None,source=None,request=None,cues=No
                     except (OSError,ValueError,TypeError,KeyError,AttributeError,IndexError) as exc:
                         t.event("Skipping episode story pass",level="warn",error=type(exc).__name__)
                 plan=select(words,duration,arc=arc,admitted=admitted,final=head_to_head,cues=cues,stitch=stitch)
+                plan=second_look(plan,words,duration,source,request or {"kind":kind},admitted)
                 return write_metadata(plan,words,source,request or {"kind":kind},admitted,True)
             if mode=="ollama":
                 raise RuntimeError("Ranking model unavailable")

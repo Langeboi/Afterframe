@@ -61,6 +61,10 @@ def nvidia():
         return []
 
 
+# Available MB of system RAM needed before Automatic picks the 30B MoE model.
+LARGE_RAM = 22000
+
+
 def choose(threads, ram, free_gpu):
     """Use headroom rather than assigning the largest model that might fit."""
     cuda = free_gpu >= 2100 and ram >= 2304
@@ -68,7 +72,12 @@ def choose(threads, ram, free_gpu):
     # Turbo's word timings drifted out of sync on full episodes, so automatic stays on small.
     # Turbo and large-v3 remain available as explicit choices in System.
     whisper = "small" if cuda else cpu_model
-    if (free_gpu>=8000 and ram>=5600) or (not free_gpu and threads>=10 and ram>=12000):
+    # Qwen 3 30B MoE is the default where it fits. It needs about 19 GB in all: the layers that
+    # do not fit on the card run from system RAM (common.LARGE_MODELS). It activates only 3B
+    # parameters per word, so it is slower than 4B but still practical on a 6 GB card.
+    if ram>=LARGE_RAM and (free_gpu>=4400 or threads>=10):
+        llm = "qwen3:30b-a3b"
+    elif (free_gpu>=8000 and ram>=5600) or (not free_gpu and threads>=10 and ram>=12000):
         llm = "qwen3:8b"
     elif (free_gpu>=4400 and ram>=4000) or (threads>=5 and ram>=6700):
         llm = "qwen3:4b"
