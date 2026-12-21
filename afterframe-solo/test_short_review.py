@@ -200,5 +200,28 @@ class Download(unittest.TestCase):
         import io
         body=io.BytesIO(b'{"error":"no space left on device"}\n')
         with patch.object(worker.urllib.request,"urlopen",return_value=body):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(worker.OllamaError) as caught:
                 worker.pull("qwen3:30b-a3b")
+        self.assertEqual(caught.exception.detail,"no space left on device")
+
+
+class ModelErrors(unittest.TestCase):
+    def test_ollama_error_message_reaches_activity(self):
+        import io, urllib.error, common, telemetry
+        body=io.BytesIO(b'{"error":"model requires more system memory (19.2 GiB) than is available (8.1 GiB)"}')
+        failure=urllib.error.HTTPError("http://ollama/api/generate",500,"Server Error",{},body)
+        with patch.object(worker.urllib.request,"urlopen",side_effect=failure), patch.dict(worker.PROFILE,llm="qwen3:30b-a3b"):
+            with self.assertRaises(common.OllamaError) as caught:
+                worker.story_arc.request("task",{},{})
+        info=telemetry.describe(caught.exception)
+        self.assertIn("more system memory",info["detail"])
+        self.assertEqual(info["http"],500)
+
+    def test_missing_model_with_downloads_off_is_explained(self):
+        import io, json as j
+        events=[]
+        with patch.dict(worker.PROFILE,llm="qwen3:30b-a3b"), patch.dict(worker.SETTINGS,pull=False), \
+                patch.object(worker.urllib.request,"urlopen",return_value=io.BytesIO(j.dumps({"models":[]}).encode())), \
+                patch.object(worker.t,"event",side_effect=lambda *a,**k:events.append(a[0])):
+            self.assertFalse(worker.ollama_ready())
+        self.assertEqual(events,["Ranking model is not downloaded"])
