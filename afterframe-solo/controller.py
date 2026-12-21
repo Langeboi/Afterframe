@@ -155,7 +155,9 @@ def process(source, key, item=None, admitted=None):
 
 def apply_settings(key):
     settings=preferences.pipeline(STATE)
-    settings.pop("episodeOrder",None)  # Queue order does not invalidate verified clips.
+    # Queue order and storage housekeeping do not invalidate verified clips.
+    settings.pop("episodeOrder",None)
+    settings.pop("deleteUploaded",None)
     worker.SETTINGS.update(settings)
     for name in ("model","speech"):
         field="llm" if name=="model" else name
@@ -502,8 +504,65 @@ def purge_short(state,out,request):
     t.event("Local Short deleted",key,clip=n)
 
 
+def remove_uploaded(state,out):
+    """Queue the local copy of every Short confirmed on YouTube for removal.
+
+    Only the local video, preview and draft go. The YouTube upload, the upload receipt
+    and the episode manifest stay, so status counts and learned taste are unchanged.
+    The deletion marker has no title, so the scene picker never reads it as a dislike."""
+    ledger=state/"uploads"
+    if ledger.is_symlink() or not ledger.is_dir():
+        return 0
+    queued=0
+    manifests={}
+    for sent in ledger.glob("*.sent"):
+        match=re.fullmatch(r"([a-f0-9]{20})-([1-9]|10)\.sent",sent.name)
+        if not match or sent.is_symlink():
+            continue
+        key,n=match[1],int(match[2])
+        marker=media.deleted(state,key,n)
+        if marker.exists() or marker.is_symlink() or (ledger/f"{key}-{n}.pending").exists():
+            continue
+        try:
+            receipt=read(sent)
+            if not isinstance(receipt,dict) or receipt.get("destination")=="pulse":
+                continue
+            folder=out/key
+            manifest=folder/"episode.json"
+            if folder.is_symlink() or manifest.is_symlink() or not manifest.is_file():
+                continue
+            if key not in manifests:
+                manifests[key]=read(manifest)["clips"]
+            clips=manifests[key]
+            if n>len(clips):
+                continue
+            name=clips[n-1]["file"]
+            path=folder/name
+            # Only the file that was uploaded, and only while no other Short shares it.
+            if (name!=receipt.get("file") or path.parent!=folder or path.suffix!=".mp4" or path.is_symlink()
+                    or not path.is_file() or sum(c["file"]==name for c in clips)!=1):
+                continue
+            st=path.stat()
+        except (OSError,ValueError,KeyError,TypeError):
+            continue
+        write(marker,dict(file=name,version=[st.st_size,st.st_mtime_ns],uploaded=True))
+        write(state/f"purge-{key}-{n}.json",True)
+        queued+=1
+    if queued:
+        t.event("Uploaded Shorts queued for local removal",count=queued)
+    return queued
+
+
 def cleanup():
+    swept=0
     while True:
+        try:
+            if time.monotonic()-swept>=300:
+                swept=time.monotonic()
+                if preferences.pipeline(STATE).get("deleteUploaded"):
+                    remove_uploaded(STATE,OUT)
+        except Exception as exc:
+            t.failure("Could not remove uploaded Shorts",exc)
         try:
             for request in STATE.glob("purge-*.json"):
                 try:

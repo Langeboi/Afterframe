@@ -457,6 +457,41 @@ class Dashboard(TestCase):
         self.assertEqual(self.client.get("/video/"+self.key+"/2").content,b"second")
         self.assertEqual(self.client.get("/export/"+self.key+"/1").status_code,404)
 
+    def test_uploaded_shorts_lose_only_their_local_copy(self):
+        import controller,media
+        self.finished()
+        folder=d.OUT/self.key
+        data=d.read(folder/"episode.json")
+        for name in ("two.mp4","three.mp4","four.mp4"):
+            data["clips"].append(dict(data["clips"][0],file=name))
+            (folder/name).write_bytes(name.encode())
+        write(folder/"episode.json",data)
+        ledger=d.STATE/"uploads"
+        ledger.mkdir()
+        write(ledger/f"{self.key}-1.sent",dict(file="test.mp4",destination="media",automatic=False))
+        write(ledger/f"{self.key}-2.pending",dict(file="two.mp4",destination="media"))
+        write(ledger/f"{self.key}-3.sent",dict(file="other.mp4",destination="media"))  # Replaced since upload.
+        write(ledger/f"{'f'*20}-1.sent",dict(file="x.mp4",destination="pulse"))
+        d.TASTE["root"]=None
+        self.assertEqual(self.state()["settings"]["taste"]["counts"],dict(kept=2,deleted=0))
+        self.assertEqual(controller.remove_uploaded(d.STATE,d.OUT),1)
+        self.assertEqual(controller.remove_uploaded(d.STATE,d.OUT),0)
+        for request in d.STATE.glob("purge-*.json"):
+            controller.purge_short(d.STATE,d.OUT,request)
+        self.assertFalse((folder/"test.mp4").exists())
+        self.assertTrue(all((folder/n).exists() for n in ("two.mp4","three.mp4","four.mp4")))
+        self.assertTrue((ledger/f"{self.key}-1.sent").exists())
+        self.assertEqual([c["index"] for c in self.state()["jobs"][0]["clips"]],[2,3,4])
+        # An uploaded Short is still a kept Short, never a deleted one.
+        self.assertEqual(self.state()["settings"]["taste"]["counts"],dict(kept=2,deleted=0))
+
+    def test_processing_settings_accept_delete_uploaded(self):
+        options=d.prefs.options()
+        self.assertFalse(options["deleteUploaded"])
+        self.assertTrue(d.prefs.validate_pipeline(dict(options,deleteUploaded=True))["deleteUploaded"])
+        with self.assertRaises(d.prefs.Invalid):
+            d.prefs.validate_pipeline(dict(options,deleteUploaded="yes"))
+
     def test_bulk_delete_records_reason(self):
         import controller,media
         self.finished()

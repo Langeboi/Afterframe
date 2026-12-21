@@ -68,7 +68,10 @@ function pipelineFields(d){
  field('captions','Burn in timed captions',d.captions,'check')+
  number('captionLead','Show captions early (ms)',0,200)+
  '<small>Each phrase appears together. The default lead is 160 ms. Use a smaller value if captions appear too early. Exported SRT times stay tied to the audio.</small>'+
- '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>';
+ '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>'+
+ head('Storage')+'<div class="fields">'+
+ field('deleteUploaded','Delete local copies of Shorts after they upload to YouTube',d.deleteUploaded,'check')+
+ '<small>Checks every five minutes, including Shorts uploaded before you turn this on. Removes the local video, preview and draft once YouTube confirms the upload. Nothing is removed from YouTube, and Shorts waiting for a Studio check stay. Uploaded Shorts then leave the Shorts library.</small></div>';
 }
 function channelCard(destination,con,label){
  const ch=con.channel;
