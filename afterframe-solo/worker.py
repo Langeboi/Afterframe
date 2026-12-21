@@ -9,7 +9,7 @@ import sys
 import time
 import urllib.request
 
-from common import clean, read, write, without_thinking
+from common import clean, read, write, without_thinking, patience
 from resources import PROFILE
 import telemetry as t
 import story_arc
@@ -104,7 +104,7 @@ Infer a genre from the scene. When uncertain use Entertainment. Add up to four r
     req = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=600) as response:
+            with urllib.request.urlopen(req, timeout=patience(payload["model"],600)) as response:
                 return json.loads(json.load(response)["response"])["picks"]
         except (OSError, KeyError, ValueError) as exc:
             t.event("Model request failed", level="warn", attempt=attempt+1, **t.describe(exc))

@@ -6,7 +6,7 @@ import re
 import time
 import urllib.request
 
-from common import clean, without_thinking
+from common import clean, without_thinking, patience
 from pulse_video import ART
 from pulse_explain import ordered_steps, plan as explanation
 import pulse_models
@@ -26,6 +26,9 @@ def ollama(path,data=None,timeout=360):
     host=os.getenv("OLLAMA_URL","http://127.0.0.1:11434").rstrip("/")
     request=urllib.request.Request(host+"/api/"+path,
         data=json.dumps(data).encode() if data is not None else None,headers={"Content-Type":"application/json"})
+    # Generation with a model that spills into system RAM runs partly on the CPU.
+    if path in ("chat","generate"):
+        timeout=patience((data or {}).get("model"),timeout)
     with urllib.request.urlopen(request,timeout=timeout) as response:
         return json.load(response)
 

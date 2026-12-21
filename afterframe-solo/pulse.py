@@ -21,7 +21,8 @@ import resources
 import telemetry as log
 
 
-WRITERS=("auto","qwen2.5:3b","qwen2.5:7b","qwen3:4b","qwen3:8b")
+# The larger writers run partly from system RAM. Pulse writes once a day, so even 32B fits its budget.
+WRITERS=("auto","qwen2.5:3b","qwen2.5:7b","qwen3:4b","qwen3:8b","qwen3:14b","qwen3:30b-a3b","qwen3:32b")
 
 
 def automatic_writer(gpu_free):

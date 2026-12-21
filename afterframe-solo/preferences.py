@@ -10,7 +10,8 @@ DEFAULTS = {"privacy":"private", "audience":"", "category":"auto", "tags":"",
             "language":"", "license":"youtube", "notify":False, "footer":"#Shorts #Afterframe"}
 OPTIONS = {"privacy":("private","unlisted","public"), "category":CATEGORIES,
            "audience":("","kids","general"), "license":("youtube","creativeCommon")}
-MODELS = ("auto","qwen2.5:1.5b","qwen2.5:3b","qwen2.5:7b","qwen3:1.7b","qwen3:4b","qwen3:8b")
+# qwen3:14b and qwen3:30b-a3b exceed 6 GB of GPU memory and run partly from system RAM (common.LARGE_MODELS).
+MODELS = ("auto","qwen2.5:1.5b","qwen2.5:3b","qwen2.5:7b","qwen3:1.7b","qwen3:4b","qwen3:8b","qwen3:14b","qwen3:30b-a3b")
 SPEECH = ("auto","tiny","base","small","medium","turbo","large-v3")
 
 

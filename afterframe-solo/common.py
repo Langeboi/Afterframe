@@ -39,6 +39,18 @@ def clean(value, limit):
     return " ".join(value.translate(str.maketrans("", "", "<>{}\\")).split())[:limit].strip()
 
 
+# Models larger than the RTX 2060's 6 GB. Ollama keeps the layers that do not fit in system RAM
+# and runs them on the CPU, so they work but answer several times slower. The value is roughly the
+# RAM in GB the CPU part needs on a 6 GB card, with the default 6144-token context.
+LARGE_MODELS={"qwen3:14b":6,"qwen3:30b-a3b":16,"qwen3:32b":17}
+SLOW_FACTOR=6
+
+
+def patience(model, seconds):
+    """Request timeout for a model. Partly offloaded models get several times longer."""
+    return seconds*SLOW_FACTOR if str(model) in LARGE_MODELS else seconds
+
+
 def without_thinking(payload):
     """Qwen 3 reasons aloud by default. Ask Ollama for the direct JSON answer instead."""
     if str(payload.get("model","")).startswith("qwen3"):
