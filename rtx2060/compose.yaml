@@ -40,7 +40,7 @@ x-env: &env
   OLLAMA_URL: http://ollama:11434
   AUTO_PULL: "1"
   RANKING: auto
-  LLM_MODEL: qwen3:4b
+  LLM_MODEL: qwen3:30b-a3b
   MIN_SCORE: "65"
   CPU_ONLY: "0"
 

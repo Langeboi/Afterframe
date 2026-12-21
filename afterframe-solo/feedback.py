@@ -24,8 +24,10 @@ LOWER, RAISE = 5, 10
 def snapshot(clip, reason=None):
     """The facts worth learning from, stored with the deletion marker."""
     edit = clip.get("edit") or {}
+    # The minimum score filters window scores, before the final round rescales the finalists,
+    # so learn from the window score when one was kept.
     facts = dict(reason=reason if reason in REASONS else None, title=clean(str(clip.get("title", "")), 100),
-                 score=clip.get("score"), pace=clip.get("pace"), genre=clip.get("genre"),
+                 score=edit.get("window_score", clip.get("score")), pace=clip.get("pace"), genre=clip.get("genre"),
                  tone=edit.get("tone"), editor=edit.get("editor"), final_rank=edit.get("final_rank"),
                  seconds=round(clip["end"]-clip["start"], 1) if "end" in clip and "start" in clip else None)
     return {k: v for k, v in facts.items() if v is not None or k == "reason"}

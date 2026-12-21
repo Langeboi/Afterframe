@@ -129,3 +129,31 @@ class Metadata(unittest.TestCase):
             worker.write_metadata([clip],clip["words"],None,{},None,True)
         ask.assert_not_called()
         self.assertEqual(clip["title"],"Why is the kitchen empty?")
+
+
+class Headline(unittest.TestCase):
+    def test_writer_headline_and_hashtags_reach_screen_and_upload(self):
+        import focus
+        clip=scene()
+        draft=dict(DRAFT,headline="Nobody tested the new sauce",
+                   hashtags=["Carmy","new sauce","#viral","Grissom","OpeningNight"])
+        with patch.object(worker.story_arc,"request",return_value=draft) as ask:
+            worker.write_metadata([clip],clip["words"],None,{},None,True)
+        self.assertIn("headline",ask.call_args.args[2]["required"])
+        self.assertEqual(clip["hook"],"Nobody tested the new sauce")
+        self.assertEqual(focus.on_screen(clip),"Nobody tested the new sauce")
+        # Generic and unsupported names are dropped. Theme words are fine.
+        self.assertEqual(clip["hashtags"],["Carmy","NewSauce","OpeningNight"])
+        tags=meta.hashtags(clip,"The Bear S01E01","tv")
+        self.assertEqual(tags[:4],["#TheBear","#Carmy","#NewSauce","#OpeningNight"])
+        self.assertNotIn("#viral",meta.publication(clip,"The Bear S01E01")["description"])
+
+    def test_bad_headline_falls_back_to_title_on_screen(self):
+        import focus
+        for headline in ("Why did Carmy change the recipe?","Grissom has the key","Go",
+                         "A headline that is far too long to fit the screen", None):
+            clip=scene()
+            with patch.object(worker.story_arc,"request",return_value=dict(DRAFT,headline=headline,hashtags=[])):
+                worker.write_metadata([clip],clip["words"],None,{},None,True)
+            self.assertNotIn("hook",clip)
+            self.assertEqual(focus.on_screen(clip),clip["title"])

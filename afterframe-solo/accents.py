@@ -126,6 +126,19 @@ def distinctive(word):
 
 def enrich(plan,transcript,source,request):
     """Gather evidence once per episode. Persist only matching tokens in each edit plan."""
+    context,titles,tags=episode_context(transcript,source,request)
+    for clip in plan:
+        local=context.copy()
+        for text in titles+tags+clip.get("tags",[]):
+            for word in terms(text):
+                if distinctive(word):
+                    local.setdefault(word,"story")
+        present={token(w[2]) for w in clip["words"]}
+        clip["episodeAccents"]={w:local[w] for w in sorted(present.intersection(local))}
+
+
+def episode_context(transcript,source,request):
+    """Names and places learned from the episode's own dialogue and its NFO metadata."""
     words=[token(w[2]) for w in transcript]
     counts=Counter(words)
     context={}
@@ -151,14 +164,7 @@ def enrich(plan,transcript,source,request):
         mid=i and not transcript[i-1][2].endswith((".","?","!","…"))
         if text.istitle() and (addressed or (mid and counts[word]>=2 and words[i-1] not in ARTICLES)):
             context.setdefault(word,"place" if words[i-1] in LOCATION_PREPS else "person")
-    for clip in plan:
-        local=context.copy()
-        for text in titles+tags+clip.get("tags",[]):
-            for word in terms(text):
-                if distinctive(word):
-                    local.setdefault(word,"story")
-        present={token(w[2]) for w in clip["words"]}
-        clip["episodeAccents"]={w:local[w] for w in sorted(present.intersection(local))}
+    return context,titles,tags
 
 
 FIXED={tuple(term.split()):kind for kind,items in PHRASES.items() for term in items}

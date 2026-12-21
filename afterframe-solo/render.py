@@ -79,7 +79,7 @@ def overlay(clip, series, index):
     line("Tag",r"\an7\pos(80,242)\c&H91F7C2&\p1",
          "m 0 25 l 14 0 25 0 11 25 m 17 25 l 31 0 42 0 28 25 m 34 25 l 40 14 47 25")
     marks=accents.highlights(clip)
-    lines=headline(clip["title"])
+    lines=headline(focus.on_screen(clip))
     width=max(sum(.94 if c.isupper() else .65 for c in part) for part in lines)
     size=min(103,int(880/max(1,width)))
     for n,part in enumerate(lines):

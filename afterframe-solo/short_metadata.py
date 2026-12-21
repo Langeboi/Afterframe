@@ -17,12 +17,22 @@ Never exaggerate the stakes or imply events that the dialogue does not support.
 Write 2–3 connected sentences, about 40–65 words, explaining the setup, what changes and
 what is at stake. Use two different details when available. Avoid repeating the title.
 No invented facts, motives, speaker attributions, spoilers, calls to action, labels or hashtags.
+Write headline: the on-screen text shown over the clip, 2–6 words and at most 36 characters.
+It teases what the clip pays off without giving it away, and must differ from the title.
+Write hashtags: up to four YouTube hashtags without the # sign, each one word or CamelCase words
+with no spaces, for characters named in the dialogue, the concrete subject and the theme.
+Skip the show name, Shorts, viral, trending and other generic tags.
 Use only what the dialogue supports. Prefer fewer words to speculation."""
 
 HOOK = dict(type="string",maxLength=60)
-FIELDS = dict(type="object",required=["title","alternatives","description"],additionalProperties=False,
+FIELDS = dict(type="object",required=["title","alternatives","description","headline","hashtags"],additionalProperties=False,
               properties=dict(title=HOOK,alternatives=dict(type="array",items=HOOK,minItems=2,maxItems=2),
-                              description=dict(type="string",maxLength=600)))
+                              description=dict(type="string",maxLength=600),
+                              headline=dict(type="string",maxLength=36),
+                              hashtags=dict(type="array",maxItems=5,items=dict(type="string",maxLength=32))))
+HEADLINE_CHARS = 36
+EMPTY_TAGS = {"shorts","short","viral","trending","fyp","foryou","foryoupage","tvshorts","movieclips",
+              "afterframe","clip","clips","tv","movie","movies","scene","subscribe"}
 GENERIC = re.compile(r"(?i)\b(?:you won['’]t believe|what happens next|shocking moment|"
                      r"everything changes|watch until|in this (?:clip|short|scene)|big reveal|plot twist)\b")
 
@@ -187,6 +197,49 @@ def choose_hook(clip,lines,details,previous,draft,excerpt):
     return dialogue_hook(excerpt),False
 
 
+def on_screen(draft,title,dialogue):
+    """The model's short on-screen headline, when it is supported and different from the title."""
+    value=draft.get("headline") if isinstance(draft,dict) else None
+    if not isinstance(value,str):
+        return None
+    text=clean(value,80).strip(" \"“”")
+    if not 2<=len(text.split())<=6 or len(text)>HEADLINE_CHARS:
+        return None
+    if accents.terms(text)==accents.terms(title) or not supported(text,dialogue):
+        return None
+    return text
+
+
+def camel_parts(tag):
+    return re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+",tag)
+
+
+def written_tags(draft,dialogue,title):
+    """Hashtags the writer suggested, as CamelCase words the dialogue supports."""
+    values=draft.get("hashtags") if isinstance(draft,dict) else None
+    if not isinstance(values,list):
+        return []
+    result=[]
+    seen=set()
+    for value in values[:8]:
+        if len(result)==4:
+            break
+        if not isinstance(value,str):
+            continue
+        words=re.findall(r"[^\W_]+",value.lstrip("#"))
+        if len(words)>1:
+            tag="".join(w if w[:1].isupper() else w.capitalize() for w in words)
+        else:
+            tag=words[0] if words else ""
+        if not 2<=len(tag)<=30 or tag.isdigit() or tag.casefold() in EMPTY_TAGS or tag.casefold() in seen:
+            continue
+        if not supported(" ".join(camel_parts(tag) or [tag]),dialogue+" "+title):
+            continue
+        seen.add(tag.casefold())
+        result.append(tag)
+    return result
+
+
 def polish(clip,lines,details,previous,draft):
     dialogue=" ".join(lines)
     excerpt,description=fallback(lines,details,previous)
@@ -202,6 +255,16 @@ def polish(clip,lines,details,previous,draft):
                 description=body
                 used.append("description")
     clip.update(title=title,description=description)
+    headline=on_screen(draft,title,dialogue)
+    if headline:
+        clip["hook"]=headline
+        used.append("headline")
+    else:
+        clip.pop("hook",None)
+    tags=written_tags(draft,dialogue,title)
+    if tags:
+        clip["hashtags"]=tags
+        used.append("hashtags")
     previous.add(title.casefold())
     ranked=sorted(details,key=lambda d:(-mentions(title,[d]),-mentions(description,[d])))
     clip["topics"]=[d["term"] for d in ranked[:5]]
@@ -212,7 +275,8 @@ def hashtags(clip,series,kind):
     name=re.split(r"(?i)\bS\d+E\d+\b",series)[0]
     name=re.sub(r"\s*\((?:19|20)\d{2}\)\s*$","",name)
     genre=clip.get("genre")
-    items=[name,*clip.get("topics",[])[:4]]
+    # The writer's hashtags come first. Subtitle topics fill any remaining places.
+    items=[name,*clip.get("hashtags",[])[:4],*clip.get("topics",[])][:5]
     if genre and genre!="Entertainment":
         items.append(genre)
     items.append("MovieClips" if kind=="movie" else "TVShorts")

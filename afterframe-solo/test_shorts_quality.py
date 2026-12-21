@@ -19,9 +19,12 @@ def finalist(n, score=80):
 
 
 class Ranking(unittest.TestCase):
-    def test_six_gb_card_picks_qwen3_4b(self):
-        self.assertEqual(resources.choose(24, 26000, 5400)["llm"], "qwen3:4b")
-        self.assertEqual(resources.choose(24, 26000, 9000)["llm"], "qwen3:8b")
+    def test_six_gb_card_picks_qwen3_30b_with_enough_ram(self):
+        self.assertEqual(resources.choose(24, 26000, 5400)["llm"], "qwen3:30b-a3b")
+        self.assertEqual(resources.choose(24, 26000, 9000)["llm"], "qwen3:30b-a3b")
+        self.assertEqual(resources.choose(24, 16000, 5400)["llm"], "qwen3:4b")
+        self.assertEqual(resources.choose(24, 16000, 9000)["llm"], "qwen3:8b")
+        self.assertEqual(resources.choose(4, 26000, 0)["llm"], "qwen3:1.7b")
         self.assertEqual(resources.choose(2, 4000, 0)["llm"], "qwen3:1.7b")
 
     def test_shortlist_keeps_strong_openings_and_spread(self):
