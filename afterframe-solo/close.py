@@ -27,8 +27,37 @@ class Face:
     profile: bool = False
 
 
-def detect(detector, frame, gray, previous, speaking):
-    """Compare small, face-relative patches to discount movement of the whole head."""
+PROFILE_MODEL = "haarcascade_profileface.xml"
+
+
+def side_faces(profiles, gray):
+    """Faces seen from the side, which YuNet often misses: people facing each other
+    across a table or a car. OpenCV's profile cascade finds faces turned one way, so
+    it also runs on the mirrored picture. These carry no landmarks or mouth motion."""
+    height, width = gray.shape
+    found = []
+    for mirrored in (False, True):
+        image = gray[:, ::-1] if mirrored else gray
+        boxes = profiles.detectMultiScale(image, 1.15, 6, minSize=(2*MIN_FACE, 2*MIN_FACE))
+        for x, y, w, h in ([] if boxes is None else boxes):
+            if mirrored:
+                x = width-x-w
+            box = (x, y, w, h)
+            # One person found both ways counts once.
+            if not any(abs(x-o[0]) < .5*w and abs(y-o[1]) < .5*h for o in found):
+                found.append(box)
+    import cv2
+    faces = []
+    for x, y, w, h in found:
+        area = gray[y:y+h, x:x+w]
+        faces.append(Face((x+w/2)/width, w/width, float(cv2.Laplacian(area, cv2.CV_32F).var()),
+                          profile=True))
+    return faces
+
+
+def detect(detector, frame, gray, previous, speaking, profiles=None):
+    """Compare small, face-relative patches to discount movement of the whole head.
+    When YuNet finds nobody, look for side-on faces (see side_faces)."""
     import cv2
     height, width = gray.shape
     rows = detector.detect(frame)[1]
@@ -55,6 +84,8 @@ def detect(detector, frame, gray, previous, speaking):
                     motion = max(0., float(cv2.absdiff(lips, old_lips).mean()
                                            - cv2.absdiff(nose, old_nose).mean()))
         faces.append(Face(cx, size, sharp, motion, abs(row[6]-row[4]) < .32*w))
+    if not faces and profiles is not None:
+        faces = side_faces(profiles, gray)
     if faces:
         # Ignore tiny extras and severely defocused foreground/background faces.
         largest = max(f.width for f in faces)
@@ -123,6 +154,21 @@ def cover(faces, ratio, sizes=SIZES["large"]):
     return height, round(max(half, min(1-half, best)), 4)
 
 
+def lean(faces, ratio, sizes=SIZES["large"]):
+    """The widest crop nearest the middle of the picture that still holds every face."""
+    height = sizes[2]
+    width = 1080/height/ratio
+    if width >= 1:
+        return height, .5
+    half = width/2
+    left = min(f.x - f.width*EDGE for f in faces)
+    right = max(f.x + f.width*EDGE for f in faces)
+    if right-left > width:
+        return cover(faces, ratio, sizes)
+    x = max(right-half, min(left+half, .5))
+    return height, round(max(half, min(1-half, x)), 4)
+
+
 def framing(groups, ratio, sizes=SIZES["large"]):
     visible = [g for g in groups if g]
     if not visible:
@@ -133,10 +179,11 @@ def framing(groups, ratio, sizes=SIZES["large"]):
     if len(visible) < max(2, ceil(len(groups)*.3)):
         return None
     faces = [f for group in visible for f in group]
-    # A small off-centre profile often looks at something across the frame.
+    # A small off-centre profile often looks at something across the frame, so show
+    # the widest crop, as far toward the middle as still keeps the face whole.
     if all(len(g)==1 for g in visible) and sum(
             f.profile and f.width < .2 and abs(f.x-.5) > .16 for f in faces) > len(faces)*.65:
-        return None
+        return lean(faces, ratio, sizes)
     together = fit(faces, ratio, sizes)
     if together and together[0] >= sizes[1]:
         return together
@@ -374,6 +421,9 @@ def analyze(source, clip, ratio):
     sizes = levels(clip)
     width, height = ANALYSIS_WIDTH, max(64, round(ANALYSIS_WIDTH/2/ratio)*2)
     detector = cv2.FaceDetectorYN.create(str(MODEL), "", (width, height), .78)
+    profiles = cv2.CascadeClassifier(cv2.data.haarcascades+PROFILE_MODEL)
+    if profiles.empty():
+        profiles = None
     cmd = ["ffmpeg", "-v", "error", "-nostdin", "-threads", "2", "-ss", str(clip["start"]),
            "-i", str(source), "-t", str(clip["end"]-clip["start"]), "-map", "0:V:0", "-an",
            "-vf", f"fps={FPS},scale={width}:{height}:flags=fast_bilinear,format=bgr24",
@@ -400,7 +450,7 @@ def analyze(source, clip, ratio):
                 if not samples or n-samples[-1][0] >= STEP:
                     t = clip["start"]+n/FPS
                     speaking = any(a <= t <= b for a,b,_ in clip.get("words", ()))
-                    faces, previous = detect(detector, frame, gray, previous, speaking)
+                    faces, previous = detect(detector, frame, gray, previous, speaking, profiles)
                     samples.append((n, faces))
                 n += 1
             if proc.wait() or not samples:
@@ -425,9 +475,11 @@ def analyze(source, clip, ratio):
                          zoom_to(part, a, b, x, height, ratio, sizes))
                 continue
             choice = framing([g for _,g in part], ratio, sizes)
-            if choice and not any(g for _,g in part):
-                # A shot without faces (an insert or a wide action shot) uses a centred close-up.
-                tight.append((start/FPS, stop/FPS, choice[1], sizes[1]))
+            if not choice or not any(g for _,g in part):
+                # Nobody found, or too rarely to trust: people may still be there (side-on,
+                # far away or turned from the camera), so show the widest centred crop and
+                # never punch in to the middle, which can be just the table between them.
+                keep(tight, medium, start/FPS, stop/FPS, .5, sizes[2], sizes, sizes[2])
             elif choice:
                 height, x = choice
                 x = track(part, start, stop, x, height, ratio)
