@@ -13,13 +13,52 @@ import render
 
 class Close(unittest.TestCase):
     def test_group_sizes_and_movement(self):
-        for x, y, expected in ((.42,.58,1200),(.3,.7,720),(.1,.9,None)):
+        for x, y, expected in ((.42,.58,1200),(.3,.7,720)):
             both = [Face(x,.1,80), Face(y,.1,110)]
             result = close.framing([both]*5, 2.4)
-            self.assertEqual(result, (expected,.5) if expected else None)
-        self.assertIsNone(close.framing([[], [], [Face(.1,.1,90)]], 2))
+            self.assertEqual(result, (expected,.5))
+        # Too far apart for any crop: the widest crop holds one of them whole, not neither.
+        self.assertEqual(close.framing([[Face(.1,.1,80), Face(.9,.1,110)]]*5, 2.4), (720,.3125))
+        self.assertIsNone(close.framing([[], [], [], [Face(.1,.1,90)]], 2))
         self.assertIsNone(close.framing([[Face(.24,.14,90,profile=True)]]*5, 2.4))
         self.assertEqual(close.framing([[]]*5, 2.4), (720,.5))
+
+    def test_wide_group_keeps_the_most_faces(self):
+        sizes = close.levels({})
+        group = [Face(x, .06, 100) for x in (.1, .35, .6, .9)]
+        height, x = close.framing([group]*8, 16/9, sizes)
+        self.assertEqual(height, 760)  # The widest crop.
+        half = 1080/height/(16/9)/2
+        inside = [f for f in group if f.x-f.width/2 >= x-half and f.x+f.width/2 <= x+half]
+        self.assertEqual(len(inside), 3)  # Three of four whole faces, none cut in half.
+        self.assertTrue(all(abs(f.x-x) > half+f.width/2 for f in group if f not in inside))
+        # A tie keeps the person who is talking.
+        pair = [Face(.15, .06, 100), Face(.85, .06, 100, 12)]
+        height, x = close.cover(pair, 2.39, sizes)
+        self.assertGreater(x, .5)
+        # Faces found in only a third of a wide shot's samples still frame it.
+        sparse = [[Face(.2, .05, 100), Face(.8, .05, 100)]]*3 + [[]]*6
+        self.assertEqual(close.framing(sparse, 16/9, sizes), (760, .5))
+
+    def test_zoom_never_cuts_a_group(self):
+        sizes = close.levels({})
+        samples = lambda xs: [(n, [Face(x, .06, 100) for x in xs]) for n in range(0, 90, 6)]
+        # Two people who need the usual size zoom out, not in to the tight size.
+        self.assertEqual(close.zoom_to(samples((.22, .78)), 0, 3, .5, 960, 16/9, sizes), 760)
+        # A group that needs the widest crop stays at it.
+        self.assertEqual(close.zoom_to(samples((.15, .5, .85)), 0, 3, .5, 760, 16/9, sizes), 760)
+        # A single face keeps the usual swap.
+        self.assertEqual(close.zoom_to(samples((.5,)), 0, 3, .5, 1140, 16/9, sizes), 960)
+        self.assertEqual(close.zoom_to(samples((.5,)), 0, 3, .5, 960, 16/9, sizes), 1140)
+        self.assertEqual(close.zoom_to([], 0, 3, .5, 760, 16/9, sizes), 960)
+        # The rhythm honours it: the group is never shown tighter than it needs.
+        clip = dict(start=0, end=30, edit=dict(turn=8, payoff=20),
+                    words=[[i*.5, i*.5+.4, "word."] for i in range(60)])
+        tight, medium, _ = focus.rhythm(clip, 16/9, [], [(0, 30, .5, 760, 760)], cuts=[(120, 135)])
+        self.assertEqual({v[3] for v in tight+medium}, {760})
+        self.assertEqual({focus.settled(v[2]) for v in tight+medium}, {.5})  # No sideways nudge.
+        tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 30, .5, 960, 760)], [])
+        self.assertEqual({v[3] for v in tight+medium}, {960, 760})
 
     def test_track_keeps_a_moving_face_centred(self):
         # A face walks from 0.35 to 0.6 across three seconds, sampled five times a second.

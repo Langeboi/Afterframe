@@ -133,6 +133,13 @@ def height(span, default):
     return span[3] if len(span) > 3 else default
 
 
+def zoom(span, default, wider, usual):
+    """The size the rhythm may cut to in a span. Close adds it as a fifth value when it
+    knows where the faces are (close.zoom_to), so a group is never punched in past its
+    outer faces. Older spans use the fixed swap in views()."""
+    return span[4] if len(span) > 4 else wider.get(height(span, default), usual)
+
+
 ZOOMS = 2     # Fewest changes of picture size the rhythm adds per Short.
 MAX_ZOOMS = 5
 ZOOM_EVERY = 12  # Seconds of Short per change of picture size.
@@ -162,8 +169,8 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
     # Removed pauses are on the output frame grid, measured from the original start.
     jumps=sorted(b/30 for a,b in cuts)
     wider,usual=views(clip)
-    spans=sorted([(c[0],c[1],c[2],height(c,1200),wider.get(height(c,1200),usual)) for c in tight]
-                 +[(c[0],c[1],c[2],height(c,720),wider.get(height(c,720),usual)) for c in medium])
+    spans=sorted([(c[0],c[1],c[2],height(c,1200),zoom(c,1200,wider,usual)) for c in tight]
+                 +[(c[0],c[1],c[2],height(c,720),zoom(c,720,wider,usual)) for c in medium])
     segments=[]
     cursor=0
     for a,b,x,h,other in spans+[(length,length,.5,0,0)]:
@@ -232,9 +239,10 @@ def rhythm(clip,ratio,tight,medium,cuts=()):
                 view=other if view==h else h
                 x=settled(x)  # A move happens once, at the start of the span.
                 changes+=1
-            elif forced and not hasattr(settled(x),"keys"):
+            elif forced and not hasattr(settled(x),"keys") and other!=h:
                 # A removed pause is hidden by a small sideways reframe at the same size.
-                # A face track keeps the face centred instead, so it is a plain jump cut.
+                # A face track keeps the face centred instead, so it is a plain jump cut,
+                # and so does a group with no room to spare (its zoom keeps its own size).
                 result.append((a,boundary,x,view))
                 x=settled(x)
                 x=x+NUDGE if x<.5 else x-NUDGE
