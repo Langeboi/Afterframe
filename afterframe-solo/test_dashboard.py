@@ -504,6 +504,37 @@ class Dashboard(TestCase):
         with self.assertRaises(d.prefs.Invalid):
             d.prefs.validate_pipeline(dict(options,deleteUploaded="yes"))
 
+    def test_selected_shorts_download_as_one_zip(self):
+        import io,zipfile
+        self.finished()
+        folder=d.OUT/self.key
+        data=d.read(folder/"episode.json")
+        data["source"]="Show.S01E02.mkv"
+        data["clips"].append(dict(data["clips"][0],file="two.mp4",title="Second | Show"))
+        data["clips"].append(dict(data["clips"][0],file="three.mp4",title='Bad/name: "x"'))
+        write(folder/"episode.json",data)
+        (folder/"two.mp4").write_bytes(b"second"*1000)
+        (folder/"three.mp4").write_bytes(b"third")
+        endpoint="/api/settings/download-shorts"
+        self.assertEqual(self.post(endpoint,json=dict(shorts=[])).status_code,400)
+        self.assertEqual(self.post(endpoint,json=dict(shorts=["../x/1"])).status_code,400)
+        self.assertEqual(self.post(endpoint,json=dict(shorts=[self.key+"/9"])).status_code,400)
+        shorts=[self.key+"/1",self.key+"/2",self.key+"/3",self.key+"/9",self.key+"/2"]
+        # Downloads need no upload lock, so they work while a transfer runs.
+        with d.youtube.LOCK:
+            prepared=self.post(endpoint,json=dict(shorts=shorts))
+        self.assertEqual(prepared.status_code,200,prepared.text)
+        self.assertEqual((prepared.json()["count"],prepared.json()["skipped"]),(3,1))
+        response=self.client.get(prepared.json()["url"])
+        self.assertEqual(response.status_code,200)
+        self.assertIn("attachment",response.headers["content-disposition"])
+        archive=zipfile.ZipFile(io.BytesIO(response.content))
+        self.assertIsNone(archive.testzip())
+        names=archive.namelist()
+        self.assertEqual(names,["Show S01E02 - 1 One clip.mp4","Show S01E02 - 2 Second.mp4","Show S01E02 - 3 Bad name x.mp4"])
+        self.assertEqual(archive.read(names[1]),b"second"*1000)
+        self.assertEqual(self.client.get("/download/unknown").status_code,404)
+
     def test_bulk_delete_records_reason(self):
         import controller,media
         self.finished()

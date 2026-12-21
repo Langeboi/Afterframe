@@ -460,6 +460,20 @@ function deleteShorts(targets,done){
    draw();
  }
 }
+// Download the selected Shorts as one zip. The server streams it, so the browser
+// saves it straight to disk however many Shorts are selected.
+async function downloadShorts(targets,button){
+ if(!targets.length)return;
+ if(button)button.disabled=true;
+ try{
+   const r=await post('settings/download-shorts',{shorts:targets});
+   const a=document.createElement('a');
+   a.href=r.url;a.download='';
+   document.body.appendChild(a);a.click();a.remove();
+   if(r.skipped)dialog('Downloading '+r.count+' Shorts','<p>'+r.skipped+' of the selected Shorts are no longer on the server, so the zip leaves them out.</p><div class="line"><button data-close="1">OK</button></div>');
+ }catch(err){dialog('Could not download the Shorts','<p class="bad">'+esc(err.message)+'</p><div class="line"><button data-close="1">OK</button></div>')}
+ finally{if(button)button.disabled=false}
+}
 function queueShorts(targets,add){
  if(!targets.length)return;
  const ap=state.settings.autopilot||{};
