@@ -290,7 +290,8 @@ def select(words, duration, judge=None, arc=None, admitted=None, final=None, cue
                 ranked=[j for _,j in sorted(ends,key=lambda e:-e[0])]
                 # Always offer the longest complete payoff too, so a fuller cut can win.
                 longest=max(ranked,default=None)
-                kept=ranked[:3] if longest in ranked[:3] else ranked[:2]+[longest]
+                # An opening may have only payoffs past the normal limit, leaving no ranked end.
+                kept=ranked[:3] if longest is None or longest in ranked[:3] else ranked[:2]+[longest]
                 choices.extend((i,j) for j in kept)
                 choices.extend((i,j) for _,j in sorted(extra,key=lambda e:-e[0])[:2])
         if not choices:

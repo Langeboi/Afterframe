@@ -102,6 +102,24 @@ class Ranking(unittest.TestCase):
         self.assertTrue(seen["hints"] and all(h == ["reaction"] for h in seen["hints"]))
         self.assertEqual(plan[0]["edit"]["audio"], ["reaction"])
 
+    def test_opening_with_only_long_payoffs_does_not_crash(self):
+        # Every payoff of the opening runs past the normal limit, so it has no ranked end.
+        words = [[k * 5.0, k * 5.0 + 1, "Why?"] for k in range(13)] + [[65.0, 66.0, "Because."]]
+        seen = {}
+
+        class Fake:
+            def hints(self, start, payoff_start, payoff_end):
+                return []
+
+        def ask(rows, choices, extended=(), hints=None, seconds=None):
+            seen["choices"] = choices
+            return []
+
+        with patch.object(worker, "ask", ask), self.assertRaises(worker.NoClips):
+            worker.select(words, 80, cues=Fake())
+        self.assertTrue(seen["choices"])
+        self.assertTrue(all(j is not None for _, j in seen["choices"]))
+
     def test_prompt_lists_only_hinted_ids(self):
         captured = {}
 
