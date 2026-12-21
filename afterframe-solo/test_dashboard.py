@@ -296,6 +296,18 @@ class Dashboard(TestCase):
         stopped=lookup({})
         self.assertEqual(stopped["percent"],68)
         self.assertEqual(stopped["stopped"],"Rendering")
+        # Work the controller is doing now wins over an older failure marker.
+        running=lookup({"controller":dict(active,stage="Ranking scenes",percent=33)})
+        self.assertTrue(running["active"])
+        self.assertEqual((running["stage"],running["percent"]),("Ranking scenes",33))
+        self.assertNotIn("reason",running)
+
+    def test_title_being_processed_is_always_listed(self):
+        now=time.time()
+        write(d.STATE/"controller.pulse",dict(ts=now,since=now,stage="Ranking scenes",job=self.key,percent=33))
+        jobs=[j for j in self.state()["jobs"] if j.get("active")]
+        self.assertEqual([j["key"] for j in jobs],[self.key])
+        self.assertEqual(jobs[0]["percent"],33)
 
     def test_series_restart(self):
         import media

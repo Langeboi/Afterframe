@@ -179,7 +179,13 @@ def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds
                         count=len(saved.get("clips",[]))
                         item.update(percent=50+int(48*count/saved["total"]),saved=count,total=saved["total"])
                 break
-    if item["stage"] not in ("Waiting","Complete","Archived","Source missing"):
+    if active and not item.get("active"):
+        # The controller is working on this title now. That wins over an older failure
+        # marker or a finished manifest, so Now processing never says it is waiting.
+        item.update(stage=active["stage"], ts=active["since"], active=True)
+        item.update({k:active[k] for k in PROGRESS_FIELDS if k in active})
+        item.pop("reason",None)
+    if item.get("active") or item["stage"] not in ("Waiting","Complete","Archived","Source missing"):
         runtime=load(job/"runtime.json",{})
         elapsed=runtime.get("seconds",0)
         if active and item.get("active"):
@@ -197,6 +203,8 @@ def snapshot(request):
     history=media.revisions(STATE)
     holds=autopilot.redo_holds(history)
     active={h.get("job") for h in nodes.values() if h.get("online")}
+    # Always list the title being processed, even before its state file or catalog entry exists.
+    keys.update({k:None for k in active if isinstance(k,str) and KEY.fullmatch(k) and k not in keys})
     entries=media.jobs(catalog["items"],history)
     keys.update({key:Path(row["relative"]).name for key,row in entries.items() if KEY.fullmatch(key)})
     config=autopilot.configuration(STATE)
@@ -230,7 +238,7 @@ def snapshot(request):
             item["series"]=dict(show,skipped=show["id"] in rules["series"])
         if info and item["stage"] not in ("Complete","Archived"):
             item["skipped"]=media.skipped(k,info,rules)
-            if item["skipped"]:
+            if item["skipped"] and not item.get("active"):
                 removed.append(item)
                 continue
             if k in ranks and item["stage"] not in ("Failed","Source missing"):
