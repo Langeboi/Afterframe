@@ -3,6 +3,8 @@ import math
 import os
 from pathlib import Path
 import tempfile
+import urllib.error
+import urllib.request
 
 EXCHANGE = Path(os.getenv("EXCHANGE", "/exchange"))
 
@@ -62,3 +64,29 @@ def number(value):
     if type(value) not in (int, float) or not math.isfinite(value):
         raise ValueError("Invalid timestamp")
     return float(value)
+
+
+class OllamaError(OSError):
+    """Ollama answered with an error, such as a model that needs more memory than is free."""
+    def __init__(self, status, detail):
+        super().__init__(detail)
+        self.code=status
+        self.detail=detail
+
+
+def generate(req, timeout):
+    """POST to Ollama and return the reply's text. Keep Ollama's own error message on failure."""
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            return json.load(response)["response"]
+    except urllib.error.HTTPError as exc:
+        raise ollama_error(exc) from None
+
+
+def ollama_error(exc):
+    """Turn Ollama's HTTP error reply into an OllamaError that keeps its message."""
+    try:
+        detail=json.loads(exc.read().decode("utf-8","replace")).get("error","")
+    except (OSError,ValueError,AttributeError):
+        detail=""
+    return OllamaError(exc.code, clean(str(detail),300) if detail else f"HTTP {exc.code}")

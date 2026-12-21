@@ -7,9 +7,10 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
-from common import clean, read, write, without_thinking, patience
+from common import clean, read, write, without_thinking, patience, generate, ollama_error, OllamaError
 from resources import PROFILE
 import telemetry as t
 import story_arc
@@ -105,8 +106,7 @@ Infer a genre from the scene. When uncertain use Entertainment. Add up to four r
     req = urllib.request.Request(url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=patience(payload["model"],600)) as response:
-                return json.loads(json.load(response)["response"])["picks"]
+            return json.loads(generate(req, patience(payload["model"],600)))["picks"]
         except (OSError, KeyError, ValueError) as exc:
             t.event("Model request failed", level="warn", attempt=attempt+1, **t.describe(exc))
             if attempt == 2:
@@ -505,6 +505,8 @@ def ollama_ready():
         if any(m["name"]==model for m in json.load(r)["models"]):
             return True
     if not SETTINGS.get("pull",os.getenv("AUTO_PULL","1")=="1"):
+        t.event("Ranking model is not downloaded",level="warn",model=model,
+                fix="Turn on System → Download missing local models, or run ollama pull "+model)
         return False
     t.event("Downloading local ranking model",model=model)
     return pull(model)
@@ -516,13 +518,17 @@ def pull(model):
     payload=json.dumps({"model":model,"stream":True}).encode()
     shown=-1
     status=""
-    with urllib.request.urlopen(HOST+"/api/pull",payload,timeout=600) as response:
+    try:
+        response=urllib.request.urlopen(HOST+"/api/pull",payload,timeout=600)
+    except urllib.error.HTTPError as exc:
+        raise ollama_error(exc) from None
+    with response:
         for line in response:
             if not line.strip():
                 continue
             update=json.loads(line)
             if update.get("error"):
-                raise RuntimeError(clean(str(update["error"]),200))
+                raise OllamaError(0,clean(str(update["error"]),300))
             status=update.get("status","")
             total,done=update.get("total"),update.get("completed")
             if type(total) is int and type(done) is int and total>0:
@@ -638,7 +644,7 @@ def rank(words,duration,kind=None,admitted=None,source=None,request=None,cues=No
         except (OSError,RuntimeError,KeyError,json.JSONDecodeError) as exc:
             if mode=="ollama":
                 raise
-            t.event("Ollama unavailable",level="warn",**t.describe(exc))
+            t.event("Ollama unavailable",level="warn",model=PROFILE.get("llm"),**t.describe(exc))
         finally:
             if loaded:
                 try:

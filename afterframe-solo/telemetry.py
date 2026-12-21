@@ -11,7 +11,7 @@ import threading
 import time
 import traceback
 
-from common import OutputCheckError, write
+from common import OllamaError, OutputCheckError, write
 
 STATE = Path(os.getenv("STATE", "/state"))
 log = logging.getLogger("afterframe")
@@ -33,7 +33,9 @@ def describe(exc):
     status = getattr(getattr(exc, "resp", None), "status", None) or getattr(exc, "code", None)
     if isinstance(status, int):
         info["http"] = status
-    if isinstance(exc, OutputCheckError):
+    if isinstance(exc, OllamaError):
+        info["detail"] = exc.detail
+    elif isinstance(exc, OutputCheckError):
         info.update(detail=str(exc),expected_s=exc.expected_s,video_s=exc.video_s,audio_s=exc.audio_s)
     elif isinstance(exc, subprocess.CalledProcessError):
         info["exit"] = exc.returncode
