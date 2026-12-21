@@ -20,7 +20,8 @@ class Close(unittest.TestCase):
         # Too far apart for any crop: the widest crop holds one of them whole, not neither.
         self.assertEqual(close.framing([[Face(.1,.1,80), Face(.9,.1,110)]]*5, 2.4), (720,.3125))
         self.assertIsNone(close.framing([[], [], [], [Face(.1,.1,90)]], 2))
-        self.assertIsNone(close.framing([[Face(.24,.14,90,profile=True)]]*5, 2.4))
+        # A side-on face near the edge stays whole in the widest crop, leaning to the middle.
+        self.assertEqual(close.framing([[Face(.24,.14,90,profile=True)]]*5, 2.4), (720,.4825))
         self.assertEqual(close.framing([[]]*5, 2.4), (720,.5))
 
     def test_wide_group_keeps_the_most_faces(self):
@@ -39,6 +40,28 @@ class Close(unittest.TestCase):
         # Faces found in only a third of a wide shot's samples still frame it.
         sparse = [[Face(.2, .05, 100), Face(.8, .05, 100)]]*3 + [[]]*6
         self.assertEqual(close.framing(sparse, 16/9, sizes), (760, .5))
+
+    def test_side_on_faces_are_found(self):
+        import numpy as np
+        class NoFaces:
+            def detect(self, frame):
+                return 1, None
+        class Profiles:
+            # The cascade sees one face each way: left in the picture, and right in the mirror.
+            def detectMultiScale(self, image, *args, **kwargs):
+                return [(100, 120, 40, 40)]
+        gray = np.random.default_rng(1).integers(0, 255, (432, 768), dtype=np.uint8)
+        frame = np.dstack([gray]*3)
+        faces, _ = close.detect(NoFaces(), frame, gray, [], False, Profiles())
+        self.assertEqual([round(f.x, 3) for f in faces], [.156, .844])
+        self.assertTrue(all(f.profile for f in faces))
+        self.assertEqual(close.detect(NoFaces(), frame, gray, [], False)[0], [])
+        # Two diners facing each other across a table: both kept, never the empty middle.
+        sizes = close.levels({})
+        diners = [[Face(.3, .07, 100, profile=True), Face(.7, .07, 100, profile=True)]]*6
+        height, x = close.framing(diners, 16/9, sizes)
+        half = 1080/height/(16/9)/2
+        self.assertTrue(all(abs(f.x-x)+f.width/2 <= half for f in diners[0]))
 
     def test_zoom_never_cuts_a_group(self):
         sizes = close.levels({})
@@ -116,7 +139,8 @@ class Close(unittest.TestCase):
                             "-f","lavfi","-i","sine=duration=2","-c:v","libx264","-c:a","aac",str(src)],
                            check=True)
             clip=dict(start=0,end=2,words=[],title="Cut",fade="off")
-            self.assertEqual(close.analyze(src,clip,2), ([(0,2,.5,960)],[]))  # No faces: a centred crop at the usual size.
+            # No faces: the widest centred crop, which no zoom punches in on.
+            self.assertEqual(close.analyze(src,clip,2), ([],[(0,2,.5,760,760)]))
             with patch.dict(os.environ, EDIT_STYLE="close"), patch("close.plan",
                     return_value=([(0,17/30,.25)],[(17/30,39/30,.625)])):
                 render.render(src,out,clip,"Test",1)
