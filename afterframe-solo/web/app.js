@@ -129,17 +129,44 @@ function pickBar(){
    ([...picking].some(queuedId)?'<button data-pick-unqueue="1">Remove from queue</button>':'')+
    '<button class="danger" data-pick-delete="1" '+(n?'':'disabled')+'>'+icon('trash',16)+'Delete '+(n||'')+'</button><button data-pick-mode="1">Done</button></div>';
 }
+// Season and episode as a sortable pair, so a series reads in watching order.
+function episodeOrder(j){
+ const m=/S(\d+)E(\d+)/i.exec(j.source||'');
+ return m?[Number(m[1]),Number(m[2])]:[Infinity,Infinity];
+}
+function bySeries(list){
+ const groups=new Map();
+ for(const {j,items} of list){
+    const id=j.series?'s:'+j.series.id:'j:'+j.key;
+    if(!groups.has(id))groups.set(id,{label:j.series?j.series.label:nameOf(j),episodes:[]});
+    if(items.length)groups.get(id).episodes.push({j,items});
+ }
+ return [...groups.values()].filter(g=>g.episodes.length).map(g=>{
+    g.episodes.sort((a,b)=>{
+      const [x,y]=[episodeOrder(a.j),episodeOrder(b.j)];
+      return x[0]-y[0]||x[1]-y[1]||(a.j.source||'').localeCompare(b.j.source||'')||(a.j.ts||0)-(b.j.ts||0);
+    });
+    return g;
+ }).sort((a,b)=>a.label.localeCompare(b.label,undefined,{sensitivity:'base',numeric:true}));
+}
+function shortsSection(label,sub,noun,pairs){
+ const ids=pairs.filter(({c})=>deletable(c)).map(({j,c})=>j.key+'/'+c.index);
+ const all=picking&&ids.length&&ids.every(id=>picking.has(id));
+ const extra='<small>'+sub+'</small>'+
+   (picking&&ids.length?'<button class="link" data-pick-group="'+ids.join(' ')+'">'+(all?'Unselect':'Select')+' '+noun+'</button>':'');
+ return pairs.length?'<section>'+head(label,extra)+'<div class="cards">'+pairs.map(card).join('')+'</div></section>':'';
+}
 function library(){
- const best=$('order').value==='score';
+ const order=$('order').value,best=order==='score';
  const list=shown().map(({j,items})=>({j,items:best?[...items].sort(byScore):items}));
  if(best)list.sort((a,b)=>byScore(a.items[0]||{},b.items[0]||{}));
- const groups=list.map(({j,items})=>{
-    const ids=items.filter(deletable).map(c=>j.key+'/'+c.index);
-    const all=picking&&ids.length&&ids.every(id=>picking.has(id));
-    const extra='<small>'+esc(versionName(j))+' · '+items.length+' Shorts</small>'+
-      (picking&&ids.length?'<button class="link" data-pick-group="'+ids.join(' ')+'">'+(all?'Unselect':'Select')+' episode</button>':'');
-    return items.length?'<section>'+head(nameOf(j),extra)+'<div class="cards">'+items.map(c=>card({j,c})).join('')+'</div></section>':'';
- }).join('');
+ const groups=order==='series'?bySeries(list).map(g=>{
+    const pairs=g.episodes.flatMap(({j,items})=>items.map(c=>({j,c})));
+    const sub=(g.episodes.length>1||g.episodes[0].j.series?g.episodes.length+' episode'+(g.episodes.length===1?'':'s')+' · ':'')+pairs.length+' Shorts';
+    const j=g.episodes[0].j;
+    return shortsSection(g.label,esc(sub),j.series?'series':j.kind==='movie'?'movie':'episode',pairs);
+ }).join(''):list.map(({j,items})=>
+    shortsSection(nameOf(j),esc(versionName(j))+' · '+items.length+' Shorts','episode',items.map(c=>({j,c})))).join('');
  return pickBar()+'<div class="library">'+(groups||empty('shorts','No matching shorts','Rendered clips appear here after verification.'))+'</div>';
 }
 function player(key,n){

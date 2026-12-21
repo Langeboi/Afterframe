@@ -422,6 +422,10 @@ def delete_reason(data):
     return value
 
 
+# Shorts per bulk delete request. The dashboard sends larger selections in parts.
+DELETE_BATCH=500
+
+
 def check_delete(key,n,path,clips=None):
     if (STATE/"uploads"/f"{key}-{n}.pending").exists():
         raise prefs.Invalid("Check the pending transfer in YouTube Studio first.")
@@ -431,11 +435,13 @@ def check_delete(key,n,path,clips=None):
         raise prefs.Invalid("A different Short uses the same file.")
 
 
-def delete_short(key,n,path,clip,why=None,clips=None):
+def delete_short(key,n,path,clip,why=None,clips=None,checked=False):
     """Queue one local Short for removal and keep what it teaches about scene choice.
 
-    clips is the episode's clip list when the caller has already read it."""
-    check_delete(key,n,path,clips)
+    clips is the episode's clip list when the caller has already read it. checked
+    skips check_delete when the caller has just run it."""
+    if not checked:
+        check_delete(key,n,path,clips)
     st=path.stat()
     write(STATE/f"purge-{key}-{n}.json",True)
     write(media.deleted(STATE,key,n),dict(file=path.name,version=[st.st_size,st.st_mtime_ns],**feedback.snapshot(clip,why)))
@@ -490,25 +496,37 @@ def mutate(params,data):
             return Response(status_code=404)
         if op=="delete-shorts":
             shorts=data.get("shorts")
-            if (not isinstance(shorts,list) or not 1<=len(shorts)<=200 or set(data)-{"shorts","reason"}
+            if isinstance(shorts,list) and all(isinstance(x,str) for x in shorts):
+                shorts=list(dict.fromkeys(shorts))
+            if (not isinstance(shorts,list) or not 1<=len(shorts)<=DELETE_BATCH or set(data)-{"shorts","reason"}
                     or not all(isinstance(x,str) and re.fullmatch(r"[a-f0-9]{20}/([1-9]|10)",x) for x in shorts)):
-                raise prefs.Invalid("Select the Shorts to delete.")
+                raise prefs.Invalid(f"Select between 1 and {DELETE_BATCH} Shorts to delete." if isinstance(shorts,list) and len(shorts)>DELETE_BATCH
+                                    else "Select the Shorts to delete.")
             why=delete_reason(data)
             targets=[]
+            skipped=0
             # Read each episode manifest once, however many of its Shorts are selected.
             manifests={}
-            for x in dict.fromkeys(shorts):
+            for x in shorts:
                 key,n=x.split("/")
                 item=clip_file(key,int(n),manifests)
+                # A large selection often holds a Short that was already deleted or
+                # replaced since the page loaded. Skip it instead of refusing the batch.
                 if not item:
-                    raise prefs.Invalid("One of the selected Shorts is no longer available. Refresh and try again.")
-                targets.append((key,int(n),*item))
-            # Check every Short before deleting any, so a refusal leaves the batch untouched.
+                    skipped+=1
+                    continue
+                path,clip=item
+                try:
+                    check_delete(key,int(n),path,manifests[key])
+                except prefs.Invalid:
+                    skipped+=1
+                    continue
+                targets.append((key,int(n),path,clip))
+            if not targets:
+                raise prefs.Invalid("None of the selected Shorts can be deleted. Refresh and try again.")
             for key,n,path,clip in targets:
-                check_delete(key,n,path,manifests[key])
-            for key,n,path,clip in targets:
-                delete_short(key,n,path,clip,why,manifests[key])
-            return JSONResponse({"queued":len(targets)},202)
+                delete_short(key,n,path,clip,why,manifests[key],checked=True)
+            return JSONResponse({"queued":len(targets),"skipped":skipped},202)
         if op=="upload-queue":
             shorts=data.get("shorts")
             add=data.get("add",True)

@@ -457,6 +457,41 @@ class Dashboard(TestCase):
         self.assertEqual(self.client.get("/video/"+self.key+"/2").content,b"second")
         self.assertEqual(self.client.get("/export/"+self.key+"/1").status_code,404)
 
+    def test_uploaded_shorts_lose_only_their_local_copy(self):
+        import controller,media
+        self.finished()
+        folder=d.OUT/self.key
+        data=d.read(folder/"episode.json")
+        for name in ("two.mp4","three.mp4","four.mp4"):
+            data["clips"].append(dict(data["clips"][0],file=name))
+            (folder/name).write_bytes(name.encode())
+        write(folder/"episode.json",data)
+        ledger=d.STATE/"uploads"
+        ledger.mkdir()
+        write(ledger/f"{self.key}-1.sent",dict(file="test.mp4",destination="media",automatic=False))
+        write(ledger/f"{self.key}-2.pending",dict(file="two.mp4",destination="media"))
+        write(ledger/f"{self.key}-3.sent",dict(file="other.mp4",destination="media"))  # Replaced since upload.
+        write(ledger/f"{'f'*20}-1.sent",dict(file="x.mp4",destination="pulse"))
+        d.TASTE["root"]=None
+        self.assertEqual(self.state()["settings"]["taste"]["counts"],dict(kept=2,deleted=0))
+        self.assertEqual(controller.remove_uploaded(d.STATE,d.OUT),1)
+        self.assertEqual(controller.remove_uploaded(d.STATE,d.OUT),0)
+        for request in d.STATE.glob("purge-*.json"):
+            controller.purge_short(d.STATE,d.OUT,request)
+        self.assertFalse((folder/"test.mp4").exists())
+        self.assertTrue(all((folder/n).exists() for n in ("two.mp4","three.mp4","four.mp4")))
+        self.assertTrue((ledger/f"{self.key}-1.sent").exists())
+        self.assertEqual([c["index"] for c in self.state()["jobs"][0]["clips"]],[2,3,4])
+        # An uploaded Short is still a kept Short, never a deleted one.
+        self.assertEqual(self.state()["settings"]["taste"]["counts"],dict(kept=2,deleted=0))
+
+    def test_processing_settings_accept_delete_uploaded(self):
+        options=d.prefs.options()
+        self.assertFalse(options["deleteUploaded"])
+        self.assertTrue(d.prefs.validate_pipeline(dict(options,deleteUploaded=True))["deleteUploaded"])
+        with self.assertRaises(d.prefs.Invalid):
+            d.prefs.validate_pipeline(dict(options,deleteUploaded="yes"))
+
     def test_bulk_delete_records_reason(self):
         import controller,media
         self.finished()
@@ -474,7 +509,7 @@ class Dashboard(TestCase):
         self.assertEqual(self.post(endpoint,json=dict(shorts=[self.key+"/3"])).status_code,400)
         response=self.post(endpoint,json=dict(shorts=shorts,reason="boring"))
         self.assertEqual(response.status_code,202)
-        self.assertEqual(response.json(),{"queued":2})
+        self.assertEqual(response.json(),{"queued":2,"skipped":0})
         marker=d.read(media.deleted(d.STATE,self.key,1))
         self.assertEqual((marker["reason"],marker["score"],marker["tone"],marker["title"]),("boring",71,"quiet","One clip"))
         self.assertEqual(self.state()["jobs"][0]["clips"],[])
@@ -483,6 +518,37 @@ class Dashboard(TestCase):
         for request in sorted(d.STATE.glob("purge-*.json")):
             controller.purge_short(d.STATE,d.OUT,request)
         self.assertFalse((folder/"next.mp4").exists())
+
+    def test_bulk_delete_takes_hundreds_and_skips_unavailable(self):
+        import media
+        self.finished()
+        folder=d.OUT/self.key
+        data=d.read(folder/"episode.json")
+        for i in range(2,11):
+            data["clips"].append(dict(data["clips"][0],file=f"{i}.mp4"))
+            (folder/f"{i}.mp4").write_bytes(b"x")
+        write(folder/"episode.json",data)
+        keys=[f"{n:020x}" for n in range(1,40)]
+        for key in keys:
+            (d.OUT/key).mkdir()
+            write(d.OUT/key/"episode.json",dict(data,source=f"Show.S01E{len(key)}.mkv"))
+            for clip in data["clips"]:
+                (d.OUT/key/clip["file"]).write_bytes(b"x")
+        shorts=[f"{k}/{n}" for k in [self.key,*keys] for n in range(1,11)]
+        self.assertEqual(len(shorts),400)
+        (d.STATE/"uploads").mkdir()
+        write(d.STATE/"uploads"/f"{self.key}-2.pending",{})
+        write(media.deleted(d.STATE,self.key,3),dict(file="3.mp4"))
+        endpoint="/api/settings/delete-shorts"
+        response=self.post(endpoint,json=dict(shorts=shorts+[self.key+"/1"]*200))
+        self.assertEqual(response.status_code,202,response.text)
+        self.assertEqual(response.json(),{"queued":398,"skipped":2})
+        self.assertFalse(media.deleted(d.STATE,self.key,2).exists())
+        self.assertEqual(len(list(d.STATE.glob("purge-*.json"))),398)
+        too_many=self.post(endpoint,json=dict(shorts=[f"{n:020x}/1" for n in range(d.DELETE_BATCH+1)]))
+        self.assertEqual(too_many.status_code,400)
+        self.assertIn(str(d.DELETE_BATCH),too_many.json()["error"])
+        self.assertEqual(self.post(endpoint,json=dict(shorts=[self.key+"/2",self.key+"/3"])).status_code,400)
 
     def test_delete_reads_each_manifest_once_and_keeps_upload_cache(self):
         self.finished()

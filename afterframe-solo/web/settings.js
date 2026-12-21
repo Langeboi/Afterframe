@@ -68,7 +68,10 @@ function pipelineFields(d){
  field('captions','Burn in timed captions',d.captions,'check')+
  number('captionLead','Show captions early (ms)',0,200)+
  '<small>Each phrase appears together. The default lead is 160 ms. Use a smaller value if captions appear too early. Exported SRT times stay tied to the audio.</small>'+
- '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>';
+ '<small>Applies to new jobs. Saved transcripts and edit plans are reused on retries. Cuts follow dialogue boundaries and include brief padding.</small></div>'+
+ head('Storage')+'<div class="fields">'+
+ field('deleteUploaded','Delete local copies of Shorts after they upload to YouTube',d.deleteUploaded,'check')+
+ '<small>Checks every five minutes, including Shorts uploaded before you turn this on. Removes the local video, preview and draft once YouTube confirms the upload. Nothing is removed from YouTube, and Shorts waiting for a Studio check stay. Uploaded Shorts then leave the Shorts library.</small></div>';
 }
 function channelCard(destination,con,label){
  const ch=con.channel;
@@ -423,20 +426,38 @@ function deleteShorts(targets,done){
  go.onclick=async()=>{
    go.disabled=true;
    const picked=$('detail').querySelector('input[name=reason]:checked');
-   const body={shorts:targets};
-   if(picked)body.reason=picked.value;
+   const reason=picked?{reason:picked.value}:{};
+   // The server takes a few hundred Shorts per request, so send big selections in parts.
+   const size=500,sent=[];
+   let skipped=0;
    try{
-     await post('settings/delete-shorts',body);
+     for(let i=0;i<targets.length;i+=size){
+       const part=targets.slice(i,i+size);
+       if(targets.length>size)notice($('deleteStatus'),'Deleting '+Math.min(i+size,targets.length)+' of '+targets.length+'…');
+       const r=await post('settings/delete-shorts',{shorts:part,...reason});
+       skipped+=r.skipped||0;
+       sent.push(...part);
+     }
      $('modal').close();
-     // Hide the deleted Shorts at once and refresh in the background, so the next
-     // Short opens without waiting for the full library state.
-     const gone=new Set(targets);
-     for(const j of state.jobs)if(j.clips)j.clips=j.clips.filter(c=>!gone.has(j.key+'/'+c.index));
-     draw();
+     forget(sent);
      if(done)done();
      update(true);
-   }catch(err){notice($('deleteStatus'),err.message,true);go.disabled=false}
+     if(skipped)dialog('Shorts deleted','<p>Deleted '+(targets.length-skipped)+' Shorts. '+skipped+' were already gone or waiting for a YouTube Studio check, so they were left alone.</p><div class="line"><button data-close="1">OK</button></div>');
+   }catch(err){
+     // Keep what earlier parts already deleted out of view, then show the error.
+     if(sent.length){forget(sent);update(true)}
+     notice($('deleteStatus'),(sent.length?'Deleted '+sent.length+' of '+targets.length+'. ':'')+err.message,true);
+     go.disabled=false;
+   }
  };
+ // Hide deleted Shorts at once and refresh in the background, so the next
+ // Short opens without waiting for the full library state.
+ function forget(ids){
+   const gone=new Set(ids);
+   for(const j of state.jobs)if(j.clips)j.clips=j.clips.filter(c=>!gone.has(j.key+'/'+c.index));
+   if(picking)for(const id of ids)picking.delete(id);
+   draw();
+ }
 }
 function queueShorts(targets,add){
  if(!targets.length)return;
