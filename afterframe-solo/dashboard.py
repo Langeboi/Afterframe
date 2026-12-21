@@ -412,7 +412,7 @@ def settings():
                 secondConnection=youtube.connection("media2") if youtube.primary()=="media" else None,
                 thirdConnection=youtube.connection("media3") if youtube.primary()=="media" else None,categories=prefs.CATEGORIES,
                 models=prefs.MODELS,speech=prefs.SPEECH,
-                pulseWriterAuto=pulse.automatic_writer(hosts()["controller"].get("gpu_free")))
+                pulseWriters=pulse.WRITERS,pulseWriterAuto=pulse.automatic_writer(hosts()["controller"].get("gpu_free")))
 
 
 def delete_reason(data):

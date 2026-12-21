@@ -41,7 +41,8 @@ function pipelineFields(d){
  pair(field('ranking','Scene selection',d.ranking,{auto:'Automatic',ollama:'Ollama required',lightweight:'Dialogue rules'}),
  field('model','Qwen model',d.model,modelOptions(s.models,auto.llm)))+
  field('pull','Download missing local models',d.pull,'check')+
- '<small>Automatic picks by free GPU memory and RAM on the server. The name after Automatic is what new jobs will use.</small></div>'+
+ '<small>Automatic picks by free GPU memory and RAM on the server. The name after Automatic is what new jobs will use.</small>'+
+ '<small>Qwen 3 · 14B and 30B MoE do not fit in a 6 GB card. Ollama keeps the rest in system RAM (about 6 GB and 16 GB) and runs it on the CPU, so ranking takes several times longer. 30B MoE uses only 3B per word and is usually the faster of the two.</small></div>'+
  head('Editing')+'<div class="fields">'+
  field('episodeOrder','TV episode order',d.episodeOrder,{chronological:'Pilot first · season and episode',newest:'Newest first'})+
  pair(number('minimum','Minimum seconds',30,58),number('maximum','Usual maximum (seconds)',31,59))+

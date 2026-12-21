@@ -35,13 +35,16 @@ function age(ts){
  const s=Math.max(0,Math.floor(state.now-ts));
  return s<60?s+'s ago':s<3600?Math.floor(s/60)+'m ago':s<86400?Math.floor(s/3600)+'h ago':Math.floor(s/86400)+'d ago';
 }
-// "qwen3:4b" -> "Qwen 3 · 4B", "qwen2.5:7b" -> "Qwen 2.5 · 7B". Other names pass through.
+// "qwen3:4b" -> "Qwen 3 · 4B", "qwen3:30b-a3b" -> "Qwen 3 · 30B MoE". Other names pass through.
 function modelName(m){
- const q=String(m||'').match(/^qwen([\d.]+):([\d.]+)b$/i);
- return q?'Qwen '+q[1]+' · '+q[2].toUpperCase()+'B':String(m||'');
+ const q=String(m||'').match(/^qwen([\d.]+):([\d.]+)b(-a[\d.]+b)?$/i);
+ return q?'Qwen '+q[1]+' · '+q[2].toUpperCase()+'B'+(q[3]?' MoE':''):String(m||'');
 }
+// Models bigger than a 6 GB card. Ollama runs the part that does not fit from system RAM.
+const LARGE_MODELS=['qwen3:14b','qwen3:30b-a3b','qwen3:32b'];
+function modelLabel(m){return modelName(m)+(LARGE_MODELS.includes(m)?' · uses system RAM, slower':'')}
 // Options for a model picker whose "auto" entry names what Automatic resolves to right now.
-function modelOptions(list,auto,name=modelName){
+function modelOptions(list,auto,name=modelLabel){
  return Object.fromEntries(list.map(m=>[m,m==='auto'?(auto?'Automatic · '+name(auto):'Automatic'):name(m)]));
 }
 function pill(text,style=''){return '<span class="pill '+style+'"><i class="dot"></i>'+esc(text)+'</span>'}

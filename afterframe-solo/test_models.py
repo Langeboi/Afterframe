@@ -16,6 +16,16 @@ class NewerModels(unittest.TestCase):
             settings=dict(pulse.defaults(),model=name)
             self.assertEqual(pulse.validate(settings)["model"],name)
 
+    def test_larger_qwen3_runs_from_system_ram(self):
+        for name in ("qwen3:14b","qwen3:30b-a3b"):
+            self.assertIn(name,preferences.MODELS)
+            self.assertEqual(pulse.validate(dict(pulse.defaults(),model=name))["model"],name)
+        self.assertEqual(pulse.validate(dict(pulse.defaults(),model="qwen3:32b"))["model"],"qwen3:32b")
+        self.assertNotIn("qwen3:32b",preferences.MODELS)
+        self.assertEqual(common.patience("qwen3:4b",600),600)
+        self.assertEqual(common.patience("qwen3:30b-a3b",600),600*common.SLOW_FACTOR)
+        self.assertEqual(common.patience(None,20),20)
+
 
 if __name__ == "__main__":
     unittest.main()

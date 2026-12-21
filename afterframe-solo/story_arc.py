@@ -4,7 +4,7 @@ import os
 import subprocess
 import urllib.request
 
-from common import clean, without_thinking
+from common import clean, without_thinking, patience
 from resources import PROFILE
 import telemetry as log
 import accents
@@ -34,7 +34,7 @@ def request(task,data,output):
     without_thinking(payload)
     host=os.getenv("OLLAMA_URL","http://127.0.0.1:11434").rstrip("/")
     req=urllib.request.Request(host+"/api/generate",json.dumps(payload).encode(),{"Content-Type":"application/json"})
-    with urllib.request.urlopen(req,timeout=240) as response:
+    with urllib.request.urlopen(req,timeout=patience(payload["model"],240)) as response:
         return json.loads(json.load(response)["response"])
 
 
