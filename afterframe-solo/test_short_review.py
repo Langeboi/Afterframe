@@ -179,3 +179,26 @@ class Learning(unittest.TestCase):
         clip=dict(title="T",score=55,start=0,end=40,edit=dict(window_score=82,final_rank=4))
         self.assertEqual(feedback.snapshot(clip)["score"],82)
         self.assertEqual(feedback.snapshot(dict(clip,edit={}))["score"],55)
+
+
+class Download(unittest.TestCase):
+    def test_pull_streams_progress_and_reports_success(self):
+        import io, json as j
+        lines=[{"status":"pulling manifest"},{"status":"pulling a1","total":200,"completed":50},
+               {"status":"pulling a1","total":200,"completed":200},{"status":"success"}]
+        body=io.BytesIO(b"\n".join(j.dumps(x).encode() for x in lines))
+        events=[]
+        with patch.object(worker.urllib.request,"urlopen",return_value=body), \
+                patch.object(worker.t,"event",side_effect=lambda *a,**k:events.append((a,k))), \
+                patch.dict(worker.t.current,stage="Ranking scenes",percent=32), \
+                patch.object(worker.t,"beat"):
+            self.assertTrue(worker.pull("qwen3:30b-a3b"))
+            self.assertIn("100% of 0.0 GB",worker.t.current["phase"])
+        self.assertEqual(events[-1][0][0],"Local ranking model downloaded")
+
+    def test_pull_error_is_raised(self):
+        import io
+        body=io.BytesIO(b'{"error":"no space left on device"}\n')
+        with patch.object(worker.urllib.request,"urlopen",return_value=body):
+            with self.assertRaises(RuntimeError):
+                worker.pull("qwen3:30b-a3b")

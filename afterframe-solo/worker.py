@@ -507,9 +507,36 @@ def ollama_ready():
     if not SETTINGS.get("pull",os.getenv("AUTO_PULL","1")=="1"):
         return False
     t.event("Downloading local ranking model",model=model)
-    payload=json.dumps({"model":model,"stream":False}).encode()
-    with urllib.request.urlopen(HOST+"/api/pull",payload,timeout=3600) as response:
-        return json.load(response).get("status")=="success"
+    return pull(model)
+
+
+def pull(model):
+    """Download a model with visible progress. Large models (30B MoE is about 19 GB) can take
+    well over an hour on a slow line, so the timeout applies to each progress line, not the whole download."""
+    payload=json.dumps({"model":model,"stream":True}).encode()
+    shown=-1
+    status=""
+    with urllib.request.urlopen(HOST+"/api/pull",payload,timeout=600) as response:
+        for line in response:
+            if not line.strip():
+                continue
+            update=json.loads(line)
+            if update.get("error"):
+                raise RuntimeError(clean(str(update["error"]),200))
+            status=update.get("status","")
+            total,done=update.get("total"),update.get("completed")
+            if type(total) is int and type(done) is int and total>0:
+                percent=min(100,100*done//total)
+                if percent!=shown:
+                    shown=percent
+                    details=dict(phase=f"Downloading {model} · {percent}% of {total/1e9:.1f} GB")
+                    if t.current.get("stage")=="Ranking scenes":
+                        t.progress(t.current.get("percent",0),**details)
+                    if percent%10==0:
+                        t.event("Model download progress",model=model,percent=percent)
+    if status=="success":
+        t.event("Local ranking model downloaded",model=model)
+    return status=="success"
 
 
 def second_look(plan,words,duration,source,request,admitted):
