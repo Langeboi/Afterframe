@@ -128,17 +128,20 @@ class Server:
             done.set()
 
 
-def download(models):
+def download(models, cached=False):
+    """Fetch the models and link them into ComfyUI. Every container starts clean, so drawing links the saved copies again."""
     from huggingface_hub import hf_hub_download
     for repo, name, folder in models:
-        say(f"Downloading {Path(name).name}")
+        if not cached:
+            say(f"Downloading {Path(name).name}")
         link = COMFY / "models" / folder / Path(name).name
-        source = hf_hub_download(repo, name)
-        if not link.exists():
-            link.symlink_to(source)
+        source = hf_hub_download(repo, name, local_files_only=cached)
+        link.unlink(missing_ok=True)
+        link.symlink_to(source)
 
 
 def main():
+    download(MODELS, cached=True)
     times = load("images")
     def record(key, model, result):
         times[key] = dict(model=model, seconds=result[0], vram=result[1])
@@ -157,6 +160,7 @@ def main():
 
 
 def main_big():
+    download(MODELS[1:2] + BIG_MODELS, cached=True)
     times = load("images")
     with Server() as server:
         for i in (1, 5, 8):

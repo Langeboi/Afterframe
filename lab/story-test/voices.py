@@ -47,12 +47,15 @@ def line_starts(lines, heard, duration):
 
 
 def finish(key, name, sound, rate, seconds, where, reader):
+    import numpy as np
     import soundfile as sf
     path = DATA / "voices" / f"{key}.wav"
     path.parent.mkdir(parents=True, exist_ok=True)
     sf.write(path, sound, rate)
     duration = len(sound) / rate
-    segments, _ = reader.transcribe(str(path), language="en", word_timestamps=True)
+    # Whisper wants 16 kHz. Passing samples also avoids its file reader, which breaks with newer PyAV versions.
+    samples = np.interp(np.arange(0, len(sound), rate / 16000), np.arange(len(sound)), np.asarray(sound, dtype="float32").reshape(-1)).astype("float32")
+    segments, _ = reader.transcribe(samples, language="en", word_timestamps=True)
     heard = [(w.word, w.start) for s in segments for w in s.words]
     starts, matched = line_starts([s["line"] for s in SCENES], heard, duration)
     results = load("voices")

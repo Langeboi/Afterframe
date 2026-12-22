@@ -41,7 +41,7 @@ trap 'exit 1' INT TERM
 DRIVER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1 | cut -d. -f1)
 CUDA=cu130; [ "$DRIVER" -lt 580 ] && CUDA=cu126
 echo "Driver $DRIVER, building with $CUDA. This downloads several GB the first time."
-docker build -q -t "$IMAGE" --build-arg TORCH_INDEX="https://download.pytorch.org/whl/$CUDA" . || exit 1
+docker build -t "$IMAGE" --build-arg TORCH_INDEX="https://download.pytorch.org/whl/$CUDA" . || exit 1
 
 docker run --rm -v "$OUT:/data" "$IMAGE" python report.py running
 docker rm -f "$PAGE" >/dev/null 2>&1
