@@ -107,12 +107,14 @@ def settled(x):
 def position(a,x):
     """FFmpeg expression for a crop centre. Moves ease in and out (smoothstep)."""
     if hasattr(x,"keys") and not isinstance(x,dict):
-        # A face track: the first centre plus one eased step per key, on the source clock.
-        keys=x.keys
-        terms=[f"{keys[0][1]:.5f}"]
-        for (t0,x0),(t1,x1) in zip(keys,keys[1:]):
-            u=f"clip((t-{t0:.3f})/{max(t1-t0,.05):.3f},0,1)"
-            terms.append(f"{x1-x0:+.5f}*{u}*{u}*(3-2*{u})")
+        # A face track (close.Track.at): a pan at constant speed between keys, on the
+        # source clock, with a gradual change of speed around each one.
+        from close import SOFT
+        terms=[f"{x.keys[0][1]:.5f}"]
+        for t,change in x.corners():
+            if abs(change)>1e-5:
+                near=f"clip(t{SOFT-t:+.3f},0,{2*SOFT:.3f})"
+                terms.append(f"{change:+.6f}*({near}*{near}/{4*SOFT:.3f}+max(t{-t-SOFT:+.3f},0))")
         return "("+"".join(terms)+")"
     if not isinstance(x,(tuple,list)):
         return f"{x:.5f}"
@@ -140,125 +142,112 @@ def zoom(span, default, wider, usual):
     return span[4] if len(span) > 4 else wider.get(height(span, default), usual)
 
 
-ZOOMS = 2     # Fewest changes of picture size the rhythm adds per Short.
+ZOOMS = 2     # Most changes of picture size in a short clip.
 MAX_ZOOMS = 5
 ZOOM_EVERY = 12  # Seconds of Short per change of picture size.
-NUDGE = .06   # Sideways reframe that hides a removed pause.
+SETTLE = 1.2  # Shots shorter than this never start with a zoom.
+REACH = 5     # Seconds from the turn or payoff to look for a cut to zoom on.
 
 
 def zooms_for(length):
-    """How many times the picture changes size: 2 for a 30 s Short, 5 for a minute."""
+    """How many times the picture may change size: 2 for a 30 s Short, 5 for a minute."""
     return max(ZOOMS,min(MAX_ZOOMS,round(length/ZOOM_EVERY)))
 
 
-def rhythm(clip,ratio,tight,medium,cuts=()):
-    """Plan the framing between face crops.
+def sized(segments,zooms):
+    """Give every segment a size: [(start, end, x, size)] and the times the size changes.
 
-    The picture changes size a few times (zooms_for), near the turn, the payoff and in long stretches, so the
-    view no longer pulses in and out. The two tighter sizes swap there and the widest cuts in to the usual size (see
-    close.SIZES). Stretches without a planned crop use the usual size, never the letterbox. Pauses removed by tighten() always change the view
-    with a small sideways reframe, so the jump is hidden instead of a visible skip."""
+    The size carries over from shot to shot wherever the faces fit it. It changes at the
+    chosen zooms, and at a cut to a shot that needs another size."""
+    result,changes=[],[]
+    view=None
+    for a,b,x,h,other in segments:
+        if view not in (h,other):
+            view=h
+        elif a in zooms:
+            view=other if view==h else h
+        for at in sorted(t for t in zooms if a<t<b):
+            if other!=h:
+                result.append((a,at,x,view))
+                view=other if view==h else h
+                x=settled(x)  # A move happens once, at the start of the span.
+                a=at
+        result.append((a,b,x,view))
+    for before,after in zip(result,result[1:]):
+        if before[3]!=after[3]:
+            changes.append(after[0])
+    return result,changes
+
+
+def rhythm(clip,ratio,tight,medium,cuts=()):
+    """Plan the picture size across the shots of a Short.
+
+    The size only changes where the picture already changes: at a cut to another shot,
+    preferably the ones nearest the turn and the payoff. A long take without cuts may
+    change size where tighten() removed a pause, which is a jump in the picture anyway.
+    A running shot never zooms, and a removed pause never moves the crop sideways, so
+    people stay centred. Stretches without a planned crop use the usual size, never the
+    letterbox."""
     if not clip.get("edit") or ratio<=1.51:
         return tight,medium,0
     edit=clip["edit"]
-    start=clip["start"]
-    length=clip["end"]-start
-    marks=[(word[0]-start,1 if prev[2].endswith((".","!","?")) or word[0]-prev[1]>.22 else 0)
-           for prev,word in zip(clip["words"],clip["words"][1:]) if prev[2].endswith(BREAKS) or word[0]-prev[1]>.14]
-    marks.extend((edit[k],2) for k in ("turn","payoff") if k in edit)
-    # Removed pauses are on the output frame grid, measured from the original start.
-    jumps=sorted(b/30 for a,b in cuts)
+    length=clip["end"]-clip["start"]
     wider,usual=views(clip)
     spans=sorted([(c[0],c[1],c[2],height(c,1200),zoom(c,1200,wider,usual)) for c in tight]
-                 +[(c[0],c[1],c[2],height(c,720),zoom(c,720,wider,usual)) for c in medium])
+                 +[(c[0],c[1],c[2],height(c,720),zoom(c,720,wider,usual)) for c in medium],
+                 key=lambda c:c[:2])
     segments=[]
     cursor=0
     for a,b,x,h,other in spans+[(length,length,.5,0,0)]:
-        if a-cursor>.6 or (a>cursor and not segments):
+        if a-cursor>.6 or (a>cursor and a==b and not segments):
             segments.append((cursor,a,.5,usual,wider[usual]))
+        elif a>cursor and a<b:
+            a=cursor  # Give a sliver between two crops to the shot it opens.
         elif a>cursor:
-            # Absorb a sliver between two crops instead of flashing another view.
             segments[-1]=(segments[-1][0],a,*segments[-1][2:])
         if a<b:
             segments.append((a,b,x,h,other))
-        cursor=b
-    fast=edit.get("tone")=="urgent" or clip.get("genre") in ("Action","Thriller")
-    # Prefer changes of framing at the turn and payoff, with shorter holds for tense scenes.
-    hold,target,minimum=(2.8,1.9,1.25) if fast else (3.4,2.4,1.5)
-    plans=[]
-    for a,b,x,h,other in segments:
-        view=other if h>=1200 and b-a>=hold*1.6 else h
-        bounds=[]
-        while b-a>=hold or any(a+.8<=j<=b-.8 for j in jumps):
-            forced=[j for j in jumps if a+.8<=j<=min(a+hold,b-.8)]
-            if forced:
-                boundary=forced[0]
-            else:
-                options=[(abs(t-a-target)-weight,t) for t,weight in marks if a+minimum<=t<=min(a+hold,b-1.1)]
-                if not options:
-                    options=[(abs(w[0]-start-a-target),w[0]-start) for w in clip["words"]
-                             if a+minimum<=w[0]-start<=min(a+hold,b-1.1)]
-                if not options:
-                    later=[j for j in jumps if j>a+.8 and j<=b-.8]
-                    if not later:
-                        break
-                    boundary=later[0]
-                else:
-                    boundary=min(options)[1]
-            boundary=round(boundary*30)/30
-            bounds.append((boundary,bool(forced) or boundary in jumps))
-            a=boundary
-        plans.append((x,h,other,view,bounds))
-    # Zoom in or out a few times per Short: at the turn and the payoff when they are
-    # near a beat, then in the longest stretches left, about one zoom per ZOOM_EVERY seconds.
-    beats=[t for t,_ in (b for *_,bounds in plans for b in bounds)]
+        cursor=max(cursor,b)
+    # Cuts between shots come first. An eased move is one shot, so it isn't a cut.
+    shots=[a for a,b,x,h,other in segments[1:]
+           if h!=other and b-a>=SETTLE and not isinstance(x,(tuple,list))]
+    # Removed pauses are on the output frame grid, measured from the original start.
+    pauses=[t for t in sorted(b/30 for _,b in cuts)
+            if any(a+2<=t<=b-SETTLE and h!=other for a,b,_,h,other in segments)]
     count=zooms_for(length)
-    gap=max(hold,length/(max(1,count)*2.5))
-    goals=[edit[k] for k in ("turn","payoff") if k in edit and 0<edit[k]<length][:count]
-    zooms=set()
-    while len(zooms)<count:
-        if goals:
-            goal=goals.pop(0)
-        else:
-            marks_=sorted({0,length,*zooms})
-            a,b=max(zip(marks_,marks_[1:]),key=lambda p:p[1]-p[0])
-            goal=(a+b)/2
-        free=[t for t in beats if t not in zooms and all(abs(t-z)>=gap for z in zooms)]
-        if not free:
-            break
-        zooms.add(min(free,key=lambda t:abs(t-goal)))
-    result=[]
-    changes=0
-    last=None
-    for (x,h,other,view,bounds),(a,b,*_) in zip(plans,segments):
-        if last and last[:2]==(h,other):
-            view=last[2]  # Stay at the chosen size into the next crop instead of popping back.
-        for boundary,forced in bounds:
-            if boundary in zooms:
-                result.append((a,boundary,x,view))
-                view=other if view==h else h
-                x=settled(x)  # A move happens once, at the start of the span.
-                changes+=1
-            elif forced and not hasattr(settled(x),"keys") and other!=h:
-                # A removed pause is hidden by a small sideways reframe at the same size.
-                # A face track keeps the face centred instead, so it is a plain jump cut,
-                # and so does a group with no room to spare (its zoom keeps its own size).
-                result.append((a,boundary,x,view))
-                x=settled(x)
-                x=x+NUDGE if x<.5 else x-NUDGE
-                changes+=1
+    gap=max(3,length/(max(1,count)*2.5))
+    zooms,rejected=set(),set()
+    result,changes=sized(segments,zooms)
+    goals=[edit[k] for k in ("turn","payoff") if k in edit and 0<edit[k]<length]
+    while len(changes)<count:
+        goal=goals.pop(0) if goals else None
+        reach=REACH
+        if goal is None:
+            marks=sorted({0,length,*changes})
+            a,b=max(zip(marks,marks[1:]),key=lambda p:p[1]-p[0])
+            goal,reach=(a+b)/2,length
+        for options in (shots,pauses):
+            free=[t for t in options if t not in zooms|rejected and abs(t-goal)<=reach
+                  and all(abs(t-z)>=gap for z in [0,*changes])]
+            if free:
+                break
+        if free:
+            at=min(free,key=lambda t:abs(t-goal))
+            planned=sized(segments,zooms|{at})
+            if len(changes)<len(planned[1])<=count:
+                zooms.add(at)
+                result,changes=planned
             else:
-                continue
-            a=boundary
-        result.append((a,b,x,view))
-        last=(h,other,view)
+                rejected.add(at)  # The shots around it leave no room for another size.
+        elif reach==length:
+            break
     framed=[r for r in result if r[3]]
     if len(framed)>140:
         return tight,medium,0
     widest=min(wider)
     tight=[(a,b,x,v) for a,b,x,v in framed if v>widest]
     medium=[(a,b,x,v) for a,b,x,v in framed if v==widest]
-    return tight,medium,changes
+    return tight,medium,len(changes)
 
 
 MIRROR_EVERY = (3, 4)  # Cuts between mirror flips, taken in turn.

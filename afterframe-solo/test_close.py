@@ -80,8 +80,10 @@ class Close(unittest.TestCase):
         tight, medium, _ = focus.rhythm(clip, 16/9, [], [(0, 30, .5, 760, 760)], cuts=[(120, 135)])
         self.assertEqual({v[3] for v in tight+medium}, {760})
         self.assertEqual({focus.settled(v[2]) for v in tight+medium}, {.5})  # No sideways nudge.
-        tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 30, .5, 960, 760)], [])
+        tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 8, .5, 960, 760), (8, 30, .4, 960, 760)], [])
         self.assertEqual({v[3] for v in tight+medium}, {960, 760})
+        # A tighter size, which can last a whole shot, needs room for whole faces.
+        self.assertEqual(close.zoom_to(samples((.255, .745)), 0, 3, .5, 960, 16/9, sizes), 760)
 
     def test_track_keeps_a_moving_face_centred(self):
         # A face walks from 0.35 to 0.6 across three seconds, sampled five times a second.
@@ -92,14 +94,51 @@ class Close(unittest.TestCase):
         for n, faces in samples[2:-2]:
             self.assertAlmostEqual(x.at(n/30), faces[0].x, delta=.04)
         expr = focus.position(0, x)
-        self.assertIn("clip((t-", expr)
+        import re
+        for t in (0, .2, 1.1, 2.9, 3):  # FFmpeg draws the same path.
+            python = re.sub(r"\bt\b", str(t), expr).replace("clip(", "clip_(")
+            value = eval(python, dict(clip_=lambda v, a, b: max(a, min(b, v)), max=max))
+            self.assertAlmostEqual(value, x.at(t), places=3)
         self.assertEqual(focus.settled(x), x)  # Splits keep following the face.
         # A face that holds still keeps a fixed crop.
         still = [(n, [Face(.42+(.004 if n % 12 else 0), .1, 100)]) for n in range(0, 90, 6)]
         self.assertEqual(close.track(still, 0, 90, .42, 1140, 16/9), .42)
+        # So does one that leans over for a moment, instead of the picture chasing it.
+        lean = [(n, [Face(.42 if n < 60 or n > 66 else .5, .1, 100)]) for n in range(0, 90, 6)]
+        self.assertEqual(close.track(lean, 0, 90, .42, 1140, 16/9), .42)
+        # A second person who is missed in most samples stays in the picture.
+        pair = [(n, [Face(.4, .1, 100), Face(.6, .1, 100)] if n % 18 == 0 else [Face(.4, .1, 100)])
+                for n in range(0, 180, 6)]
+        self.assertEqual(close.track(pair, 0, 180, .5, 1140, 16/9), .5)
         # Faces outside the crop (someone else in the background) are not followed.
         other = [(n, [Face(.42, .1, 100), Face(.9, .1, 100)]) for n in range(0, 90, 6)]
         self.assertEqual(close.track(other, 0, 90, .42, 1140, 16/9), .42)
+
+    def test_cuts_stand_out_from_movement(self):
+        import numpy as np
+        rng = np.random.default_rng(3)
+        one, two = (rng.integers(60, 90, (40, 96), dtype=np.uint8) for _ in range(2))
+        calm = [.4, .5, .4]
+        self.assertTrue(close.is_cut(calm, 8, calm, one, two, two))  # Dim, similar shots.
+        self.assertFalse(close.is_cut([28, 30, 31], 33, [30, 29, 27], one, two, two))  # Fast movement.
+        self.assertFalse(close.is_cut(calm, 60, [60, .4, .5], one, two, one))  # A flash.
+        self.assertFalse(close.is_cut(calm, 20, calm, one, one+20, one+20))  # Lights come on.
+
+    def test_switch_lands_on_the_changed_frame(self):
+        a, b = Face(.3, .1, 100), Face(.55, .1, 100)
+        samples = [(6*i, [a if i < 5 else b]) for i in range(10)]
+        changes = [.5]*60
+        self.assertEqual(len(close.sections(samples, 60, changes)), 1)
+        changes[27] = 9
+        parts = close.sections(samples, 60, changes)
+        self.assertEqual([stop for _, stop in parts], [27, 60])
+        self.assertEqual(parts[1][0][0][0], 27)
+
+    def test_speaker_turn_starts_on_the_word(self):
+        clip = dict(start=10, words=[[10, 10.5, "Why?"], [11, 11.2, "I"], [11.2, 11.5, "know."]])
+        self.assertEqual(close.onsets(clip), [0, 30])
+        self.assertEqual(close.turn_start(42, close.onsets(clip)), 30)
+        self.assertEqual(close.turn_start(90, close.onsets(clip)), 90)
 
     def test_requires_consistent_speaker_evidence(self):
         left = Face(.3,.1,100,10)
@@ -149,6 +188,23 @@ class Close(unittest.TestCase):
             self.assertEqual(len(raw),180)
             blue = [i for i in range(60) if raw[3*i+2]>180]
             self.assertEqual(blue,list(range(17,39)))
+
+    @unittest.skipUnless(os.getenv("SMOKE"),"set SMOKE=1 to run FFmpeg")
+    def test_dim_cut_is_framed_from_its_first_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)/"dim.mp4"
+            # Two dark, equally bright shots with a face in a different place after 20 frames.
+            noise = "nullsrc=s=640x360:r=30:d={},geq=lum='40+25*mod(floor(X/40)*{}+floor(Y/40)*{},5)/5':cb=128:cr=128"
+            subprocess.run(render.FF+["-f","lavfi","-i",noise.format(.66,2,3),"-f","lavfi","-i",
+                            noise.format(.83,3,1),"-filter_complex","[0][1]concat=n=2[v]","-map","[v]",
+                            "-c:v","libx264","-crf","12",str(src)],check=True)
+            seen = []
+            def face(detector, frame, gray, previous, *args):
+                seen.append(gray)
+                return [Face(.35 if len(seen) <= 4 else .65, .1, 100)], []
+            with patch("close.detect", face):
+                tight, medium = close.analyze(src,dict(start=0,end=1.5,words=[]),16/9)
+            self.assertEqual([(round(c[0]*30), round(c[2], 2)) for c in tight+medium], [(0,.35),(20,.65)])
 
     @unittest.skipUnless(os.getenv("SMOKE"),"set SMOKE=1 to run FFmpeg")
     def test_track_moves_the_crop(self):

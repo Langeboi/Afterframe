@@ -1,4 +1,5 @@
 """Plan Afterframe Close on the output frame clock, using only local video."""
+from collections import Counter, deque
 from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
@@ -176,7 +177,8 @@ def framing(groups, ratio, sizes=SIZES["large"]):
         return (sizes[2], .5) if ratio > 1.5 else None
     # Faces in wide shots are small and the detector misses some samples, so a
     # third of the samples is enough evidence.
-    if len(visible) < max(2, ceil(len(groups)*.3)):
+    # Very short shots only have one or two samples.
+    if len(visible) < max(min(2, len(groups)), ceil(len(groups)*.3)):
         return None
     faces = [f for group in visible for f in group]
     # A small off-centre profile often looks at something across the frame, so show
@@ -210,57 +212,112 @@ SWING = .2   # Larger moves between speakers cut instead of panning.
 
 @dataclass(frozen=True)
 class Track:
-    """A crop centre that follows the subject: ((seconds, x), ...) on the source clock,
-    eased between keys so faces stay centred as people move."""
+    """A crop centre that follows the subject: ((seconds, x), ...) on the source clock.
+
+    The camera moves at a constant speed between keys and changes speed gradually over
+    2*SOFT seconds around each one, so a long walk is one smooth pan, not a stop and
+    start at every key. focus.position writes the same curve as an FFmpeg expression."""
     keys: tuple
 
+    def corners(self):
+        """(seconds, change of speed) at every key. The camera rests before and after."""
+        speeds = [(x1-x0)/max(t1-t0, 1e-6) for (t0, x0), (t1, x1) in zip(self.keys, self.keys[1:])]
+        return [(t, after-before) for (t, _), before, after
+                in zip(self.keys, [0, *speeds], [*speeds, 0])]
+
     def at(self, t):
-        keys = self.keys
-        if t <= keys[0][0]:
-            return keys[0][1]
-        for (t0, x0), (t1, x1) in zip(keys, keys[1:]):
-            if t <= t1:
-                u = (t-t0)/max(t1-t0, 1e-6)
-                return x0+(x1-x0)*u*u*(3-2*u)
-        return keys[-1][1]
+        x = self.keys[0][1]
+        for key, change in self.corners():
+            near = max(0, min(2*SOFT, t-key+SOFT))
+            x += change*(near*near/(4*SOFT)+max(0, t-key-SOFT))
+        return x
 
 
-DEADBAND = .025  # Ignore subject drift smaller than this share of the frame width.
+SOFT = .3        # Seconds either side of a key over which the camera changes speed.
+STILL = .12      # Share of the crop width a subject may drift while the camera stays put.
+STRAY = .25      # A brief lean may go this far without moving the camera.
 MAX_KEYS = 14    # Bound the FFmpeg expression per span.
 
 
-def track(samples, start, stop, x, height, ratio):
-    """Follow the faces the crop was framed on, keeping their centre in the middle.
+def subject(samples, base, half):
+    """[(frame, centre)] of what the crop was framed on.
 
-    samples are (frame, faces) inside [start, stop) frames. Returns a Track, or x when the
-    subject barely moves. A short median ignores single-sample detection jitter."""
+    A missed or extra detection changes the middle of a group, which used to swing the
+    camera, so only samples showing everybody in the shot count. One person is
+    linked from sample to sample instead, so they are still followed out of the
+    original crop, and never swapped for somebody who walks past."""
+    inside = [(n, [f for f in faces if abs(f.x-base) <= half+f.width*.25]) for n, faces in samples]
+    counts = Counter(len(faces) for _, faces in inside if faces)
+    if not counts:
+        return []
+    # Somebody turned away is only found now and then, but still belongs in the picture.
+    enough = max(2, counts.total()*.12)
+    usual = max((c for c in counts if counts[c] >= enough), default=max(counts, key=counts.get))
+    if usual == 1:
+        anchor = min((i for i, (_, faces) in enumerate(inside) if faces),
+                     key=lambda i: min(abs(f.x-base) for f in inside[i][1]))
+        first = min(inside[anchor][1], key=lambda f: abs(f.x-base))
+        points = {samples[anchor][0]: first.x}
+        for order in (samples[anchor+1:], samples[:anchor][::-1]):
+            last, seen = first, samples[anchor][0]
+            for n, faces in order:
+                reach = max(.05, last.width*.8)*min(3, max(1, abs(n-seen)/STEP))
+                near = [f for f in faces if abs(f.x-last.x) <= reach and .5 < f.width/last.width < 2]
+                if near:
+                    last, seen = min(near, key=lambda f: abs(f.x-last.x)), n
+                    points[n] = last.x
+        if len(points) >= counts.total()*.5:
+            return sorted(points.items())
+    return [(n, (min(f.x for f in faces)+max(f.x for f in faces))/2)
+            for n, faces in inside if len(faces) == usual]
+
+
+def simplify(points, tolerance):
+    """The fewest of these points that a straight line stays within tolerance of."""
+    (t0, x0), (t1, x1) = points[0], points[-1]
+    gaps = [abs(x-(x0+(x1-x0)*(t-t0)/max(t1-t0, 1e-6))) for t, x in points]
+    worst = max(range(len(points)), key=gaps.__getitem__)
+    if gaps[worst] <= tolerance:
+        return [points[0], points[-1]]
+    return simplify(points[:worst+1], tolerance)[:-1]+simplify(points[worst:], tolerance)
+
+
+def track(samples, start, stop, x, height, ratio):
+    """Keep the framed faces centred with as little camera movement as possible.
+
+    samples are (frame, faces) inside [start, stop) frames. The whole shot is known, so
+    the crop is right from its first frame. It stays completely still unless the subject
+    really moves across the picture, and then one smooth pan goes along with them.
+    Returns a Track, or a fixed centre."""
     width = 1080/height/ratio
     if width >= 1:
         return x
     half = width/2
     base = settled(x)
-    points = []
-    for n, faces in samples:
-        if not start <= n < stop:
-            continue
-        inside = [f for f in faces if abs(f.x-base) <= half+f.width*.25]
-        if inside:
-            points.append((n, (min(f.x for f in inside)+max(f.x for f in inside))/2))
+    points = subject([s for s in samples if start <= s[0] < stop], base, half)
     if len(points) < 2:
         return x
+    def clamp(v):
+        return round(max(half, min(1-half, v)), 4)
     xs = [p for _, p in points]
-    smooth = [median(xs[max(0, i-2):i+3]) for i in range(len(xs))]
-    keys = [(start/FPS, smooth[0])]
-    for (n, _), value in zip(points, smooth):
-        if abs(value-keys[-1][1]) >= DEADBAND:
-            keys.append((n/FPS, value))
-    if len(keys) == 1 and abs(keys[0][1]-base) < DEADBAND:
-        return x
-    if len(keys) > MAX_KEYS:
-        step = (len(keys)-1)/(MAX_KEYS-1)
-        keys = [keys[round(i*step)] for i in range(MAX_KEYS)]
-    keys = tuple((round(t, 3), round(max(half, min(1-half, v)), 4)) for t, v in keys)
-    return Track(keys) if len(keys) > 1 else keys[0][1]
+    # Ignore single-sample jitter, then average evenly around each sample so the path
+    # neither lags behind the subject nor runs ahead.
+    calm = [median(xs[max(0, i-2):i+3]) for i in range(len(xs))]
+    smooth = []
+    for i in range(len(calm)):
+        reach = min(3, i, len(calm)-1-i)
+        near = calm[i-reach:i+reach+1]
+        smooth.append(sum(near)/len(near))
+    middle = median(smooth)
+    drift = sorted(abs(v-middle) for v in smooth)
+    if drift[int((len(drift)-1)*.85)] <= STILL*width and drift[-1] <= STRAY*width:
+        return x if abs(middle-base) < .03*width else clamp(middle)
+    path = [(n/FPS, v) for (n, _), v in zip(points, smooth)]
+    tolerance = .08*width
+    while len(keys := simplify(path, tolerance)) > MAX_KEYS:
+        tolerance *= 1.4
+    keys = tuple((round(t, 3), clamp(v)) for t, v in keys)
+    return Track(keys) if len({v for _, v in keys}) > 1 else keys[0][1]
 
 
 def settled(x):
@@ -327,15 +384,32 @@ def turns(samples, ratio, sizes=SIZES["large"]):
     return result
 
 
-def follow(samples, stop, ratio, sizes=SIZES["large"]):
+def onsets(clip):
+    """Frames where somebody starts to speak: after a sentence or a short pause."""
+    words = clip.get("words", ())
+    return [round((word[0]-clip["start"])*FPS) for i, word in enumerate(words)
+            if not i or word[0]-words[i-1][1] > .2 or words[i-1][2].endswith((".", "!", "?"))]
+
+
+def turn_start(n, starts):
+    """Mouth movement shows a few samples into a line, so cut to a speaker on the first
+    word of the line instead."""
+    near = [s for s in starts if n-18 <= s <= n+STEP]
+    return min(near, key=lambda s: abs(s-(n-STEP))) if near else n
+
+
+def follow(samples, stop, ratio, sizes=SIZES["large"], starts=()):
     """Spans (start_s, end_s, height, x) for each turn, easing x between singles."""
     runs = turns(samples, ratio, sizes)
     if not runs:
         return None
+    edges = [samples[0][0]]
+    for first, *_ in runs[1:]:
+        edges.append(max(edges[-1]+STEP, turn_start(samples[first][0], starts)))
+    edges.append(stop)
     spans = []
-    for k, (first, last, choice) in enumerate(runs):
-        start = samples[first][0]
-        end = samples[runs[k+1][0]][0] if k+1 < len(runs) else stop
+    for k, (*_, choice) in enumerate(runs):
+        start, end = edges[k], edges[k+1]
         if not choice:
             spans.append(None)
             continue
@@ -348,8 +422,47 @@ def follow(samples, stop, ratio, sizes=SIZES["large"]):
     return [s for s in spans if s]
 
 
-def sections(samples, end):
-    """Follow a sustained focus change once, ignoring isolated detection jumps."""
+# A cut stands out from the frames around it and the picture does not come back after it.
+# The old fixed threshold took fast movement for cuts and missed cuts between dim,
+# similar shots, where the crop then slid over to the new person.
+AROUND = 3       # Frames before and after to compare with.
+MIN_CHANGE = 2.5 # Mean change (0-255) below which a frame is never a cut.
+
+
+def likeness(a, b):
+    """Correlation of two small grey pictures, unaffected by brightness and contrast."""
+    a, b = (v.astype("float32").ravel() for v in (a, b))
+    a, b = a-a.mean(), b-b.mean()
+    size = float((a@a)*(b@b))**.5
+    return float(a@b)/size if size > 1e-3 else 0.
+
+
+def is_cut(before, change, after, previous, current, later):
+    """before and after are the changes of the neighbouring frames, change is this one's.
+    previous, current and later are small grey pictures: the last frame of the old shot,
+    this frame and one two frames on, which tells a cut from a flash."""
+    # The second largest neighbour allows for a cut just next to this one.
+    usual = max([.5, *sorted([*before, *after])[-2:-1]])
+    return (change >= MIN_CHANGE and change > 2*usual
+            and likeness(previous, current) < .8 and likeness(previous, later) < .85)
+
+
+def switch(a, b, changes):
+    """The frame in (a, b] where the picture changed most, and whether it stands out."""
+    window = changes[a+1:b+1]
+    if not window:
+        return b, False
+    n = max(range(a+1, a+1+len(window)), key=changes.__getitem__)
+    around = median(changes[max(0, a-STEP):b+STEP+1])
+    clear = changes[n] >= MIN_CHANGE and changes[n] > 2*max(around, .5)
+    return (n if clear else b), clear
+
+
+def sections(samples, end, changes=()):
+    """Follow a sustained focus change or a dissolve, ignoring isolated detection jumps.
+
+    Faces are sampled every STEP frames. changes holds how much each frame differs from
+    the one before, which places the switch on the exact frame."""
     for i in range(3, len(samples)-2):
         before, after = samples[i-3:i], samples[i:i+3]
         # During a focus pull both people may be visible on the transition frame.
@@ -360,8 +473,12 @@ def sections(samples, end):
                 after = [(after[0][0], [candidate])] + after[1:]
         if all(len(group)==1 for _,group in before+after):
             a, b = [[g[0].x for _,g in part] for part in (before,after)]
-            if abs(median(a)-median(b)) > .34 and max(a)-min(a)<.13 and max(b)-min(b)<.13:
-                return [(samples[:i], samples[i][0]), (after+samples[i+3:], end)]
+            jump = abs(median(a)-median(b))
+            if jump > .15 and max(a)-min(a)<.13 and max(b)-min(b)<.13:
+                frame, clear = switch(samples[i-1][0], samples[i][0], changes)
+                if jump > .34 or clear:
+                    rest = [(frame, after[0][1])]+after[1:]+samples[i+3:]
+                    return [(samples[:i], frame)]+sections(rest, end, changes)
     return [(samples, end)]
 
 
@@ -372,7 +489,8 @@ def centre(x, t):
     return settled(x)
 
 
-ROOM = .15  # Share of a face's width kept inside the crop when checking a zoom.
+ROOM = .15  # Share of a face's width kept inside the crop when checking a wider zoom.
+SNUG = .5   # The same for a tighter one, which can last for a whole shot.
 
 
 def zoom_to(samples, a, b, x, height, ratio, sizes=SIZES["large"]):
@@ -391,13 +509,13 @@ def zoom_to(samples, a, b, x, height, ratio, sizes=SIZES["large"]):
         c = centre(x, n/FPS)
         inside = [f for f in faces if abs(f.x-c) <= half+f.width*.25]
         if inside:
-            needs.append(max(max(f.x+f.width*ROOM for f in inside)-c,
-                             c-min(f.x-f.width*ROOM for f in inside)))
+            needs.append([max(max(f.x+f.width*room for f in inside)-c,
+                              c-min(f.x-f.width*room for f in inside)) for room in (ROOM, SNUG)])
     if not needs:
         return default
-    need = sorted(needs)[min(len(needs)-1, int(len(needs)*.9))]
+    loose, snug = (sorted(need)[min(len(needs)-1, int(len(needs)*.9))] for need in zip(*needs))
     def fits(h):
-        return 1080/h/ratio >= 1 or 1080/h/ratio/2 >= need
+        return 1080/h/ratio >= 1 or 1080/h/ratio/2 >= (snug if h > height else loose)
     for h in (default, *sorted(set(sizes)-{height, default}, reverse=True)):
         if fits(h):
             return h
@@ -428,31 +546,45 @@ def analyze(source, clip, ratio):
            "-i", str(source), "-t", str(clip["end"]-clip["start"]), "-map", "0:V:0", "-an",
            "-vf", f"fps={FPS},scale={width}:{height}:flags=fast_bilinear,format=bgr24",
            "-f", "rawvideo", "pipe:1"]
-    # Stream frames instead of holding a minute of uncompressed video in RAM.
+    # Stream frames instead of holding a minute of uncompressed video in RAM. A frame is
+    # handled once the AROUND frames after it have arrived, to tell cuts from movement.
     shots, samples, previous = [], [], []
-    last = None
+    waiting, thumbs, changes = deque(), {}, []
     n = 0
     size = width*height*3
+
+    def handle(frame):
+        nonlocal n, samples, previous
+        after = changes[n+1:n+1+AROUND]
+        if n and len(after) == AROUND and is_cut(
+                changes[max(1, n-AROUND):n], changes[n], after, thumbs[n-1], thumbs[n], thumbs[n+2]):
+            shots.append((samples, n))
+            samples, previous = [], []
+        if not samples or n-samples[-1][0] >= STEP:
+            t = clip["start"]+n/FPS
+            speaking = any(a <= t <= b for a,b,_ in clip.get("words", ()))
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces, previous = detect(detector, frame, gray, previous, speaking, profiles)
+            samples.append((n, faces))
+        thumbs.pop(n-1, None)
+        n += 1
+
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         watchdog = Timer(120, proc.kill)
         watchdog.start()
+        last = None
         try:
             while raw := proc.stdout.read(size):
                 frame = np.frombuffer(raw, np.uint8).reshape((height, width, 3))
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                small = cv2.resize(gray, (96, 40), interpolation=cv2.INTER_AREA)
-                if last is not None:
-                    diff = cv2.absdiff(small, last)
-                    if diff.mean() > 25 and (diff > 25).mean() > .33:
-                        shots.append((samples, n))
-                        samples, previous = [], []
+                small = cv2.resize(frame, (96, 40), interpolation=cv2.INTER_AREA)
+                changes.append(0. if last is None else float(cv2.absdiff(small, last).mean()))
+                thumbs[len(changes)-1] = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
                 last = small
-                if not samples or n-samples[-1][0] >= STEP:
-                    t = clip["start"]+n/FPS
-                    speaking = any(a <= t <= b for a,b,_ in clip.get("words", ()))
-                    faces, previous = detect(detector, frame, gray, previous, speaking, profiles)
-                    samples.append((n, faces))
-                n += 1
+                waiting.append(frame)
+                if len(waiting) > AROUND:
+                    handle(waiting.popleft())
+            while waiting:
+                handle(waiting.popleft())
             if proc.wait() or not samples:
                 raise RuntimeError("Framing decode failed")
         finally:
@@ -461,12 +593,13 @@ def analyze(source, clip, ratio):
                 proc.kill()
     shots.append((samples, n))
     tight, medium = [], []
+    starts = onsets(clip)
     for samples, end in shots:
-        for part, stop in sections(samples, end):
+        for part, stop in sections(samples, end, changes):
+            # Every shot gets its own framing, however short, so no shot opens on the
+            # position of the one before it.
             start = part[0][0]
-            if stop-start < 10:
-                continue
-            followed = follow(part, stop, ratio, sizes)
+            followed = follow(part, stop, ratio, sizes, starts)
             if followed:
                 for a, b, height, x in followed:
                     if not isinstance(x, tuple):  # An eased move between speakers stays as planned.
