@@ -2,7 +2,7 @@
 import base64, io, json, os, shutil, sys, time, urllib.request
 from PIL import Image
 from report import DATA, load, save, say
-from story import DESIGNS, PROP_CHECK, SCENES, SHEET_CHECK, numbers
+from story import DESIGNS, PROP_CHECK, SCENES, STORIES, numbers, sheet_check
 
 URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
 # Best first. The second one also runs on older Ollama versions.
@@ -11,20 +11,20 @@ FLAGS = {
     "wrong_object": "the plant bulb is missing, or is drawn as a light bulb, lamp, flame, candle or glowing food",
     "missing_mouth": "any character whose face is visible has no mouth",
     "bad_hands": "a cup, paper, tulip or tool floats, is held by the wrong end, passes through a hand, or a character has more than two arms",
-    "modern_object": "there is a car, electric light, light bulb, phone, screen or other thing from after 1700",
+    "modern_object": "there is a building, vehicle, lamp, screen, garment or other thing that did not exist in {year}",
     "clones": "two or more characters look identical, with the same clothes",
     "text": "there are letters, numbers or scribbled writing",
 }
 WEIGHTS = dict(wrong_object=5, missing_mouth=3, bad_hands=3, modern_object=4, clones=1, text=2)
 
 
-def ask(path, wanted, flags):
+def ask(path, wanted, flags, year):
     im = Image.open(path).convert("RGB")
     raw = io.BytesIO()
     im.save(raw, "JPEG", quality=92)
-    question = ("You check pictures for a cartoon about Holland in 1637. Look closely at every face, every hand and every object. Keep your notes short.\n"
+    question = (f"You check pictures for a stick figure story set in {year}. Look closely at every face, every hand and every object. Keep your notes short.\n"
                 f"The picture should show: {wanted}.\nFirst list each character and what its mouth looks like, then what each hand holds, then the objects. "
-                "Then answer true or false for each problem:\n" + "\n".join(f"- {k}: {v}" for k, v in flags.items()) +
+                "Then answer true or false for each problem:\n" + "\n".join(f"- {k}: {v.format(year=year)}" for k, v in flags.items()) +
                 "\nmatch is 0 to 10, how well the picture shows what it should.")
     schema = dict(type="object", required=["seen", *flags, "match"],
                   properties=dict(seen=dict(type="string"), **{k: dict(type="boolean") for k in flags}, match=dict(type="integer", minimum=0, maximum=10)))
@@ -58,22 +58,23 @@ def pull():
 
 
 def jobs():
-    yield "cast/sheet", SHEET_CHECK, {k: FLAGS[k] for k in ("missing_mouth", "text")}
-    yield "cast/root", PROP_CHECK, {k: FLAGS[k] for k in ("wrong_object", "text")}
+    for story, info in STORIES.items():
+        yield f"cast/{story}", sheet_check(story), {k: FLAGS[k] for k in ("missing_mouth", "modern_object", "clones", "text")}, info["year"]
+    yield "cast/root", PROP_CHECK, {k: FLAGS[k] for k in ("wrong_object", "text")}, STORIES["tulip"]["year"]
     for d in DESIGNS:
         for i in numbers(d):
             scene = SCENES[i-1]
-            yield f"{d}/{i:02}", scene["need"], {k: v for k, v in FLAGS.items() if k != "wrong_object" or scene.get("root")}
+            yield f"{d}/{i:02}", scene["need"], {k: v for k, v in FLAGS.items() if k != "wrong_object" or scene.get("root")}, STORIES[scene["story"]]["year"]
 
 
 def main():
     picks = load("picks")
     started, looked = time.monotonic(), 0
-    for key, wanted, flags in jobs():
+    for key, wanted, flags, year in jobs():
         pick = picks.setdefault(key, dict(scores=[]))
         while (path := DATA / "takes" / f"{key}-{len(pick['scores']) + 1}.png").exists():
             try:
-                pick["scores"].append(score(ask(path, wanted, flags), flags))
+                pick["scores"].append(score(ask(path, wanted, flags, year), flags))
             except (ValueError, KeyError) as e:
                 pick["scores"].append(dict(score=-20, problems=["not checked"], seen=str(e)[:200]))
             looked += 1

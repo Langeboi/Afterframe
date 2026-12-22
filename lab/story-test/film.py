@@ -3,7 +3,7 @@ import math, subprocess
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from report import DATA, load, say
-from story import DESIGNS, SCENES, numbers
+from story import DESIGNS, NARRATED, SCENES, STORIES, numbers
 
 FONT = str(Path(__file__).with_name("PatrickHand.ttf"))
 SIZE = (1920, 1080)
@@ -36,7 +36,7 @@ def chart(im):
     d.text(((left + right) / 2, bottom + 16), "not to scale", (120, 108, 96), font=small, anchor="ma")
 
 
-def frame(design, i):
+def labelled(design, i):
     im = ImageOps.fit(Image.open(DATA / "images" / design / f"{i:02}.png").convert("RGB"), SIZE, Image.LANCZOS)
     scene = SCENES[i-1]
     if scene.get("label"):
@@ -67,20 +67,22 @@ def gallery(design, picks):
         for n in range(1, len(pick["scores"]) + 1 if pick else 0):
             name = f"{design}-{i:02}.jpg" if n == pick["best"] else f"{design}-{i:02}-other.jpg"
             Image.open(DATA / "takes" / design / f"{i:02}-{n}.png").convert("RGB").save(DATA / "web" / name, quality=90)
+            if n == pick["best"] and SCENES[i-1]["story"] != "tulip":   # The tulip labels are in its video.
+                labelled(design, i).save(DATA / "web" / name, quality=90)
 
 
 def video(voice, design):
     info = load("voices")[voice]
     frames = DATA / "frames" / design
     frames.mkdir(parents=True, exist_ok=True)
-    for i in range(1, len(SCENES) + 1):
+    for i in range(1, len(NARRATED) + 1):
         if not (frames / f"{i:02}.png").exists():
-            frame(design, i).save(frames / f"{i:02}.png")
+            labelled(design, i).save(frames / f"{i:02}.png")
     # Show each picture just before its line begins, on whole 30 fps frames.
     total = info["duration"] + 1.2
     cuts = [0] + [max(0, round((s - .12) * 30)) for s in info["starts"][1:]] + [round(total * 30)]
     listing = "".join(f"file '{frames}/{i+1:02}.png'\nduration {(b-a)/30:.5f}\n" for i, (a, b) in enumerate(zip(cuts, cuts[1:])))
-    listing += f"file '{frames}/{len(SCENES):02}.png'\n"
+    listing += f"file '{frames}/{len(NARRATED):02}.png'\n"
     order = DATA / "frames" / f"{voice}-{design}.txt"
     order.write_text(listing)
     target = DATA / "web" / f"{voice}-{design}.mp4"
@@ -96,10 +98,10 @@ def main():
     compare()
     for design in DESIGNS:
         gallery(design, picks)
-        done = all((DATA / "images" / design / f"{i:02}.png").exists() for i in range(1, len(SCENES) + 1))
+        done = all((DATA / "images" / design / f"{i:02}.png").exists() for i in range(1, len(NARRATED) + 1))
         if done and not (DATA / "web" / f"{VOICE}-{design}.mp4").exists():
             video(VOICE, design)
-    for name in ("sheet", "root"):
+    for name in (*STORIES, "root"):
         path = DATA / "images" / "cast" / f"{name}.png"
         if path.exists():
             Image.open(path).convert("RGB").save(DATA / "web" / f"{name}.jpg", quality=90)

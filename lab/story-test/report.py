@@ -25,7 +25,7 @@ def say(text):
 
 
 def page(state=None):
-    from story import DESIGNS, NARRATION, SCENES, numbers
+    from story import DESIGNS, NARRATION, SCENES, STORIES, numbers
     web = DATA / "web"
     web.mkdir(parents=True, exist_ok=True)
     if state:
@@ -33,9 +33,10 @@ def page(state=None):
     state = (DATA / "state").read_text() if (DATA / "state").exists() else "running"
     images = load("images")
     e = html.escape
-    out = ["<p>Earlier tests: <a href='second/'>second, with all the voices</a>, <a href='first/'>first</a>.</p>"]
-    if (web / "sheet.jpg").exists():
-        out.append("<h2>The blob people</h2><img src='sheet.jpg' alt='The four characters'>")
+    out = ["<p>Earlier tests: <a href='third/'>third, blob people</a>, <a href='second/'>second, with all the voices</a>, <a href='first/'>first</a>.</p>"]
+    for story, info in STORIES.items():
+        if (web / f"{story}.jpg").exists():
+            out.append(f"<h2>Characters: {e(info['name'])}</h2><img src='{story}.jpg' alt='The four characters'>")
     speeds = []
     for key, design in DESIGNS.items():
         times = [v["seconds"] for k, v in images.items() if k.startswith(key + "/")]
@@ -58,10 +59,10 @@ def page(state=None):
     refresh = "<meta http-equiv=refresh content=20>" if state == "running" else ""
     title = {"running": "The test is running", "done": "The test is finished"}.get(state, "The test stopped early")
     (web / "index.html").write_text(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width">{refresh}
-<title>Tulip style test 3</title><style>body{{font:17px/1.5 system-ui;margin:32px auto;max-width:1180px;padding:0 20px;background:#faf6ec;color:#221e1b}}
+<title>Story style test 4</title><style>body{{font:17px/1.5 system-ui;margin:32px auto;max-width:1180px;padding:0 20px;background:#faf6ec;color:#221e1b}}
 img,video{{width:100%;border-radius:8px;margin-bottom:12px}}figure{{margin:0 0 26px}}
 td,th{{text-align:left;padding:6px 22px 6px 0}}pre{{background:#fff;padding:14px;overflow:auto;font-size:14px}}</style>
-<h1>{title}</h1>{''.join(out)}<h2>Script</h2><p>{e(NARRATION)}</p><h2>Progress</h2><pre>{e(chr(10).join(log.splitlines()[-60:]))}</pre></html>""")
+<h1>{title}</h1>{''.join(out)}<h2>Tulip script</h2><p>{e(NARRATION)}</p><h2>Progress</h2><pre>{e(chr(10).join(log.splitlines()[-60:]))}</pre></html>""")
 
 
 if __name__ == "__main__":

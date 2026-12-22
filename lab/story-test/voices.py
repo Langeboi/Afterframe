@@ -3,7 +3,7 @@ import gc, re, subprocess, sys, time, urllib.request
 from difflib import SequenceMatcher
 from functools import partial
 from report import DATA, load, save, say
-from story import NARRATION, SCENES
+from story import NARRATED, NARRATION
 
 QWEN = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 DESIGNER = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
@@ -59,11 +59,11 @@ def finish(key, name, sound, rate, seconds, where, reader):
     samples = np.interp(np.arange(0, len(sound), rate / 16000), np.arange(len(sound)), np.asarray(sound, dtype="float32").reshape(-1)).astype("float32")
     segments, _ = reader.transcribe(samples, language="en", word_timestamps=True)
     heard = [(w.word, w.start) for s in segments for w in s.words]
-    starts, matched = line_starts([s["line"] for s in SCENES], heard, duration)
+    starts, matched = line_starts([s["line"] for s in NARRATED], heard, duration)
     results = load("voices")
     results[key] = dict(name=name, seconds=round(seconds, 1), duration=round(duration, 2), where=where, starts=starts, matched=matched)
     save("voices", results)
-    say(f"{name}: {duration:.0f} s of speech in {seconds:.0f} s ({where}), {matched} of {len(SCENES)} lines timed")
+    say(f"{name}: {duration:.0f} s of speech in {seconds:.0f} s ({where}), {matched} of {len(NARRATED)} lines timed")
 
 
 def qwen_model(where, name=QWEN):
@@ -130,7 +130,7 @@ DESIGNED = {
     "anchor": ("Warm woman", "A woman in her thirties with a warm, smooth, confident American voice, like a podcast host. Relaxed, engaging, natural and conversational."),
     "dry": ("Dry-humoured woman", "A British woman in her forties with a low, clear, dry and witty voice. Deadpan humour, crisp consonants, unhurried."),
 }
-SAMPLE = " ".join(s["line"] for s in SCENES[:5])
+SAMPLE = " ".join(s["line"] for s in NARRATED[:5])
 
 
 def clip(key, name, sound, rate, seconds, where):

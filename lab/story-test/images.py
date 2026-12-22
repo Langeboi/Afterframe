@@ -2,7 +2,7 @@
 import json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 from report import DATA, load, save, say
-from story import DESIGNS, PROP, SCENES, SHEET, numbers, scene_prompt
+from story import DESIGNS, PROP, SCENES, STORIES, numbers, scene_prompt, sheet_prompt
 
 COMFY = Path(os.getenv("COMFY", "/opt/ComfyUI"))
 URL = "http://127.0.0.1:8188"
@@ -158,19 +158,20 @@ def download(models, cached=False):
 
 
 def draw(stage, design):
-    """Draw the cast and the tulip root, or every scene, with one model. Pictures that already exist are kept."""
+    """Draw each story's cast and the tulip root, or every scene, with one model. Pictures that already exist are kept."""
     family = design.split("-")[0]
     download(MODELS[family], cached=True)
     times = load("images")
     if stage == "sheets":
-        if all((DATA / "images" / "cast" / f"{name}.png").exists() for name in ("sheet", "root")):
+        if all((DATA / "images" / "cast" / f"{name}.png").exists() for name in (*STORIES, "root")):
             return
-        jobs = {f"cast/{name}": (prompt, (), 1000 * (name == "root")) for name, prompt in (("sheet", SHEET), ("root", PROP))}
+        prompts = {story: sheet_prompt(story) for story in STORIES} | {"root": PROP}
+        jobs = {f"cast/{name}": (prompt, (), 1000 * n) for n, (name, prompt) in enumerate(prompts.items())}
         count, steps = 3, 4 if family == "qwen" else DESIGNS[design]["steps"]
     else:
-        for name in ("sheet", "root"):
+        for name in (*STORIES, "root"):
             shutil.copy(DATA / "images" / "cast" / f"{name}.png", COMFY / "input" / f"{name}.png")
-        jobs = {f"{design}/{i:02}": (scene_prompt(SCENES[i-1]), ("sheet.png", "root.png") if SCENES[i-1].get("root") else ("sheet.png",), 100 * i)
+        jobs = {f"{design}/{i:02}": (scene_prompt(SCENES[i-1]), (SCENES[i-1]["story"] + ".png",) + ("root.png",) * SCENES[i-1].get("root", False), 100 * i)
                 for i in numbers(design)}
         count, steps = DESIGNS[design]["takes"], DESIGNS[design]["steps"]
     todo = [(key, n) for n in range(1, count + 1) for key in jobs if not (DATA / "takes" / f"{key}-{n}.png").exists()]
