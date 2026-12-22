@@ -2,46 +2,85 @@
 import json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 from report import DATA, load, save, say
-from story import DESIGNS, PROP, SCENES, scene_prompt, sheet_prompt
+from story import DESIGNS, PROP, SCENES, SHEET, numbers, scene_prompt
 
 COMFY = Path(os.getenv("COMFY", "/opt/ComfyUI"))
 URL = "http://127.0.0.1:8188"
-W, H = 1344, 768
-KLEIN, ENCODER, VAE = "flux-2-klein-4b-fp8.safetensors", "qwen_3_4b.safetensors", "flux2-vae.safetensors"
-MODELS = [
-    ("black-forest-labs/FLUX.2-klein-4b-fp8", KLEIN, "diffusion_models"),
-    ("Comfy-Org/flux2-klein-4B", "split_files/text_encoders/" + ENCODER, "text_encoders"),
-    ("Comfy-Org/flux2-dev", "split_files/vae/" + VAE, "vae"),
-]
+W, H = 1664, 928
+QWEN, QWEN_QUICK = "qwen_image_edit_2511_int8_convrot.safetensors", "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+QWEN_TEXT, QWEN_VAE = "qwen_2.5_vl_7b_fp8_scaled.safetensors", "qwen_image_vae.safetensors"
+MING, MING_TEXT, MING_VAE = "ming_image_0.2_design_int8_convrot.safetensors", "ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors", "ming_image_vae_bf16.safetensors"
+MODELS = {
+    "ming": [
+        ("Comfy-Org/Ming-Image", "diffusion_models/" + MING, "diffusion_models"),
+        ("Comfy-Org/Ming-Image", "text_encoders/" + MING_TEXT, "text_encoders"),
+        ("Comfy-Org/Ming-Image", "vae/" + MING_VAE, "vae"),
+    ],
+    "qwen": [
+        ("Comfy-Org/Qwen-Image-Edit_ComfyUI", "split_files/diffusion_models/" + QWEN, "diffusion_models"),
+        ("Comfy-Org/HunyuanVideo_1.5_repackaged", "split_files/text_encoders/" + QWEN_TEXT, "text_encoders"),
+        ("Comfy-Org/Qwen-Image_ComfyUI", "split_files/vae/" + QWEN_VAE, "vae"),
+        ("lightx2v/Qwen-Image-Edit-2511-Lightning", QWEN_QUICK, "loras"),
+    ],
+}
+
 
 def node(kind, **inputs):
     return {"class_type": kind, "inputs": inputs}
 
 
-def klein(prompt, seed, references=()):
-    g = {
-        "model": node("UNETLoader", unet_name=KLEIN, weight_dtype="default"),
-        "clip": node("CLIPLoader", clip_name=ENCODER, type="flux2", device="default"),
-        "vae": node("VAELoader", vae_name=VAE),
-        "text": node("CLIPTextEncode", clip=["clip", 0], text=prompt),
-        "noise": node("RandomNoise", noise_seed=seed),
-        "sampler": node("KSamplerSelect", sampler_name="euler"),
-        "sigmas": node("Flux2Scheduler", steps=4, width=W, height=H),
-        "latent": node("EmptyFlux2LatentImage", width=W, height=H, batch_size=1),
-    }
-    positive = ["text", 0]
+def pictures(g, references, width, height):
+    """Load the reference pictures and give their node outputs."""
     for n, reference in enumerate(references, 1):
         g[f"image{n}"] = node("LoadImage", image=reference)
-        g[f"small{n}"] = node("ImageScale", image=[f"image{n}", 0], upscale_method="area", width=896, height=512, crop="disabled")
-        g[f"encoded{n}"] = node("VAEEncode", pixels=[f"small{n}", 0], vae=["vae", 0])
-        g[f"ref{n}"] = node("ReferenceLatent", conditioning=positive, latent=[f"encoded{n}", 0])
-        positive = [f"ref{n}", 0]
-    g["guider"] = node("BasicGuider", model=["model", 0], conditioning=positive)
-    g["sample"] = node("SamplerCustomAdvanced", noise=["noise", 0], guider=["guider", 0], sampler=["sampler", 0],
-                       sigmas=["sigmas", 0], latent_image=["latent", 0])
+        g[f"sized{n}"] = node("ImageScale", image=[f"image{n}", 0], upscale_method="area", width=width, height=height, crop="center")
+    return [[f"sized{n}", 0] for n in range(1, len(references) + 1)]
+
+
+def finish(g):
     g["decode"] = node("VAEDecode", samples=["sample", 0], vae=["vae", 0])
     g["save"] = node("SaveImage", images=["decode", 0], filename_prefix="take")
     return g
+
+
+def ming(prompt, seed, references, steps):
+    g = {
+        "unet": node("UNETLoader", unet_name=MING, weight_dtype="default"),
+        "model": node("ModelSamplingFlux", model=["unet", 0], max_shift=1.15, base_shift=.5, width=W, height=H),
+        "clip": node("CLIPLoader", clip_name=MING_TEXT, type="qwen_image", device="default"),
+        "vae": node("VAELoader", vae_name=MING_VAE),
+        "noise": node("RandomNoise", noise_seed=seed),
+        "sampler": node("SamplerLCM", s_noise=1.02, s_noise_end=1.0, noise_clip_std=0.0),
+        "sigmas": node("BasicScheduler", model=["model", 0], scheduler="simple", steps=steps, denoise=1.0),
+        "latent": node("EmptyLatentImage", width=W, height=H, batch_size=1),
+    }
+    # Ming wants its references on the same canvas as the picture it draws.
+    images = {f"images.image_{n}": image for n, image in enumerate(pictures(g, references, W, H), 1)}
+    g["text"] = node("TextEncodeMingImageEdit", clip=["clip", 0], vae=["vae", 0], prompt=prompt, **images)
+    g["guider"] = node("BasicGuider", model=["model", 0], conditioning=["text", 0])
+    g["sample"] = node("SamplerCustomAdvanced", noise=["noise", 0], guider=["guider", 0], sampler=["sampler", 0],
+                       sigmas=["sigmas", 0], latent_image=["latent", 0])
+    return finish(g)
+
+
+def qwen(prompt, seed, references, steps):
+    quick = steps < 10
+    g = {
+        "unet": node("UNETLoader", unet_name=QWEN, weight_dtype="default"),
+        "shift": node("ModelSamplingAuraFlow", model=["unet", 0], shift=3.1),
+        "model": node("CFGNorm", model=["shift", 0], strength=1.0),
+        "clip": node("CLIPLoader", clip_name=QWEN_TEXT, type="qwen_image", device="default"),
+        "vae": node("VAELoader", vae_name=QWEN_VAE),
+        "latent": node("EmptySD3LatentImage", width=W, height=H, batch_size=1),
+    }
+    if quick:
+        g["quick"] = node("LoraLoaderModelOnly", model=["model", 0], lora_name=QWEN_QUICK, strength_model=1.0)
+    images = {f"image{n}": image for n, image in enumerate(pictures(g, references, 1344, 768), 1)}
+    g["text"] = node("TextEncodeQwenImageEditPlus", clip=["clip", 0], vae=["vae", 0], prompt=prompt, **images)
+    g["empty"] = node("TextEncodeQwenImageEditPlus", clip=["clip", 0], vae=["vae", 0], prompt="", **images)
+    g["sample"] = node("KSampler", model=["quick" if quick else "model", 0], positive=["text", 0], negative=["empty", 0], latent_image=["latent", 0],
+                       seed=seed, steps=steps, cfg=1.0 if quick else 4.0, sampler_name="euler", scheduler="simple", denoise=1.0)
+    return finish(g)
 
 
 def call(path, body=None):
@@ -75,7 +114,7 @@ class Server:
         except subprocess.TimeoutExpired:
             self.proc.kill()
 
-    def draw(self, graph, target, limit=1500):
+    def draw(self, graph, target, limit=4 * 3600):
         peak = [0]
         done = threading.Event()
         def watch():
@@ -100,7 +139,7 @@ class Server:
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy(COMFY / "output" / info["subfolder"] / info["filename"], target)
                     return round(time.monotonic() - start, 1), peak[0]
-                time.sleep(.5)
+                time.sleep(1)
             raise RuntimeError("image took too long")
         finally:
             done.set()
@@ -118,43 +157,41 @@ def download(models, cached=False):
         link.symlink_to(source)
 
 
-def takes(kind, picks, count, most=6):
-    """Which takes still need drawing: the first round for everything, then more only where every take so far has a mistake."""
-    for key in kind:
-        pick = picks.get(key, {})
-        if pick.get("ok"):
-            continue
-        start = len(pick.get("scores", []))
-        if start >= most:
-            continue
-        for n in range(start + 1, start + count + 1):
-            yield key, n
-
-
-def draw(stage):
-    download(MODELS, cached=True)
-    times, picks = load("images"), load("picks")
+def draw(stage, design):
+    """Draw the cast and the tulip root, or every scene, with one model. Pictures that already exist are kept."""
+    family = design.split("-")[0]
+    download(MODELS[family], cached=True)
+    times = load("images")
     if stage == "sheets":
-        jobs = {f"{d}/sheet": (sheet_prompt(d), ()) for d in DESIGNS} | {"prop/root": (PROP, ())}
+        if all((DATA / "images" / "cast" / f"{name}.png").exists() for name in ("sheet", "root")):
+            return
+        jobs = {f"cast/{name}": (prompt, (), 1000 * (name == "root")) for name, prompt in (("sheet", SHEET), ("root", PROP))}
+        count, steps = 3, 4 if family == "qwen" else DESIGNS[design]["steps"]
     else:
-        jobs = {f"{d}/{i:02}": (scene_prompt(d, scene), (f"{d}.png", "root.png") if scene.get("root") else (f"{d}.png",))
-                for d in DESIGNS for i, scene in enumerate(SCENES, 1)}
-        for d in DESIGNS:
-            shutil.copy(DATA / "images" / d / "sheet.png", COMFY / "input" / f"{d}.png")
-        shutil.copy(DATA / "images" / "prop" / "root.png", COMFY / "input" / "root.png")
-    todo = [(key, n) for key, n in takes(jobs, picks, 3 if stage == "sheets" else 2) if not (DATA / "takes" / f"{key}-{n}.png").exists()]
+        for name in ("sheet", "root"):
+            shutil.copy(DATA / "images" / "cast" / f"{name}.png", COMFY / "input" / f"{name}.png")
+        jobs = {f"{design}/{i:02}": (scene_prompt(SCENES[i-1]), ("sheet.png", "root.png") if SCENES[i-1].get("root") else ("sheet.png",), 100 * i)
+                for i in numbers(design)}
+        count, steps = DESIGNS[design]["takes"], DESIGNS[design]["steps"]
+    todo = [(key, n) for n in range(1, count + 1) for key in jobs if not (DATA / "takes" / f"{key}-{n}.png").exists()]
     if not todo:
-        return say("Nothing left to redraw")
-    say(f"Drawing {len(todo)} pictures")
+        return
+    say(f"{DESIGNS[design]['name']}: drawing {len(todo)} pictures")
     with Server() as server:
         for done, (key, n) in enumerate(todo, 1):
-            prompt, references = jobs[key]
-            seconds, vram = server.draw(klein(prompt, 100 * list(jobs).index(key) + n, references), DATA / "takes" / f"{key}-{n}.png")
+            prompt, references, seed = jobs[key]
+            seconds, vram = server.draw(globals()[family](prompt, seed + n, references, steps), DATA / "takes" / f"{key}-{n}.png")
             times[f"{key}-{n}"] = dict(seconds=seconds, vram=vram, references=len(references))
             save("images", times)
-            if done % 10 == 0 or done == len(todo):
-                say(f"{done} of {len(todo)} pictures drawn, {seconds} s for the last one")
+            say(f"{DESIGNS[design]['name']}: {done} of {len(todo)} drawn, {seconds / 60:.1f} minutes for the last one")
 
 
 if __name__ == "__main__":
-    download(MODELS) if sys.argv[1] == "download" else draw(sys.argv[1])
+    if sys.argv[1] == "download":
+        download(MODELS[sys.argv[2]])
+    else:
+        try:
+            draw(sys.argv[1], sys.argv[2])
+        except RuntimeError as e:
+            say(f"{DESIGNS[sys.argv[2]]['name']} stopped: {e}")
+            sys.exit(1)

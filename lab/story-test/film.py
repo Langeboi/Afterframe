@@ -3,7 +3,7 @@ import math, subprocess
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from report import DATA, load, say
-from story import DESIGNS, SCENES
+from story import DESIGNS, SCENES, numbers
 
 FONT = str(Path(__file__).with_name("PatrickHand.ttf"))
 SIZE = (1920, 1080)
@@ -46,34 +46,27 @@ def frame(design, i):
     return im
 
 
-def sheet(design, count=len(SCENES)):
-    """A contact sheet of the character and its scenes."""
-    folder = DATA / "images" / design
-    names = [folder / "sheet.png"] + [folder / f"{i:02}.png" for i in range(1, count + 1)]
-    names = [n for n in names if n.exists()]
-    if not names:
-        return
-    out = Image.new("RGB", (4 * 480, math.ceil(len(names) / 4) * 274), "white")
-    for n, name in enumerate(names):
-        out.paste(ImageOps.fit(Image.open(name).convert("RGB"), (476, 270)), (n % 4 * 480, n // 4 * 274))
-    out.save(DATA / "web" / f"{design}.jpg", quality=88)
-
-
-def takes(design, picks):
-    """Every take of every scene, one row per scene, with the chosen one framed in green."""
-    rows = [picks.get(f"{design}/{i:02}") for i in range(1, len(SCENES) + 1)]
-    most = max((len(r["scores"]) for r in rows if r), default=0)
-    if not most:
-        return
-    out = Image.new("RGB", (most * 400, len(rows) * 230), "white")
+def compare():
+    """One row per scene and one column per model, so the same scene can be judged side by side."""
+    w, h = 800, 446
+    out = Image.new("RGB", (len(DESIGNS) * (w + 8), len(SCENES) * (h + 8) + 70), "white")
     d = ImageDraw.Draw(out)
-    for y, row in enumerate(rows):
-        for n in range(len(row["scores"]) if row else 0):
-            path = DATA / "takes" / design / f"{y+1:02}-{n+1}.png"
-            out.paste(ImageOps.fit(Image.open(path).convert("RGB"), (388, 218)), (n * 400 + 6, y * 230 + 6))
-            if row["best"] == n + 1:
-                d.rectangle((n * 400 + 2, y * 230 + 2, n * 400 + 397, y * 230 + 227), outline=(38, 150, 70), width=5)
-    out.save(DATA / "web" / f"{design}-takes.jpg", quality=86)
+    for x, (design, info) in enumerate(DESIGNS.items()):
+        d.text((x * (w + 8) + 12, 6), info["name"], INK, font=ImageFont.truetype(FONT, 46))
+        for i in range(1, len(SCENES) + 1):
+            path = DATA / "images" / design / f"{i:02}.png"
+            if path.exists():
+                out.paste(ImageOps.fit(Image.open(path).convert("RGB"), (w, h), Image.LANCZOS), (x * (w + 8), (i - 1) * (h + 8) + 70))
+    out.save(DATA / "web" / "compare.jpg", quality=88)
+
+
+def gallery(design, picks):
+    """Full size copies of the chosen pictures, and the takes that were not chosen."""
+    for i in numbers(design):
+        pick = picks.get(f"{design}/{i:02}")
+        for n in range(1, len(pick["scores"]) + 1 if pick else 0):
+            name = f"{design}-{i:02}.jpg" if n == pick["best"] else f"{design}-{i:02}-other.jpg"
+            Image.open(DATA / "takes" / design / f"{i:02}-{n}.png").convert("RGB").save(DATA / "web" / name, quality=90)
 
 
 def video(voice, design):
@@ -100,14 +93,16 @@ def video(voice, design):
 
 def main():
     picks = load("picks")
+    compare()
     for design in DESIGNS:
-        sheet(design)
-        takes(design, picks)
-        if all((DATA / "images" / design / f"{i:02}.png").exists() for i in range(1, len(SCENES) + 1)):
+        gallery(design, picks)
+        done = all((DATA / "images" / design / f"{i:02}.png").exists() for i in range(1, len(SCENES) + 1))
+        if done and not (DATA / "web" / f"{VOICE}-{design}.mp4").exists():
             video(VOICE, design)
-    prop = DATA / "images" / "prop" / "root.png"
-    if prop.exists():
-        ImageOps.fit(Image.open(prop).convert("RGB"), (672, 384)).save(DATA / "web" / "root.jpg", quality=88)
+    for name in ("sheet", "root"):
+        path = DATA / "images" / "cast" / f"{name}.png"
+        if path.exists():
+            Image.open(path).convert("RGB").save(DATA / "web" / f"{name}.jpg", quality=90)
 
 
 if __name__ == "__main__":

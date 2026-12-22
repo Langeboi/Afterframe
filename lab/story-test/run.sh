@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Second style test for illustrated story videos. Usage: sudo ./run.sh
+# Third style test for illustrated story videos. Usage: sudo ./run.sh
 # Everything it makes goes in /srv/afterframe-story-test. It never changes Afterframe's files, settings or queue.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -10,12 +10,12 @@ PAGE=afterframe-story-test-page
 CHECKER=afterframe-story-test-checker
 NET=afterframe-story-test
 CONTROLLER=${CONTROLLER:-afterframe-solo-controller-1}
-NOW=$OUT/round2
+NOW=$OUT/round3
 
 if [ "${1:-}" != --go ]; then
     docker info >/dev/null 2>&1 || { echo "Run this with sudo: sudo ./run.sh"; exit 1; }
     nvidia-smi >/dev/null || { echo "No NVIDIA card found on this machine."; exit 1; }
-    mkdir -p "$NOW/web/first"
+    mkdir -p "$NOW/web/first" "$NOW/web/second" "$OUT/round2/web"
     exec 9>"$OUT/lock"
     flock -n 9 || { echo "The test is already running. Follow it with: tail -f $OUT/run.log"; exit 1; }
     flock -u 9
@@ -30,7 +30,7 @@ exec 9>"$OUT/lock"
 flock -n 9 || exit 1
 PAUSED=0
 STATE=failed
-DOCKER=(docker run --rm --ipc=host --network "$NET" -v "$OUT:/data" -e STORY_DATA=/data/round2 -e OLLAMA_URL="http://$CHECKER:11434")
+DOCKER=(docker run --rm --ipc=host --network "$NET" -v "$OUT:/data" -e STORY_DATA=/data/round3 -e OLLAMA_URL="http://$CHECKER:11434")
 kit() { "${DOCKER[@]}" --gpus all "$IMAGE" "$@"; }
 note() { "${DOCKER[@]}" "$IMAGE" python -c 'import sys; from report import say; say(sys.argv[1])' "$1"; }
 page() { "${DOCKER[@]}" "$IMAGE" python report.py "$1"; }
@@ -41,7 +41,8 @@ checker_on() {
     return 1
 }
 checker_off() { docker stop -t 10 "$CHECKER" >/dev/null 2>&1; }
-check() { checker_on && kit python check.py "$1"; local r=$?; checker_off; return $r; }
+check() { checker_on && kit python check.py; local r=$?; checker_off; return $r; }
+draw() { kit /opt/images/bin/python images.py "$@"; }
 finish() {
     checker_off
     if [ $PAUSED = 1 ]; then docker start "$CONTROLLER" >/dev/null && echo "Afterframe is running again."; fi
@@ -62,10 +63,13 @@ docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/
 [ -f "$NOW/voices.json" ] || cp -r "$OUT/voices.json" "$OUT/voices" "$NOW/"
 page running
 docker rm -f "$PAGE" >/dev/null 2>&1
-docker run -d --name "$PAGE" -p "$PORT:8000" -v "$NOW/web:/web:ro" -v "$OUT/web:/web/first:ro" "$IMAGE" python serve.py /web 8000 >/dev/null || exit 1
+docker run -d --name "$PAGE" -p "$PORT:8000" -v "$NOW/web:/web:ro" -v "$OUT/web:/web/first:ro" -v "$OUT/round2/web:/web/second:ro" "$IMAGE" python serve.py /web 8000 >/dev/null || exit 1
 
-kit /opt/images/bin/python images.py download || exit 1
-kit /opt/voices/bin/python voices.py download || exit 1
+HAVE=
+for family in qwen ming; do
+    draw download $family && HAVE="$HAVE $family" || note "The $family model could not be downloaded"
+done
+[ -n "$HAVE" ] || exit 1
 checker_on && kit python check.py pull || exit 1
 checker_off
 
@@ -77,16 +81,22 @@ if [ "$(docker inspect -f '{{.State.Running}}' "$CONTROLLER" 2>/dev/null)" = tru
     sleep 45   # Ollama unloads its model after 30 idle seconds.
 fi
 
-OK=1 VOICES=1
-kit /opt/voices/bin/python voices.py lineup || VOICES=0
-page running
-for stage in sheets scenes; do
-    # Two or three tries each, then more only for pictures that still have a mistake.
-    for round in 1 2 3; do
-        kit /opt/images/bin/python images.py $stage && check $stage || { OK=0; break; }
-    done
+# Ming draws from words alone, which is what the character line-up needs. Qwen is the stand-in.
+CAST=0
+for design in ming qwen-fast; do
+    [[ $HAVE == *${design%%-*}* ]] || continue
+    draw sheets $design && check && [ -f "$NOW/images/cast/sheet.png" ] && [ -f "$NOW/images/cast/root.png" ] && { CAST=1; break; }
+done
+[ $CAST = 1 ] || exit 1
+kit python film.py
+
+# Each model runs on its own, so one that fails does not stop the others. The slowest one is last.
+OK=1
+for design in qwen-fast ming qwen-full; do
+    [[ $HAVE == *${design%%-*}* ]] || { OK=0; continue; }
+    draw scenes $design || OK=0
+    check || OK=0
     kit python film.py || OK=0
     page running
-    [ $OK = 1 ] || break
 done
-[ $OK$VOICES = 11 ] && STATE=done
+[ $OK = 1 ] && STATE=done
