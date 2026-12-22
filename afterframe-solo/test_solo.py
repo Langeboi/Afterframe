@@ -28,15 +28,50 @@ class SoloTests(unittest.TestCase):
         results=worker.lightweight(rows,[(0,len(rows)-1)],[.65])
         self.assertEqual(results[0]["score"],100)
 
-    def test_rules_keep_looking_after_poor_pacing(self):
-        words=dialogue()+[[a+50,b+50,text] for a,b,text in dialogue()]
-        def ranked(rows,choices,*args):
-            def pick(i):
-                return dict(id=i,score=85,title="Example",description="Testing")
-            return [pick(0),pick(len(choices)-1)]
-        with patch.object(worker,"lightweight",side_effect=ranked),patch.object(worker,"pacing",side_effect=[None,4]):
-            result=worker.select(words,92,worker.lightweight)
-            self.assertGreater(result[0]["start"],40)
+    def test_scenes_with_long_pauses_are_not_offered(self):
+        # A film exchange with a five second silence, followed by one at a natural pace.
+        paused=[[a+(5 if a>12 else 0),b+(5 if a>12 else 0),text] for a,b,text in dialogue()]
+        words=paused+[[a+60,b+60,text] for a,b,text in dialogue()]
+        for judge in (worker.ask,worker.lightweight):
+            offered=[]
+            def spy(rows,choices,*args):
+                offered.extend((rows[i],rows[j]) for i,j in choices)
+                return [dict(id=n,score=85,title="Example",description="Testing",context="none") for n in range(len(choices))]
+            with patch.object(worker,judge.__name__,spy),patch.dict(worker.SETTINGS,clear=True):
+                result=worker.select(words,110,spy)
+            self.assertTrue(offered)
+            self.assertTrue(all(p["start"]>=59 for p in result))
+
+    def test_long_scene_without_a_reason_uses_the_regular_cut(self):
+        words=[[i*.5,i*.5+.4,"answer." if i%10==9 else "dialogue"] for i in range(160)]
+        sizes=[]
+        def ask(rows,choices,extended=(),hints=None,seconds=None):
+            sizes.extend(seconds[n] for n in extended)
+            n=next(n for n in extended if choices[n][0]==0)
+            return [dict(id=n,score=90,turn=5,title="Test",description="Test",context="none")]
+        with patch.object(worker,"ask",ask),patch.dict(worker.SETTINGS,clear=True):
+            clip=worker.select(words,80)[0]
+        self.assertTrue(sizes and min(sizes)>59)
+        self.assertLessEqual(clip["end"]-clip["start"],59.001)
+        self.assertNotIn("context",clip["edit"])
+
+    def test_activity_names_each_reason_a_suggestion_was_dropped(self):
+        def ask(rows,choices,*args):
+            good=dict(id=0,score=90,title="Test",description="Test")
+            return [dict(good,turn=len(rows)),dict(good,id=999)]
+        with patch.object(worker,"ask",ask),patch.object(worker.t,"event") as event,self.assertRaises(worker.NoClips) as caught:
+            worker.select(dialogue(),42)
+        info=next(c.kwargs for c in event.call_args_list if c.args[0]=="No eligible scenes")
+        self.assertEqual(info["rejected"],"turn 1, scene 1")
+        self.assertIn("turning point",str(caught.exception))
+
+    def test_prompt_example_cannot_be_copied_as_a_scene(self):
+        with patch.object(worker,"generate",return_value='{"picks":[]}') as generate:
+            worker.ask(["a","b","c"],[(0,2)],(),None,[47.6])
+        import json
+        prompt=json.loads(generate.call_args.args[0].data)["prompt"]
+        self.assertNotIn("Why is the door still locked",prompt)
+        self.assertIn('"scenes":{"0":{"first":0,"last":2,"seconds":48}}',prompt)
 
     def test_device_policy(self):
         tiny=resources.choose(2, 2000, 0)

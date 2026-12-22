@@ -365,7 +365,7 @@ function eventDetail(e){
    e.window?'Window '+e.window+' / '+e.windows:'',e.reason||e.detail,e.hint,
    e.publisher,Array.isArray(e.publishers)?e.publishers.join(', '):'',
    Array.isArray(e.headlines)?e.headlines.join(' / '):'',e.model];
- for(const k of ['delay_min','attempt','official','articles','words','pacing_rejected','candidates','suggestions','threshold','best_score','clips','exit','errno','http']){
+ for(const k of ['delay_min','attempt','official','articles','words','unpaced','rejected','candidates','suggestions','threshold','best_score','clips','exit','errno','http']){
    if(e[k]!=null)parts.push(k.replace('_',' ')+' '+e[k]);
  }
  return parts.filter(Boolean).join(' · ');

@@ -34,9 +34,16 @@ class EditTests(unittest.TestCase):
 
     def test_reject_invalid_turn(self):
         def bad(rows,choices):
-            return [dict(judge(rows,choices)[0],turn=choices[0][1])]
+            return [dict(judge(rows,choices)[0],turn=len(rows))]
         with self.assertRaises(ValueError):
             worker.select(dialogue(),42,bad)
+
+    def test_turn_on_the_first_or_last_line_is_estimated(self):
+        for side in (0,1):
+            def edge(rows,choices):
+                return [dict(judge(rows,choices)[0],turn=choices[0][side])]
+            edit=worker.select(dialogue(),42,edge)[0]["edit"]
+            self.assertTrue(0<edit["turn"]<edit["payoff"])
 
     def test_clockwork_keeps_the_reveal(self):
         from subtitles import reuse

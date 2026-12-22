@@ -66,7 +66,7 @@ class Length(unittest.TestCase):
         with patch.object(worker.urllib.request, "urlopen", urlopen):
             worker.ask(["a", "b", "c"], [(0, 2)], (), None, [47.6])
         prompt = json.loads(captured["body"])["prompt"]
-        self.assertIn('"seconds":{"0":48}', prompt)
+        self.assertIn('"seconds":48', prompt)
         self.assertIn("close to one minute", prompt)
 
         words = scene(40)

@@ -234,8 +234,9 @@ class EpisodeStory(unittest.TestCase):
         words[119][2]="Why?"
         with patch.dict(worker.SETTINGS,clear=True):
             context="none"
-            with self.assertRaises(ValueError):
-                worker.select(words,80,choose)
+            # Without a reason to run long, the same opening is cut at a regular payoff.
+            clip=worker.select(words,80,choose)[0]
+            self.assertLessEqual(clip["end"]-clip["start"],59.001)
             context="answer"
             clip=worker.select(words,80,choose)[0]
             self.assertTrue(60<clip["end"]<=90)
