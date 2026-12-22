@@ -1,6 +1,7 @@
 """Read the same script with Kokoro and the large Qwen3-TTS, and find when each line starts."""
 import gc, re, sys, time, urllib.request
 from difflib import SequenceMatcher
+from functools import partial
 from report import DATA, load, save, say
 from story import NARRATION, SCENES
 
@@ -72,7 +73,11 @@ def qwen_model(where):
         "GPU + system memory": dict(device_map="auto", max_memory={0: "3GiB", "cpu": "20GiB"}, dtype=torch.bfloat16),
         "CPU": dict(device_map="cpu", dtype=torch.float32),
     }[where]
-    return Qwen3TTSModel.from_pretrained(QWEN, attn_implementation="sdpa", **options)
+    model = Qwen3TTSModel.from_pretrained(QWEN, attn_implementation="sdpa", **options)
+    # Turning the finished speech codes into sound needs 800 MB at once by default, more than a 6 GB card has left.
+    decoder = model.model.speech_tokenizer.model.decoder
+    decoder.chunked_decode = partial(decoder.chunked_decode, chunk_size=60)
+    return model
 
 
 def main():
