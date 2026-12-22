@@ -1,6 +1,6 @@
 # Afterframe Solo 0.8
 
-Solo starts eligible TV and movie work at boot. Use [Clips → Download all](#download-clips) for public video links or popular clips from Twitch channels. YouTube auto-upload starts off.
+Solo starts eligible TV and movie work at boot. Enable [Automatic Twitch clips](#automatic-twitch-clips) to find and edit public highlights on a schedule. Use [Clips → Download all](#download-clips) for public video links or popular clips from Twitch channels. YouTube auto-upload starts off.
 
 One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. If you still run the retired Afterframe Cluster, keep it separate: never let both watch the same inbox or share queue state.
 
@@ -16,6 +16,18 @@ For the NVIDIA deployment with TV and movie shares, see the [root installer](../
 * CPU and GPU load come from the controller every ten seconds. CPU load covers the Linux host or VM. An unavailable reading shows a dash. The first CPU reading requires two samples.
 * **Now processing** shows elapsed time and estimated progress. Open the current job or any **Up next** row for its controls. The preview uses the last library scan, episode order and Run first selections. The controller checks each file again before processing. Illustrated covers appear until a thumbnail is available.
 * **Clips** shows the latest download batch, failures and clips in production. **YouTube channels** shows the connected destinations and whether auto-upload is enabled.
+
+## Automatic Twitch clips
+
+Open **Clips → Automatic Twitch clips → Set up**. This feature starts off. Choose sources you have permission to download and edit, confirm that permission and select **Enable and search**. No Twitch sign-in, developer registration, pasted links or open browser tab is needed. [View the settings with sample data](../design/Afterframe-Discovery.png).
+
+* **Popular categories** checks the current top 10 on Twitch. To narrow the search choose **Specific channels** or **Specific games or categories** and enter up to 10 names, one per line.
+* By default Solo checks up to 20 listings per source every 6 hours. It looks for clips tagged English from the last 24 hours with at least 500 views and 10 seconds of footage. You can change the interval, minimums and age window. Results depend on the public listings Twitch returns to your server.
+* Solo ranks by views and age, gives different streamers a turn before repeats, and skips hidden or previously collected clips. It saves up to **5 clips per rolling 24 hours** by default. Change this to 1–25 in **Automatic download settings**. Saving changes or restarting the dashboard keeps the count. Once the limit is reached, the next search waits for a slot to open.
+* **Search now** requests an early check within that limit. **Turn off** clears pending selections. A download already in progress may finish. Manual batches take priority between downloads and have separate limits. The optional signed-in Twitch scheduler is independent.
+* See the last result and next search on **Clips**. A failed search retries in an hour. Check **Activity logs** for errors. Public discovery uses Twitch's public listings through yt-dlp and may need an update if Twitch changes its site.
+
+Downloads go to **In production** with creator credit. The editor runs automatically while processing is active. These Shorts wait for manual review before publishing, even if YouTube auto-upload is on. A public listing does not grant permission to reuse someone's footage.
 
 ## Download clips
 
@@ -34,7 +46,7 @@ Imported Shorts credit the creator and platform and include the source URL in th
 
 Solo searches Twitch for popular English clips and edits them with the same framing, captions, speech checks and export as TV and movie Shorts.
 
-**Optional Twitch account.** Use this section for scheduled searches, game filters or manual file uploads. Scheduled downloads through the Twitch API require the broadcaster or an editor. **Use all listed links** copies the visible results into the public downloader for review. **Add file** still accepts a matching MP4.
+**Optional Twitch account.** Use this section for the separate Twitch API scheduler or manual file uploads. Scheduled downloads through the Twitch API require the broadcaster or an editor. **Use all listed links** copies the visible results into the public downloader for review. **Add file** still accepts a matching MP4.
 
 **Connect.** Twitch asks for a free app registration once.
 

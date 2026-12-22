@@ -93,12 +93,12 @@ function upcomingPanel(upcoming){
 }
 
 function twitchPanel(){
- const t=state.settings.twitch,b=t.batch,active=batchActive(b);
+ const t=state.settings.twitch,b=t.batch,a=t.discovery,active=batchActive(b);
  const failed=b.jobs.filter(j=>j.status==='failed').length;
- const label=active?'Downloading':failed?'Check downloads':'Ready';
- const note=b.jobs.length?b.jobs.filter(j=>j.status==='ready').length+' saved · '+failed+' failed · '+b.jobs.filter(j=>j.status==='duplicate').length+' skipped':
-    'Paste links or download popular clips from Twitch channels. No sign-in needed.';
- return '<section class="panel twitchPanel"><div class="head"><h2><a href="#twitch">'+icon('download',23)+'Clips</a></h2>'+pill(label,active?'busy':failed?'wait':'good')+'</div>'+
+ const label=active||a.remaining?'Downloading':a.working?'Searching':failed||a.error?'Check downloads':a.config.enabled?'Auto on':'Ready';
+ const note=!active&&a.config.enabled?(a.error||a.working||'Twitch discovery · '+a.today+' of '+a.config.perDay+' automatic downloads in the last 24 hours'):b.jobs.length?b.jobs.filter(j=>j.status==='ready').length+' saved · '+failed+' failed · '+b.jobs.filter(j=>j.status==='duplicate').length+' skipped':
+    'Find Twitch clips automatically or paste public video links. No sign-in needed.';
+ return '<section class="panel twitchPanel"><div class="head"><h2><a href="#twitch">'+icon('download',23)+'Clips</a></h2>'+pill(label,active||a.working?'busy':failed||a.error?'wait':'good')+'</div>'+
    '<p>'+esc(note)+'</p><div class="between"><small>'+fmt(t.today)+' added in the last day</small>'+link('twitch','Open downloader')+'</div></section>';
 }
 

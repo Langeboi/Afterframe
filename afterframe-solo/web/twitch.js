@@ -128,15 +128,83 @@ function bindDownloads(){
  };
 }
 
+const discoveryScopes={popular:'Popular categories',channels:'Specific channels',games:'Specific games or categories'};
+function discoveryForm(c){
+ const number=(k,l,min,max)=>field(k,l,c[k],'number','required min="'+min+'" max="'+max+'"');
+ return '<section class="panel clipAuto"><div id="discoveryStatus"></div>'+
+   '<details id="discoveryOptions"><summary>Automatic download settings</summary>'+
+   '<form id="discoveryForm"><div class="fields">'+
+   pair(field('scope','Search in',c.scope,discoveryScopes),field('period','Clip age',c.period,{'24hr':'Last 24 hours','7d':'Last 7 days','30d':'Last 30 days'}))+
+   '<small id="discoveryHint"></small>'+
+   '<div id="discoveryNames">'+field('sources','Channels or categories',c.sources.join('\n'),'textarea','spellcheck="false" maxlength="900" placeholder="One name per line"')+'</div>'+
+   '<div class="discoveryLimits">'+number('every','Search every (hours)',1,24)+number('perDay','Downloads per 24 hours',1,25)+
+   number('minViews','Minimum views',0,1000000)+number('minSeconds','Minimum seconds',5,60)+'</div>'+
+   '<small>Solo ranks English clips by views and age, skips duplicates and credits each streamer. Review each Short before publishing.</small>'+
+   field('permission','I have permission to download and edit clips from these sources.',false,'check','required')+
+   '</div><div class="save"><output role="status"></output><button class="primary" id="discoverySave">Enable and search</button></div></form>'+
+   '</details></section>';
+}
+function discoveryPanel(s){
+ const c=s.config,full=s.today>=c.perDay,active=s.working||s.remaining;
+ const label=!c.enabled?'Off':active?'Running':full?'Daily limit':s.error?'Check results':'On';
+ const scope=c.scope==='popular'?'Top 10 categories':c.sources.join(', ');
+ const next=s.next>state.now?new Date(s.next*1000).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit'}):'Queued';
+ const summary=c.enabled?esc(scope)+' · '+s.today+' of '+c.perDay+' saved in the last 24 hours':
+   'Find popular English clips on a schedule and send them to the editor. No channel names or Twitch sign-in required.';
+ const last=s.checked?'Last search '+age(s.checked)+' · '+s.found+' eligible · '+s.added+' saved'+(s.failed?' · '+s.failed+' failed':''):'';
+ return head('Automatic Twitch clips',pill(label,!c.enabled?'':active?'busy':s.error?'wait':'good'))+
+   '<div class="fields"><div class="between"><div><p>'+summary+'</p>'+
+   (c.enabled?'<small>'+esc([last,active?s.working||'Downloads queued':'Next search · '+next].filter(Boolean).join(' · '))+'</small>':'')+
+   '</div><div class="line">'+(c.enabled?
+      '<button data-twitch="discover-now" '+(active||full||s.next<=state.now?'disabled':'')+'>Search now</button><button data-twitch="discovery">Turn off</button>':
+      '<button class="primary" id="setupDiscovery">Set up</button>')+'</div></div>'+
+   (s.checked&&!s.error&&!s.missing?.length&&!s.found?'<small>No new matches. Try a longer date range or a lower view count.</small>':'')+
+   (s.error?'<p class="wait">'+esc(s.error)+'</p>':'')+
+   (s.missing?.length?'<p class="wait">Check these names · '+esc(s.missing.join(', '))+'</p>':'')+'</div>';
+}
+function bindDiscovery(){
+ const form=$('discoveryForm'),scope=form.elements.scope,sources=form.elements.sources;
+ const out=form.querySelector('output'),options=$('discoveryOptions');
+ function sourceField(){
+   $('discoveryHint').textContent=scope.value==='popular'?'Search the 10 most popular categories on Twitch. No channel names needed.':
+     scope.value==='channels'?'Enter up to 10 Twitch names or channel links.':'Enter up to 10 names exactly as they appear on Twitch.';
+   $('discoveryNames').hidden=scope.value==='popular';
+   sources.required=scope.value!=='popular';
+   sources.placeholder=scope.value==='channels'?'One Twitch channel per line':'One category per line, such as Just Chatting';
+ }
+ sourceField();
+ scope.onchange=()=>{sources.value='';sourceField()};
+ $('discoveryStatus').onclick=ev=>{
+   if(ev.target.closest('#setupDiscovery')){options.open=true;scope.focus()}
+ };
+ form.oninput=ev=>{
+   if(ev.target===scope||ev.target===sources)form.elements.permission.checked=false;
+   notice(out,'Unsaved changes');
+ };
+ form.onsubmit=async ev=>{
+   ev.preventDefault();
+   const button=$('discoverySave');
+   button.disabled=true;
+   try{
+     state.settings=await post('settings/twitch-discovery',{...values(form),enabled:true});
+     form.elements.permission.checked=false;
+     options.open=false;
+     notice(out,'');
+     draw();
+   }catch(err){notice(out,err.message,true)}
+   finally{button.disabled=false}
+ };
+}
+
 function drawTwitch(){
  const t=state.settings.twitch,c=t.config,batch=t.batch;
  if(!$('twitchForm')){
    const number=(k,l,min,max)=>field(k,l,c[k],'number','required min="'+min+'" max="'+max+'"');
    const lines=(k,l,hint)=>'<label class="field">'+l+'<textarea rows="3" name="'+k+'" spellcheck="false" placeholder="'+hint+'">'+esc(c[k].join('\n'))+'</textarea></label>';
-   $('content').innerHTML='<div class="setup clipSetup"><div>'+downloadForm(batch)+'</div><div>'+
+   $('content').innerHTML=discoveryForm(t.discovery.config)+'<div class="setup clipSetup"><div>'+downloadForm(batch)+'</div><div>'+
      '<section class="panel" id="downloads"></section>'+
      '<section class="panel">'+head('In production',link('shorts','Shorts library'))+'<div class="fields" id="twitchRecent"></div></section></div></div>'+
-     '<details class="clipAdvanced" '+(t.connected||t.flow||t.waiting?'open':'')+'><summary>Optional Twitch account · scheduled searches and file uploads</summary>'+
+     '<details class="clipAdvanced" '+(t.connected||t.flow||t.waiting?'open':'')+'><summary>Optional Twitch account · API search and file uploads</summary>'+
      '<div class="setup"><div><section class="panel" id="twitchNow"></section>'+
      '<section class="panel">'+head('Popular clips found','<small id="foundCount"></small>')+'<div class="fields">'+
        '<small>Send the visible results to the downloader or choose Add file for an MP4 you already have.</small><button type="button" id="useFound">Use all listed links</button>'+
@@ -156,6 +224,7 @@ function drawTwitch(){
      '<small>With both lists empty, Solo searches the 12 most watched categories right now.</small>'+
      '</div><div class="save"><output role="status"></output><button class="primary">Save settings</button></div></form></div></div></details>';
    bindDownloads();
+   bindDiscovery();
    const form=$('twitchForm'),message=form.querySelector('output');
    form.oninput=()=>notice(message,'Unsaved changes');
    form.onsubmit=async ev=>{
@@ -187,6 +256,8 @@ function drawTwitch(){
      ev.target.value='';
    };
  }
+ show('discoveryStatus',discoveryPanel(t.discovery));
+ $('discoverySave').textContent=t.discovery.config.enabled?'Save and search':'Enable and search';
  show('downloads',batchPanel(batch));
  $('clipImports').querySelector('button').disabled=batchActive(batch);
  $('useFound').disabled=!t.clips.length||batchActive(batch);
@@ -210,7 +281,7 @@ function drawTwitch(){
 async function twitchAction(b){
  const op=b.dataset.twitch;
  if(op==='disconnect'&&state.settings.twitch.connected&&!confirm('Remove the saved Twitch sign-in from Solo?'))return;
- const data=op==='connect'?{client:$('twitchClient').value}:op==='hide'?{clip:b.dataset.id}:{};
+ const data=op==='discovery'?{enabled:false}:op==='connect'?{client:$('twitchClient').value}:op==='hide'?{clip:b.dataset.id}:{};
  b.disabled=true;
  try{
    state.settings=await post('settings/twitch-'+op,data);

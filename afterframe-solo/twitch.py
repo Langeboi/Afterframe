@@ -401,7 +401,8 @@ def keep(state, clip, part, how, source=None):
         saved = records(state)
         row = saved.get(clip)
         if source is not None:
-            if row and row["status"] in ("ready", "done"):
+            if row and (row["status"] in ("ready", "done") or
+                        (source.get("discovered") and row["status"] == "hidden")):
                 return None
             row = saved[clip] = source
         if not row or row["status"] in ("ready", "done"):

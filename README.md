@@ -1,6 +1,6 @@
 # Afterframe
 
-Solo starts eligible TV and movie work at boot. [Clips → Download all](afterframe-solo/README.md#download-clips) imports public Twitch, YouTube, TikTok and Instagram links or popular clips from Twitch channels without a developer account. YouTube auto-upload starts off.
+Solo starts eligible TV and movie work at boot. [Automatic Twitch clips](afterframe-solo/README.md#automatic-twitch-clips) can find and download popular clips on a schedule without channel names or a Twitch login. [Clips → Download all](afterframe-solo/README.md#download-clips) imports public Twitch, YouTube, TikTok and Instagram links or popular clips from Twitch channels without a developer account. YouTube auto-upload starts off.
 
 [View all three dashboard concepts on GitHub](design/README.md) or download the [interactive comparison](design/Afterframe.html) and open it locally. The examples use sample data.
 

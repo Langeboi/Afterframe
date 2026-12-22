@@ -91,7 +91,7 @@ def download_error(message):
 
 def extract(url, site, directory, limit=None):
     """Bound the process lifetime, output directory and extractor selection."""
-    fields = "id,display_id,title,channel,uploader,uploader_id,categories,duration,timestamp,view_count,language,section_start,section_end"
+    fields = "id,display_id,title,channel,channel_id,uploader,uploader_id,categories,duration,timestamp,view_count,language,section_start,section_end"
     args = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
             "--compat-options", "no-certifi", "--no-progress", "--no-warnings", "--socket-timeout", "18",
             "--retries", "1", "--extractor-retries", "1", "--use-extractors",
@@ -177,6 +177,8 @@ def download(state, job, directory):
     owner = meta.get("channel") or meta.get("uploader")
     if site == "TikTok" and re.fullmatch(r"[0-9]{6,24}", str(meta.get("id"))):
         clip = "tt_"+str(meta["id"])
+    if job.get("broadcaster") and str(meta.get("channel_id")) != job["broadcaster"]:
+        raise Invalid("The broadcaster does not match the discovered clip.")
     if site == "Twitch" and not meta.get("channel"):
         raise Invalid("Missing Twitch broadcaster credit.")
     if not owner:
@@ -193,7 +195,9 @@ def download(state, job, directory):
                game=clean((meta.get("categories") or [""])[0], 80) if site=="Twitch" else "",
                views=int(meta.get("view_count") or 0), seconds=duration, created=meta.get("timestamp") or now,
                found=now, status="new", imported=True, silent=silent)
-    how = site+" link"+(" · video only" if silent else "")
+    if job.get("broadcaster"):
+        row.update(discovered=True, login=job["login"], game=row["game"] or job["game"])
+    how = ("Twitch discovery" if row.get("discovered") else site+" link")+(" · video only" if silent else "")
     key = twitch.keep(state, clip, path, how, source=row)
     if not key:
         return "duplicate", "Already collected"
@@ -209,19 +213,23 @@ def save(state, batch):
     write(state/"twitch"/"imports.json", batch)
 
 
-def enqueue(state, data):
-    if data.get("permission") is not True:
-        raise Invalid("Confirm permission to download and edit these clips.")
-    links, channels = data.get("links", ""), data.get("channels", "")
-    if not isinstance(links, str) or not isinstance(channels, str):
-        raise Invalid("Enter one link or channel per line.")
+def channel_names(channels):
     names = []
     for line in channels.splitlines():
         if line.strip():
             page = re.fullmatch(r"(?:https?://)?(?:www\.)?twitch\.tv/([a-z0-9_]{2,25})(?:/clips)?/?(?:[?#].*)?",
                                 line.strip(), re.IGNORECASE)
             names.append(page[1] if page else line)
-    logins = twitch.names(names, 10, True)
+    return twitch.names(names, 10, True)
+
+
+def enqueue(state, data):
+    if data.get("permission") is not True:
+        raise Invalid("Confirm permission to download and edit these clips.")
+    links, channels = data.get("links", ""), data.get("channels", "")
+    if not isinstance(links, str) or not isinstance(channels, str):
+        raise Invalid("Enter one link or channel per line.")
+    logins = channel_names(channels)
     period, limit = data.get("period", "7d"), data.get("limit", 10)
     if type(limit) is not int or not 1 <= limit <= 100 or period not in RANGES:
         raise Invalid("Choose a date range and 1–100 clips per channel.")
@@ -302,14 +310,3 @@ def step(state):
         current.update(status=outcome, message=message)
         save(state, batch)
     return True
-
-
-def monitor(stop, state):
-    while not stop.is_set():
-        try:
-            if not step(state):
-                WAKE.wait(5)
-                WAKE.clear()
-        except Exception as exc:
-            log.event("Clip queue unavailable", level="error", error=type(exc).__name__)
-            stop.wait(30)

@@ -4,6 +4,12 @@ Control uses a near-black background with blue highlights. These screenshots sho
 
 [![Solo dashboard showing the current render, next episodes, Twitch search and both YouTube channels](Afterframe-Midnight.png)](Afterframe-Midnight.png)
 
+## Automatic Twitch clips
+
+[![Automatic Twitch discovery with category, age, interval and daily limits](Afterframe-Discovery.png)](Afterframe-Discovery.png)
+
+See [Automatic Twitch clips](../afterframe-solo/README.md#automatic-twitch-clips) for setup.
+
 ## Clip downloader
 
 [![Clips page with the public link and channel inputs, a completed batch and the editing queue](Afterframe-Clips.png)](Afterframe-Clips.png)
