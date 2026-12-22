@@ -10,6 +10,7 @@ from starlette.responses import RedirectResponse
 import media
 import feedback
 import twitch
+import clip_download
 import dashboard_password as auth
 from contextlib import asynccontextmanager
 import json
@@ -43,6 +44,7 @@ async def startup(app):
         t.event("Set dashboard password to enable access", level="warn")
     stop=threading.Event()
     threading.Thread(target=twitch.monitor,args=(stop,STATE),daemon=True).start()
+    threading.Thread(target=clip_download.monitor,args=(stop,STATE),daemon=True).start()
     thread=None
     if edition.RELEASE:
         thread=threading.Thread(target=autopilot.monitor,args=(stop,STATE,OUT,clip_file),daemon=True)
@@ -514,7 +516,7 @@ def taste(base):
 
 def settings():
     processing=prefs.pipeline(STATE)
-    return dict(reasons=feedback.REASONS,taste=taste(processing["score"]),finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),twitch=twitch.status(STATE),next=media.next_video(STATE,EXCHANGE),autopilot=autopilot.status(STATE),processing=processing,youtube=prefs.defaults(STATE),
+    return dict(reasons=feedback.REASONS,taste=taste(processing["score"]),finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),twitch=dict(twitch.status(STATE),batch=clip_download.status(STATE)),next=media.next_video(STATE,EXCHANGE),autopilot=autopilot.status(STATE),processing=processing,youtube=prefs.defaults(STATE),
                 connection=youtube.connection(),twitchConnection=youtube.connection("twitch"),
                 secondConnection=youtube.connection("media2"),
                 thirdConnection=youtube.connection("media3"),categories=prefs.CATEGORIES,
@@ -753,6 +755,10 @@ def change_twitch(op,data):
         if op=="settings":
             write(STATE/"twitch-settings.json",twitch.validate(data))
             t.event("Twitch settings saved")
+        elif op=="download":
+            clip_download.enqueue(STATE,data)
+        elif op in ("retry","stop"):
+            clip_download.control(STATE,op)
         elif op=="connect":
             twitch.begin(data.get("client"))
         elif op=="disconnect":

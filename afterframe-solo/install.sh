@@ -65,7 +65,7 @@ pip_install=("$app/venv/bin/python" -m pip install --no-cache-dir)
 if nvidia-smi -L >/dev/null 2>&1; then
     "${pip_install[@]}" nvidia-cublas-cu12==12.6.4.1 nvidia-cudnn-cu12==9.5.1.17 || echo 'CUDA packages unavailable. CPU fallback enabled.' >&2
 fi
-install -m 644 dashboard_password.py screening.py ambience.py accents.py short_metadata.py short_review.py story_arc.py caption_sync.py feedback.py audio_cues.py focus.py close.py yunet.onnx yunet-LICENSE media.py twitch.py twitch_edit.py subtitles.py edition.py autopilot.py preferences.py delivery.py common.py telemetry.py preflight.py controller.py dashboard.py render.py youtube.py status.py worker.py resources.py speech.py "$app"
+install -m 644 dashboard_password.py screening.py ambience.py accents.py short_metadata.py short_review.py story_arc.py caption_sync.py feedback.py audio_cues.py focus.py close.py yunet.onnx yunet-LICENSE media.py clip_download.py twitch.py twitch_edit.py subtitles.py edition.py autopilot.py preferences.py delivery.py common.py telemetry.py preflight.py controller.py dashboard.py render.py youtube.py status.py worker.py resources.py speech.py "$app"
 install -m 644 web/cover-*.webp web/twitch.js web/settings.js web/series.js web/overview.js web/app.js web/index.html web/style.css "$app/web"
 install -m 755 native/launch "$app/launch"
 for service in controller dashboard; do

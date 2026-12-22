@@ -48,19 +48,20 @@ def loudest(path, duration):
 
 def wording(source, words, writer):
     """Title, headline and description, from the local model when it is available."""
-    fallback = source.get("title") or source["streamer"]+" on Twitch"
-    result = dict(title=fallback[:64], description=f"{source['streamer']} live on Twitch"
+    platform = source.get("platform", "Twitch")
+    fallback = source.get("title") or source["streamer"]+" on "+platform
+    result = dict(title=fallback[:64], description=f"{source['streamer']} on {platform}"
                   + (f", playing {source['game']}." if is_game(source) else "."))
     if not writer:
         return result
     dialogue = clean(" ".join(w[2] for w in words), 1500)
     facts = " ".join([dialogue, source.get("title", ""), source["streamer"], source.get("login", ""), source.get("game", "")])
     try:
-        draft = writer(TASK, dict(streamer=source["streamer"], game=source.get("game", ""), clip_title=source.get("title", ""),
+        draft = writer(TASK.replace("Twitch", platform), dict(streamer=source["streamer"], game=source.get("game", ""), clip_title=source.get("title", ""),
                                   dialogue=dialogue), FIELDS)
         title, headline, body = (clean(draft[k], 300) for k in ("title", "headline", "description"))
     except (OSError, ValueError, TypeError, KeyError) as exc:
-        t.event("Clip text writer unavailable, using the Twitch title", level="warn", error=type(exc).__name__)
+        t.event("Clip text writer unavailable, using the source title", level="warn", error=type(exc).__name__)
         return result
     if 8 <= len(title) <= 64 and short_metadata.supported(title, facts):
         result["title"] = title
@@ -86,10 +87,13 @@ def plan(path, info, words, writer=None):
     edit = dict(turn=turn, payoff=round(payoff, 3), tail=round(max(0, duration-words[-1][1]) if words else 0, 3),
                 turn_word=max(0, bisect_right([w[0] for w in words], turn)-1), tone="urgent", editor="clip")
     game = source.get("game", "")
+    platform = source.get("platform", "Twitch")
+    credit = ("twitch.tv/"+(source.get("login") or source["streamer"]) if platform == "Twitch"
+              else platform+" · "+source["streamer"])
     return [dict(start=0, end=duration, words=words, edit=edit, genre="Gaming" if is_game(source) else "Entertainment",
-                 tags=[x for x in (source["streamer"], game, "Twitch clips") if x],
-                 credit="twitch.tv/"+(source.get("login") or source["streamer"]),
-                 topics=[x for x in (game,) if x], twitch={k: source.get(k, "") for k in ("url", "streamer", "login", "clipper", "game")},
+                 tags=[x for x in (source["streamer"], game, platform+" clips") if x],
+                 credit=credit,
+                 topics=[x for x in (game,) if x], twitch=dict(source, platform=platform),
                  **wording(source, words, writer))]
 
 
@@ -219,8 +223,9 @@ def zooms(clip):
 
 def credit(clip):
     source = clip["twitch"]
-    lines = [f"Clip from {source['streamer']} on Twitch" + (f" · {source['game']}" if source.get("game") else ""), source["url"]]
-    if source.get("login"):
+    platform = source.get("platform", "Twitch")
+    lines = [f"Clip from {source['streamer']} on {platform}" + (f" · {source['game']}" if source.get("game") else ""), source["url"]]
+    if platform == "Twitch" and source.get("login"):
         lines.append("https://www.twitch.tv/"+source["login"])
     if source.get("clipper"):
         lines.append("Clipped by "+source["clipper"])
@@ -234,7 +239,7 @@ def publication(clip):
     if source["streamer"].casefold() not in title.casefold() and len(title)+3+len(source["streamer"]) <= 100:
         title += " | "+source["streamer"]
     tags = []
-    for item in (source["streamer"], source.get("game", ""), "TwitchClips"):
+    for item in (source["streamer"], source.get("game", ""), source.get("platform","Twitch")+"Clips"):
         tag = "".join(w[:1].upper()+w[1:] for w in re.findall(r"[^\W_]+", item))
         if 2 <= len(tag) <= 32 and not tag.isdigit() and tag.casefold() not in {x.casefold() for x in tags}:
             tags.append(tag)

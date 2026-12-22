@@ -127,7 +127,7 @@ function connectionPanel(){
  extraCard('media2',state.settings.secondConnection,'TV & movies · second channel',state.settings.connection.channel.id)+
  extraCard('media3',state.settings.thirdConnection,'TV & movies · third channel',state.settings.secondConnection?.channel.id)+
  channelCard('twitch',state.settings.twitchConnection,'Twitch clips')+
- '<section class="panel"><div class="fields"><p>Twitch clips stay local until their own channel is connected. Up to three TV & movies channels share the same Shorts, and each Short goes to only one of them. Connecting, switching or disconnecting a channel turns off auto-upload.</p></div></section>'+
+ '<section class="panel"><div class="fields"><p>Public clip imports use the Twitch clips channel and wait for manual review. Up to three TV & movies channels share the same Shorts, and each Short goes to only one of them. Connecting, switching or disconnecting a channel turns off auto-upload.</p></div></section>'+
  '<section class="panel">'+head('Local exports')+'<div class="fields"><p>Open a finished short to review its title, description and audience. Download the video and metadata as a Studio ZIP.</p>'+link('shorts','Open Shorts library')+'</div></section>';
 }
 function values(form){
@@ -388,7 +388,7 @@ function reviewMode(){
  '<small>25 a day means one about every hour. YouTube allows 100 uploads a day per Google project.</small>'+
  (second?field('includeSecond','Also publish to '+esc(second.name)+' · '+esc(second.id)+'. Each Short goes to one channel only.',true,'check'):'')+
  (third?field('includeThird','Also publish to '+esc(third.name)+' · '+esc(third.id)+'. Each Short goes to one channel only.',true,'check'):'')+
- (twitch.id?field('includeTwitch','Publish future Twitch clips to '+esc(twitch.name)+' · '+esc(twitch.id),false,'check'):
+ (twitch.id?field('includeTwitch','Publish future clips from the optional Twitch account to '+esc(twitch.name)+' · '+esc(twitch.id),false,'check'):
  '<small>Twitch clips stay local. Connect their channel to include them.</small>')+
  field('rights','I have permission to publish all selected material.',false,'check','required')+
  field('confirm','Allow automatic '+esc(defaults.privacy)+' uploads to the selected channels.',false,'check','required')+

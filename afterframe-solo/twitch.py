@@ -2,7 +2,7 @@
 
 Search works for any channel. Twitch only hands an app a clip's video when the signed-in
 account is the broadcaster or one of their editors, so automatic downloads are limited to
-those channels. Any other clip is downloaded by hand from Twitch and added on the dashboard.
+those channels. Public link imports use the separate clip_download worker.
 
 Runs in the dashboard process, which is the only one that can read the saved credentials.
 Clips land in STATE/twitch/library as <clip id>.mp4 with a .json sidecar. media.py treats that
@@ -369,8 +369,8 @@ def hide(state, clip):
 
 # Collecting the video
 
-def check_video(path, seconds):
-    """Reject a file that is not this clip before it reaches the queue."""
+def inspect_video(path):
+    """Check length and streams before using any downloaded file."""
     try:
         out = subprocess.run(["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration:stream=codec_type",
                               "-of", "json", str(path)], capture_output=True, check=True, timeout=60).stdout
@@ -379,28 +379,43 @@ def check_video(path, seconds):
         kinds = {s["codec_type"] for s in data["streams"]}
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
         raise Invalid("This file is not a readable video.") from None
-    if not {"video", "audio"} <= kinds:
+    if "video" not in kinds:
+        raise Invalid("The clip needs a video track.")
+    if not 5 <= duration <= 120:
+        raise Invalid("Choose a clip between 5 and 120 seconds.")
+    return duration, kinds
+
+
+def check_video(path, seconds):
+    duration, kinds = inspect_video(path)
+    if "audio" not in kinds:
         raise Invalid("The clip needs both picture and sound.")
-    if abs(duration-seconds) > 3:
+    if seconds is not None and abs(duration-seconds) > 3:
         raise Invalid(f"This video is {duration:.0f} seconds long and the clip is {seconds:.0f}. Check that you picked the right file.")
+    return duration
 
 
-def keep(state, clip, part, how):
+def keep(state, clip, part, how, source=None):
     """Move a checked video into the library with its credits, then mark the clip ready."""
     with LOCK:
         saved = records(state)
         row = saved.get(clip)
-        if not row or row["status"] == "ready":
+        if source is not None:
+            if row and row["status"] in ("ready", "done"):
+                return None
+            row = saved[clip] = source
+        if not row or row["status"] in ("ready", "done"):
             raise Invalid("This clip is already in the queue." if row else "This clip is no longer in the list.")
-        check_video(part, row["seconds"])
+        row["seconds"] = check_video(part, row["seconds"])
         library = folder(state)
         path = library/f"{clip}.mp4"
-        write(path.with_suffix(".json"), {k: row[k] for k in ("id", "url", "title", "streamer", "login", "clipper", "game", "views", "created")})
+        fields = ("id", "url", "title", "streamer", "login", "clipper", "game", "views", "created", "platform", "imported", "silent")
+        write(path.with_suffix(".json"), {k: row[k] for k in fields if k in row})
         os.replace(part, path)
         row.update(status="ready", how=how, ready=time.time(), key=media.file_id("twitch", path.name, path.stat()))
         row.pop("error", None)
         save_records(state, saved)
-    t.event("Twitch clip ready to edit", row["key"], label=row["streamer"]+" · "+row["title"], how=how)
+    t.event("Clip ready to edit", row["key"], label=row["streamer"]+" · "+row["title"], how=how)
     return row["key"]
 
 
@@ -463,7 +478,7 @@ def collect(state, settings):
                 refused.add(row["broadcaster"])
             with LOCK:
                 latest = records(state)
-                if row["id"] in latest:
+                if latest.get(row["id"], {}).get("status") in ("new", "failed"):
                     # A missing permission can be granted later, so it does not use up the tries.
                     latest[row["id"]].update(status="failed", error=reason, tries=row.get("tries", 0)+(not forbidden))
                     save_records(state, latest)
@@ -535,8 +550,12 @@ def tick(state):
 
 def monitor(stop, state):
     note(state, running=False)
+    next_cleanup = 0
     while not stop.wait(6):
         try:
+            if time.time() >= next_cleanup:
+                tidy(state)
+                next_cleanup = time.time()+86400
             tick(state)
         except Exception as exc:
             t.failure("Twitch check failed", exc)

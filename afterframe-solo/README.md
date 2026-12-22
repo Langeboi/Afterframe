@@ -1,6 +1,6 @@
 # Afterframe Solo 0.8
 
-Solo starts eligible TV and movie work at boot. It also searches Twitch for popular clips and turns the ones you may use into Shorts, see [Twitch clips](#twitch-clips). YouTube auto-upload starts off.
+Solo starts eligible TV and movie work at boot. Use [Clips → Download all](#download-clips) for public video links or popular clips from Twitch channels. YouTube auto-upload starts off.
 
 One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. If you still run the retired Afterframe Cluster, keep it separate: never let both watch the same inbox or share queue state.
 
@@ -15,19 +15,32 @@ For the NVIDIA deployment with TV and movie shares, see the [root installer](../
 * **Shorts today** counts available Shorts from batches completed since midnight in your browser’s time zone. **Ready for review** opens the library filtered to local, unscheduled Shorts. Both charts cover the last 24 hours.
 * CPU and GPU load come from the controller every ten seconds. CPU load covers the Linux host or VM. An unavailable reading shows a dash. The first CPU reading requires two samples.
 * **Now processing** shows elapsed time and estimated progress. Open the current job or any **Up next** row for its controls. The preview uses the last library scan, episode order and Run first selections. The controller checks each file again before processing. Illustrated covers appear until a thumbnail is available.
-* **Twitch** shows the last and next search and how many clips were found. **YouTube channels** shows the connected destinations and whether auto-upload is enabled.
+* **Clips** shows the latest download batch, failures and clips in production. **YouTube channels** shows the connected destinations and whether auto-upload is enabled.
+
+## Download clips
+
+Open **Clips** and use either input or both. [View the downloader with sample data](../design/Afterframe-Clips.png). No developer registration, account connection, API key or browser cookies are needed for the public downloader.
+
+1. Paste one link per line in **Clip links**. Supported inputs include Twitch clip pages, YouTube videos, Shorts and clip links, TikTok videos and Instagram Reels or video posts. Use individual public videos. Playlists, streams and private posts are unsupported.
+2. To find popular Twitch clips, enter up to ten channel names or channel home page links in **Twitch channels**, one per line. Pick the last 24 hours, 7 days, 30 days or all time and the number of top results to check per channel. Solo skips clips marked as non-English. The top results may include duplicates or clips outside the duration limit.
+3. Confirm permission to download and edit the selected material, then click **Download all**. Each successful import goes into the existing edit queue. The dashboard can be closed while the server works. The last channel list and range are saved. Searches here run only when requested.
+4. **Downloads** shows each item's status and error. **Stop after current** leaves completed clips intact. **Retry unfinished** retries failed or stopped entries. A dashboard restart resumes unfinished work. A new batch replaces the previous status list and keeps collected clips.
+
+Each batch can request up to 200 clips, with 1–100 results per channel. Solo works through them one at a time, checks for 2 GB of free storage before each job, and accepts MP4 video between 5 and 120 seconds up to 400 MiB. Silent posts are labeled **Video only** and skip speech recognition. Captions are designed for English speech. The downloader uses yt-dlp and a JavaScript runtime installed with the application. Some sites limit requests, require sign-in or offer no usable media to a particular server. Check **Activity logs** for the failure reason. A public link alone does not grant publishing rights.
+
+Imported Shorts credit the creator and platform and include the source URL in the description. **Public downloads wait for manual review** even with an existing auto-upload session. They use the existing Twitch clips destination for manual publishing. The original signed-in Twitch scheduler and its upload settings remain separate.
 
 ## Twitch clips
 
 Solo searches Twitch for popular English clips and edits them with the same framing, captions, speech checks and export as TV and movie Shorts.
 
-**What Twitch allows.** Anyone can search. Twitch only gives an app the video of a clip when the signed-in account is the broadcaster or one of their editors, so Solo downloads automatically from those channels alone. For any other clip, open it on Twitch, use **Share → Download** there and choose **Add file** in Solo. A clip belongs to the streamer. Get their permission before you publish it.
+**Optional Twitch account.** Use this section for scheduled searches, game filters or manual file uploads. Scheduled downloads through the Twitch API require the broadcaster or an editor. **Use all listed links** copies the visible results into the public downloader for review. **Add file** still accepts a matching MP4.
 
 **Connect.** Twitch asks for a free app registration once.
 
 1. Turn on two-factor sign-in for your Twitch account.
 2. [Register an application](https://dev.twitch.tv/console/apps/create). Use any name, `http://localhost` as the redirect URL and **Public** as the Client Type.
-3. Paste the **Client ID** under **Twitch → Twitch account** and select **Connect Twitch**. Open the link, check the code and approve. No client secret is used. The sign-in is stored in the secrets folder, readable by the dashboard alone, and expires after 30 days without use.
+3. Paste the **Client ID** under **Clips → Optional Twitch account** and select **Connect Twitch**. Open the link, check the code and approve. No client secret is used. The sign-in is stored in the secrets folder, readable by the dashboard alone, and expires after 30 days without use.
 
 **Automatic downloads.** Ask a streamer to add you under **Creator Dashboard → Community → Roles Manager** with the Editor role, then add their channel name under **Channels that made you an editor**. Clips from your own channel are included. The most popular new clips are downloaded first, up to **Automatic downloads a day**.
 

@@ -4,8 +4,8 @@ const CONSOLE='https://dev.twitch.tv/console/apps/create';
 function sourceControls(){
  const next=state.settings.next,job=next&&state.jobs.find(j=>j.key===next);
  const note=next?'Selected for the next available slot · '+(job?nameOf(job):'Waiting for source'):
-   'Eligible videos run automatically. Twitch clips are short and go first. Select a title to make it next.';
- return '<div class="mediaRun"><strong>TV, movie and Twitch Shorts</strong><p>'+esc(note)+'</p>'+
+   'Eligible videos run automatically. Downloaded clips go first. Select a title to make it next.';
+ return '<div class="mediaRun"><strong>TV, movie and clip Shorts</strong><p>'+esc(note)+'</p>'+
    (state.paused.processing?'<small>Resume processing to start.</small>':'')+
    '<div class="line">'+(next?'<button data-media-run="">Clear selection</button>':'')+'</div>'+
    '<div class="sourceCounts">'+(state.sources||[]).map(r=>
@@ -70,17 +70,78 @@ function recentClips(t){
  return rows?'<ul class="foundClips">'+rows+'</ul>':'<p>Clips show up here once their video is on the server.</p>';
 }
 
+function batchActive(batch){
+ return batch.jobs.some(j=>['waiting','working'].includes(j.status));
+}
+function batchPanel(batch){
+ const jobs=batch.jobs,clips=jobs.filter(j=>!j.channel);
+ if(!jobs.length)return head('Downloads')+'<div class="fields"><p>Add links, Twitch channels or both. Each download goes straight to the editor.</p>'+
+   '<small>Choose public clips of 5–120 seconds, up to 400 MB each. Silent videos stay silent. Captions work best with English speech.</small></div>';
+ const active=batchActive(batch),count=s=>jobs.filter(j=>j.status===s).length;
+ const pending=count('waiting')+count('working'),done=jobs.length-pending;
+ const controls=active?'<button data-twitch="stop" '+(batch.stop?'disabled':'')+'>Stop after current</button>':
+    count('failed')+count('stopped')?'<button data-twitch="retry">Retry unfinished</button>':'';
+ const labels={waiting:'Waiting',working:'Downloading',failed:'Failed',duplicate:'Skipped',ready:'Saved',stopped:'Stopped',listed:'Found'};
+ return head('Downloads',controls)+'<div class="fields"><div class="between"><strong>'+count('ready')+' of '+clips.length+' clips saved</strong>'+
+    '<small>'+pending+' pending · '+count('failed')+' failed · '+count('duplicate')+' skipped</small></div>'+
+    '<progress aria-label="Batch progress" max="'+jobs.length+'" value="'+done+'"></progress>'+
+    '<ul class="foundClips importList">'+jobs.map(j=>{
+      const label=j.channel&&j.status==='working'?'Searching':labels[j.status];
+      const title=j.channel||j.title||(j.status==='ready'?j.message:'')||j.id;
+      const details=[j.site,j.views!=null?fmt(j.views)+' views':'',title===j.message?'':j.message].filter(Boolean).join(' · ');
+      return '<li><div>'+outside(j.url,esc(title))+'<small>'+esc(details)+'</small></div>'+
+        pill(label,j.status==='failed'?'bad':j.status==='working'?'busy':j.status==='ready'?'good':'')+'</li>';
+    }).join('')+'</ul></div>';
+}
+function downloadForm(batch){
+ return '<form class="panel" id="clipImports">'+head('Download clips',pill('No sign-in','good'))+
+    '<div class="fields">'+field('links','Clip links','', 'textarea','maxlength="30000" placeholder="Paste one link per line" spellcheck="false"')+
+    '<small>Twitch clips, YouTube Shorts and videos, TikTok videos and Instagram Reels or posts.</small>'+
+    field('channels','Twitch channels',(batch.channels||[]).join('\n'),'textarea','placeholder="Channel name or twitch.tv/channel, one per line" spellcheck="false"')+
+    pair(field('period','Top clips from',batch.period||'7d',{'24hr':'Last 24 hours','7d':'Last 7 days','30d':'Last 30 days',all:'All time'}),
+         field('limit','Clips per channel',batch.limit||10,'number','min="1" max="100" required'))+
+    '<small>Up to 200 clips in a batch. Channel searches skip clips marked as non-English. Each Short waits for your review before publishing.</small>'+
+    field('permission','I have permission to download and edit these clips.',false,'check','required')+
+    '</div><div class="save"><output role="status"></output><button class="primary">'+icon('download',16)+'Download all</button></div></form>';
+}
+function bindDownloads(){
+ const form=$('clipImports'),out=form.querySelector('output'),submit=form.querySelector('button');
+ form.oninput=()=>notice(out,'');
+ form.onsubmit=async ev=>{
+   ev.preventDefault();
+   submit.disabled=true;
+   try{
+     state.settings=await post('settings/twitch-download',values(form));
+     form.elements.links.value='';
+     form.elements.permission.checked=false;
+     notice(out,'Batch queued');
+     draw();
+   }catch(err){notice(out,err.message,true)}
+   finally{submit.disabled=batchActive(state.settings.twitch.batch)}
+ };
+ $('useFound').onclick=()=>{
+   form.elements.links.value=state.settings.twitch.clips.map(c=>c.url).join('\n');
+   form.elements.channels.value='';
+   form.elements.permission.checked=false;
+   form.elements.links.focus();
+   notice(out,'Check the links and select Download all.');
+ };
+}
+
 function drawTwitch(){
- const t=state.settings.twitch,c=t.config;
+ const t=state.settings.twitch,c=t.config,batch=t.batch;
  if(!$('twitchForm')){
    const number=(k,l,min,max)=>field(k,l,c[k],'number','required min="'+min+'" max="'+max+'"');
    const lines=(k,l,hint)=>'<label class="field">'+l+'<textarea rows="3" name="'+k+'" spellcheck="false" placeholder="'+hint+'">'+esc(c[k].join('\n'))+'</textarea></label>';
-   $('content').innerHTML='<div class="setup"><div><section class="panel" id="twitchNow"></section>'+
+   $('content').innerHTML='<div class="setup clipSetup"><div>'+downloadForm(batch)+'</div><div>'+
+     '<section class="panel" id="downloads"></section>'+
+     '<section class="panel">'+head('In production',link('shorts','Shorts library'))+'<div class="fields" id="twitchRecent"></div></section></div></div>'+
+     '<details class="clipAdvanced" '+(t.connected||t.flow||t.waiting?'open':'')+'><summary>Optional Twitch account · scheduled searches and file uploads</summary>'+
+     '<div class="setup"><div><section class="panel" id="twitchNow"></section>'+
      '<section class="panel">'+head('Popular clips found','<small id="foundCount"></small>')+'<div class="fields">'+
-       '<small>For a channel that has not approved you, open the clip on Twitch, use Share and Download there, then choose Add file here.</small>'+
+       '<small>Send the visible results to the downloader or choose Add file for an MP4 you already have.</small><button type="button" id="useFound">Use all listed links</button>'+
        '<form id="twitchLink" class="line"><input name="url" type="url" required placeholder="https://clips.twitch.tv/…" aria-label="Clip link"><button>Add clip by link</button></form>'+
-       '<output id="clipStatus" role="status"></output><div id="foundClips"></div></div></section>'+
-     '<section class="panel">'+head('In production',link('shorts','Shorts library'))+'<div class="fields" id="twitchRecent"></div></section></div>'+
+       '<output id="clipStatus" role="status"></output><div id="foundClips"></div></div></section></div>'+
      '<div><section class="panel" id="twitchAccount"></section>'+
      '<form class="panel" id="twitchForm">'+head('Search and downloads')+'<div class="fields">'+
      field('enabled','Search automatically',c.enabled,'check')+
@@ -93,7 +154,8 @@ function drawTwitch(){
      lines('games','Games and categories','One per line, such as Just Chatting')+
      lines('watch','Other channels to search','One channel name per line')+
      '<small>With both lists empty, Solo searches the 12 most watched categories right now.</small>'+
-     '</div><div class="save"><output role="status"></output><button class="primary">Save settings</button></div></form></div></div>';
+     '</div><div class="save"><output role="status"></output><button class="primary">Save settings</button></div></form></div></div></details>';
+   bindDownloads();
    const form=$('twitchForm'),message=form.querySelector('output');
    form.oninput=()=>notice(message,'Unsaved changes');
    form.onsubmit=async ev=>{
@@ -125,6 +187,11 @@ function drawTwitch(){
      ev.target.value='';
    };
  }
+ show('downloads',batchPanel(batch));
+ $('clipImports').querySelector('button').disabled=batchActive(batch);
+ $('useFound').disabled=!t.clips.length||batchActive(batch);
+ const result=$('clipImports').querySelector('output');
+ if(!batchActive(batch)&&result.textContent==='Batch queued')notice(result,'Batch finished');
  const [label,tone]=twitchState(t);
  const running=state.jobs.find(j=>j.active&&j.kind==='twitch');
  show('twitchNow','<div class="twitchBanner"><div>'+icon('twitch',28)+' Twitch clips</div><strong>'+esc(label)+'</strong><span>'+

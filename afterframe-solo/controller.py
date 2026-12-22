@@ -194,7 +194,10 @@ def inspect_source(source,key,item,redo):
         if duration < shortest(item):
             raise ValueError("Video too short")
         info=dict(item,file=source.name,duration=duration)
-        info["session"]=None if redo else autopilot.admission(STATE,source,INBOX)
+        # A public link import is for review. Existing Twitch auto-upload consent
+        # only covers the original collection workflow.
+        manual = redo or info.get("twitch",{}).get("imported")
+        info["session"]=None if manual else autopilot.admission(STATE,source,INBOX)
         write(local,info)
         thumbnail(source, key, 0, duration * .23)
     return read(local),probe_data
@@ -203,8 +206,8 @@ def inspect_source(source,key,item,redo):
 def choose_audio(source,key,job,info,probe_data,settings):
     """Pick the English dialogue track once and drop work made from another track."""
     if info.get("kind")=="twitch" and "englishAudio" not in info:
-        # Clips have one soundtrack and the search only keeps English channels.
-        info.update(englishAudio=0,audioSelection="Twitch clip")
+        # Public clip downloads have a single soundtrack.
+        info.update(englishAudio=0,audioSelection="Clip soundtrack")
         write(STATE/f"{key}.json",info)
     if "englishAudio" not in info:
         t.stage("Inspecting media",key,phase="Selecting English audio")
@@ -238,8 +241,10 @@ def reuse_scene(key,job,info,redo):
 def prepare_transcript(source,key,job,info,probe_data,original):
     """Reuse English subtitles or extract speech for Whisper, then publish the request marker."""
     t.stage("Checking subtitles",key)
-    transcript,method=subtitles.reuse(source,probe_data or probe(source),info["duration"],key,english=True)
-    if transcript:
+    silent = info.get("twitch",{}).get("silent")
+    transcript,method=([], "Video only") if silent else subtitles.reuse(
+        source,probe_data or probe(source),info["duration"],key,english=True)
+    if transcript or silent:
         write(job/"words.json",transcript)
     else:
         # A crash before publishing a request may leave an uncommitted subtitle transcript.

@@ -25,7 +25,7 @@ const paths={
 function icon(name,size=18){
  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
 }
-const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to manage episodes, restart a show or redo individual Shorts.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],twitch:['Twitch','Find popular clips and turn the ones you may use into Shorts.'],youtube:['YouTube','Manage your channels, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
+const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to manage episodes, restart a show or redo individual Shorts.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],twitch:['Clips','Download public videos and turn each clip into a Short.'],youtube:['YouTube','Manage your channels, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
 let state,events=[],page,frozen=false,loading=false,failed=false,again=false;
 const fmt=(n)=>Number(n).toLocaleString();
 const time=ts=>new Date(ts*1000).toLocaleTimeString('en-GB');
@@ -256,8 +256,8 @@ function status(j){
 }
 function nameOf(j){return j.label||titlePlain(j.source)}
 function typeMatch(j){return !$('mediaType').value||(j.kind||'tv')===$('mediaType').value}
-function typeName(j){return ({news:'Tech news',movie:'Movie',twitch:'Twitch clip'})[j.kind]||'TV episode'}
-function originName(k){return ({pulse:'Pulse',twitch:'Twitch',inbox:'Local inbox',movies:'Movie share',tv:'TV share'})[k]||'Inbox'}
+function typeName(j){return ({news:'Tech news',movie:'Movie',twitch:'Online clip'})[j.kind]||'TV episode'}
+function originName(k){return ({pulse:'Pulse',twitch:'Clips',inbox:'Local inbox',movies:'Movie share',tv:'TV share'})[k]||'Inbox'}
 function sources(){
  return '<section class="panel sourceStatus">'+head('Media sources','<small>Scanned '+age(state.scanned)+'</small>')+
    (state.sources||[]).map(r=>'<div class="between">'+icon('folder')+'<b>'+originName(r.origin)+'</b><small>'+fmt(r.count)+' files</small>'+
@@ -470,7 +470,7 @@ function route(){
  $('mediaType').value='';
  $('mediaType').hidden=!!folderId||!['queue','shorts'].includes(page);
  $('visibility').hidden=$('order').hidden=page!=='shorts';
- $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='youtube'?'<label>Manage</label>':'')+'<a '+(page===k?'class="on" aria-current="page" ':'')+'href="#'+k+'">'+icon(k==='queue'?'folder':k==='logs'?'queue':k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',twitch:'Twitch',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
+ $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='youtube'?'<label>Manage</label>':'')+'<a '+(page===k?'class="on" aria-current="page" ':'')+'href="#'+k+'">'+icon(k==='queue'?'folder':k==='logs'?'queue':k==='twitch'?'download':k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',twitch:'Clips',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
  $('heading').textContent=pages[page][0];
  document.title=pages[page][0]+' · Afterframe Solo';
  $('subtitle').textContent=pages[page][1];

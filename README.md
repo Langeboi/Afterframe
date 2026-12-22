@@ -1,10 +1,10 @@
 # Afterframe
 
-Solo starts eligible TV and movie work at boot. It also searches Twitch for popular clips and turns the ones you may use into Shorts, see [Twitch clips](afterframe-solo/README.md#twitch-clips). YouTube auto-upload starts off.
+Solo starts eligible TV and movie work at boot. [Clips → Download all](afterframe-solo/README.md#download-clips) imports public Twitch, YouTube, TikTok and Instagram links or popular clips from Twitch channels without a developer account. YouTube auto-upload starts off.
 
 [View all three dashboard concepts on GitHub](design/README.md) or download the [interactive comparison](design/Afterframe.html) and open it locally. The examples use sample data.
 
-Afterframe turns TV episodes, films and Twitch clips into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. Solo supports manual publishing and [optional YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload). No Google account is needed to test.
+Afterframe turns TV episodes, films and online clips into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. Solo supports manual publishing and [optional YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload). No Google account is needed to test.
 
 | Deployment | Entry point |
 | --- | --- |

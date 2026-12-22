@@ -4,7 +4,13 @@ Control uses a near-black background with blue highlights. These screenshots sho
 
 [![Solo dashboard showing the current render, next episodes, Twitch search and both YouTube channels](Afterframe-Midnight.png)](Afterframe-Midnight.png)
 
-## Twitch clips
+## Clip downloader
+
+[![Clips page with the public link and channel inputs, a completed batch and the editing queue](Afterframe-Clips.png)](Afterframe-Clips.png)
+
+The demo uses sample data. See [Download clips](../afterframe-solo/README.md#download-clips) for supported links, limits and review steps.
+
+## Optional Twitch account
 
 [![Twitch page with the search status, popular clips, the connected account and search settings](Afterframe-Twitch.png)](Afterframe-Twitch.png)
 

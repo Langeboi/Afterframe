@@ -93,12 +93,13 @@ function upcomingPanel(upcoming){
 }
 
 function twitchPanel(){
- const t=state.settings.twitch,[label,tone]=twitchState(t);
- const note=t.error||(t.connected?fmt(t.today)+' added in the last day · '+fmt(t.waiting)+' more found':
-    'Connect Twitch to find popular clips and turn them into Shorts.');
- const action=t.connected&&!t.running&&!t.queued?'<button data-twitch="run">'+icon('search',16)+'Search now</button>':link('twitch','Open Twitch');
- return '<section class="panel twitchPanel"><div class="head"><h2><a href="#twitch">'+icon('twitch',23)+'Twitch</a></h2>'+pill(label,tone)+'</div>'+
-   '<p title="'+esc(note)+'">'+esc(note)+'</p><div class="between"><small>'+esc(searchTimes(t))+'</small>'+action+'</div></section>';
+ const t=state.settings.twitch,b=t.batch,active=batchActive(b);
+ const failed=b.jobs.filter(j=>j.status==='failed').length;
+ const label=active?'Downloading':failed?'Check downloads':'Ready';
+ const note=b.jobs.length?b.jobs.filter(j=>j.status==='ready').length+' saved · '+failed+' failed · '+b.jobs.filter(j=>j.status==='duplicate').length+' skipped':
+    'Paste links or download popular clips from Twitch channels. No sign-in needed.';
+ return '<section class="panel twitchPanel"><div class="head"><h2><a href="#twitch">'+icon('download',23)+'Clips</a></h2>'+pill(label,active?'busy':failed?'wait':'good')+'</div>'+
+   '<p>'+esc(note)+'</p><div class="between"><small>'+fmt(t.today)+' added in the last day</small>'+link('twitch','Open downloader')+'</div></section>';
 }
 
 function channelsPanel(){
@@ -113,7 +114,7 @@ function channelsPanel(){
  }
  const mode=s.autopilot.enabled?'On · '+(s.autopilot.includeTwitch||s.autopilot.includeSecond?'Several channels':'TV & movies'):'Off · Manual review';
  return '<section class="panel channelsPanel">'+head('YouTube channels',link('youtube','Manage'))+
-   row(s.connection,'TV & movies','shorts','media')+(s.secondConnection?.token?row(s.secondConnection,'TV & movies · second','shorts','media2'):'')+(s.thirdConnection?.token?row(s.thirdConnection,'TV & movies · third','shorts','media3'):'')+row(s.twitchConnection,'Twitch clips','twitch','twitch')+
+   row(s.connection,'TV & movies','shorts','media')+(s.secondConnection?.token?row(s.secondConnection,'TV & movies · second','shorts','media2'):'')+(s.thirdConnection?.token?row(s.thirdConnection,'TV & movies · third','shorts','media3'):'')+row(s.twitchConnection,'Online clips','twitch','twitch')+
    '<div class="between"><small>Auto-upload</small><b>'+esc(mode)+'</b></div></section>';
 }
 function overview(){
