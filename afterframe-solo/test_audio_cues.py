@@ -104,7 +104,7 @@ class Ranking(unittest.TestCase):
 
     def test_opening_with_only_long_payoffs_does_not_crash(self):
         # Every payoff of the opening runs past the normal limit, so it has no ranked end.
-        words = [[k * 5.0, k * 5.0 + 1, "Why?"] for k in range(13)] + [[65.0, 66.0, "Because."]]
+        words = [[k * .5, k * .5 + .4, "Why?"] for k in range(130)] + [[65.0, 66.0, "Because."]]
         seen = {}
 
         class Fake:
