@@ -310,7 +310,7 @@ function canPrioritize(j){
 }
 function firstButton(j){
  if(j.skipped)return '';
- const key=j.folder?j.waitKey:j.kind==='movie'&&canPrioritize(j)?j.key:'';
+ const key=j.folder?j.waitKey:['movie','twitch'].includes(j.kind)&&canPrioritize(j)?j.key:'';
  if(!key)return '';
  const button=(mode,on,title,label)=>'<button class="folderAction firstAction" data-first="'+key+'" data-mode="'+mode+
    '" aria-pressed="'+on+'" title="'+title+'">'+label+'</button>';

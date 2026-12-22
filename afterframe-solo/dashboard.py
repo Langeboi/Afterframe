@@ -656,8 +656,8 @@ def mutate(params,data):
             clear=data.get("clear",False)
             mode=data.get("mode","first")
             if (not isinstance(key,str) or not KEY.fullmatch(key) or type(clear) is not bool
-                    or mode not in ("first","next")):
-                raise prefs.Invalid("Choose a movie or series from the media queue.")
+                    or mode not in ("first","next","clips")):
+                raise prefs.Invalid("Choose a movie, series or clip from the media queue.")
             media.prioritize(STATE,EXCHANGE,OUT,media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE)),key,clear,mode)
         elif op in ("skip","restore"):
             key,scope=data.get("key"),data.get("scope")
