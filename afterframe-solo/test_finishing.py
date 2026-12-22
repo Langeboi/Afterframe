@@ -182,7 +182,7 @@ class Finishing(unittest.TestCase):
             # Both rows are readable together near the first spoken word at 2.04 s.
             import numpy as np
             letters=subprocess.check_output(render.FF+["-i",str(out),"-vf",
-                "crop=600:132:210:1210,scale=150:32,format=rgb24","-f","rawvideo","pipe:1"])
+                f"crop=600:132:210:{focus.CAPTION_Y-66},scale=150:32,format=rgb24","-f","rawvideo","pipe:1"])
             green=np.frombuffer(letters,np.uint8).reshape((-1,32,150,3))[:,:,:,1]
             for row in (green[:,:16],green[:,16:]):
                 first=np.flatnonzero((row>150).sum(axis=(1,2))>20)[0]

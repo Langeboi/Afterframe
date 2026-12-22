@@ -63,7 +63,7 @@ class Pipeline(unittest.TestCase):
                                      "-c:a", "aac", str(source)], check=True)
                 key = controller.identity(source)
                 job = controller.EXCHANGE/key
-                def simulate_speech(path):
+                def simulate_speech(path,model,device):
                     self.assertEqual(probe(path/"speech.flac")["streams"][0]["sample_rate"], "16000")
                     import numpy as np
                     import caption_sync
