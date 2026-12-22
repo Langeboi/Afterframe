@@ -58,7 +58,7 @@ class SoloTests(unittest.TestCase):
     def test_activity_names_each_reason_a_suggestion_was_dropped(self):
         def ask(rows,choices,*args):
             good=dict(id=0,score=90,title="Test",description="Test")
-            return [dict(good,turn=choices[0][1]),dict(good,id=999)]
+            return [dict(good,turn=len(rows)),dict(good,id=999)]
         with patch.object(worker,"ask",ask),patch.object(worker.t,"event") as event,self.assertRaises(worker.NoClips) as caught:
             worker.select(dialogue(),42)
         info=next(c.kwargs for c in event.call_args_list if c.args[0]=="No eligible scenes")

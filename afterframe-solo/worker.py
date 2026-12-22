@@ -386,7 +386,8 @@ def select(words, duration, judge=None, arc=None, admitted=None, final=None, cue
                     continue
             i, j = choices[chosen]
             turn=p.get("turn")
-            if turn is None:
+            if turn is None or turn in (i,j):
+                # Smaller models often name the punchline itself. The scene is still the right one.
                 turn=next((k for k in range(j-1,i,-1) if block[k][2].endswith(("?","!"))),(i+j)//2)
             if type(turn) is not int or not i<turn<j:
                 rejected["turn"]+=1
