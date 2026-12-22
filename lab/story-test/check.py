@@ -5,7 +5,8 @@ from report import DATA, load, save, say
 from story import DESIGNS, PROP_CHECK, SCENES
 
 URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434")
-MODEL = "qwen3-vl:8b-instruct"
+# Best first. The second one also runs on older Ollama versions.
+MODELS = ("qwen3-vl:8b-instruct", "qwen2.5vl:7b")
 FLAGS = {
     "wrong_object": "the plant bulb is missing, or is drawn as a light bulb, lamp, flame, candle or glowing food",
     "missing_mouth": "any character whose face is visible has no mouth",
@@ -29,7 +30,7 @@ def ask(path, wanted, flags):
                 "\nmatch is 0 to 10, how well the picture shows what it should.")
     schema = dict(type="object", required=["seen", *flags, "match"],
                   properties=dict(seen=dict(type="string"), **{k: dict(type="boolean") for k in flags}, match=dict(type="integer", minimum=0, maximum=10)))
-    body = dict(model=MODEL, stream=False, format=schema, keep_alive="10m", options=dict(temperature=0, num_predict=1100, num_ctx=6144),
+    body = dict(model=load("checker")["model"], stream=False, format=schema, keep_alive="10m", options=dict(temperature=0, num_predict=1100, num_ctx=6144),
                 messages=[dict(role="user", content=question, images=[base64.b64encode(raw.getvalue()).decode()])])
     req = urllib.request.Request(URL + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=600) as r:
@@ -43,13 +44,20 @@ def score(answer, flags):
 
 
 def pull():
-    say(f"Downloading {MODEL}")
-    req = urllib.request.Request(URL + "/api/pull", json.dumps(dict(model=MODEL, stream=True)).encode())
-    with urllib.request.urlopen(req, timeout=600) as r:
-        for line in r:
-            state = json.loads(line)
-            if "error" in state:
-                raise SystemExit(state["error"])
+    for model in MODELS:
+        say(f"Downloading {model}")
+        try:
+            req = urllib.request.Request(URL + "/api/pull", json.dumps(dict(model=model, stream=True)).encode())
+            with urllib.request.urlopen(req, timeout=600) as r:
+                for line in r:
+                    state = json.loads(line)
+                    if "error" in state:
+                        raise RuntimeError(state["error"])
+            save("checker", dict(model=model))
+            return
+        except (OSError, RuntimeError) as e:
+            say(f"{model} could not be downloaded: {' '.join(str(e).split())[:200]}")
+    raise SystemExit("No model to check pictures with")
 
 
 def jobs(stage):

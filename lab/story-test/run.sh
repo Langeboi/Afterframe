@@ -36,7 +36,7 @@ note() { "${DOCKER[@]}" "$IMAGE" python -c 'import sys; from report import say; 
 page() { "${DOCKER[@]}" "$IMAGE" python report.py "$1"; }
 # The checker and the image model cannot share the card, so only one of them runs at a time.
 checker_on() {
-    docker run -d --rm --name "$CHECKER" --network "$NET" --gpus all -v "$OUT/ollama:/root/.ollama" ollama/ollama:0.13.5 >/dev/null || return 1
+    docker run -d --rm --name "$CHECKER" --network "$NET" --gpus all -v "$OUT/ollama:/root/.ollama" ollama/ollama:0.40.25 >/dev/null || return 1
     for _ in $(seq 60); do docker exec "$CHECKER" ollama list >/dev/null 2>&1 && return 0; sleep 1; done
     return 1
 }
