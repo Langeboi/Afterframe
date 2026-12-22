@@ -130,11 +130,11 @@ def metadata(path,origin,relative,st,sidecar=None):
                 basis=basis,priority=priority,modified=st.st_mtime)
 
 
-def discover(inbox,strict=False,local_only=False,previous=None):
+def discover(inbox,strict=False,local_only=False,previous=None,paths=None):
     previous=previous or {}
     items={}
     health=[]
-    paths={"inbox":inbox} if local_only else roots(inbox)
+    paths=paths or ({"inbox":inbox} if local_only else roots(inbox))
     for origin,base in paths.items():
         errors=[]
         count=len(items)
@@ -197,17 +197,37 @@ def discover(inbox,strict=False,local_only=False,previous=None):
     return dict(items=items,roots=health,scanned=time.time())
 
 
+def with_clips(index,inbox):
+    """Bring the collected clips in a saved index up to date.
+
+    The controller only rescans between jobs, so during a long movie new clips would be missing
+    from the queue. Their folder is small and local, unlike the shares, so it is read every time."""
+    library=twitch_library()
+    if not library.is_dir() or library.is_symlink():
+        return index
+    found=discover(inbox,previous=index["items"],paths={"twitch":library})
+    if found["roots"][0]["errors"]:
+        return index
+    rows={k:v for k,v in index["items"].items() if v["origin"]!="twitch"}
+    for key,row in found["items"].items():
+        row.setdefault("observed",found["scanned"])
+        rows[key]=row
+    index["items"]=rows
+    index["roots"]=[r for r in index["roots"] if r["origin"]!="twitch"]+found["roots"]
+    return index
+
+
 def catalog(inbox,state,refresh=False):
     path=state/"media-index.json"
     previous={}
     if path.is_file() and not path.is_symlink():
         previous=read(path)
         if not refresh:
-            return previous
+            return with_clips(previous,inbox)
         if previous.get("mounts")!={k:str(v) for k,v in roots(inbox).items()}:
             previous={}
         if previous and 0 <= time.time()-previous["scanned"] < int(os.getenv("LIBRARY_SCAN_SECONDS","30")):
-            return previous
+            return with_clips(previous,inbox)
     index=discover(inbox,local_only=not refresh,previous=previous.get("items"))
     if refresh:
         if index["roots"]!=previous.get("roots"):
@@ -375,14 +395,20 @@ def lane_positions(keys,index):
 def prioritize(state,exchange,out,index,key,clear,mode="first"):
     """Put one title's current jobs in the priority lane. New seasons added later enter normally.
     `first` moves the title to the front and takes over from the active job at its next safe
-    point. `next` adds the title to the end of the lane. `clear` takes it out of the lane."""
+    point. `next` adds the title to the end of the lane. `clear` takes it out of the lane.
+    `clips` works like `first` for every waiting clip."""
     row=index.get(key)
     if not row:
         raise preferences.Invalid("This title is no longer in the library.")
     show=series(row)
-    if not show and row["kind"]!="movie":
-        raise preferences.Invalid("Choose a movie or series.")
-    group=[k for k,item in index.items() if series(item)==show] if show else [key]
+    if not show and row["kind"] not in ("movie","twitch"):
+        raise preferences.Invalid("Choose a movie, series or clip.")
+    if mode=="clips":
+        if row["kind"]!="twitch":
+            raise preferences.Invalid("Choose a clip.")
+        group=[k for k,item in index.items() if item["kind"]=="twitch"]
+    else:
+        group=[k for k,item in index.items() if series(item)==show] if show else [key]
     lane=priority(state)
     current=lane["keys"]
     if clear:

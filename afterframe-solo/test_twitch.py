@@ -202,6 +202,42 @@ class Collecting(Base):
         self.assertEqual(twitch.run(self.state), 0)
         self.assertEqual(self.saved()["FriendClip"], "ready")
 
+    def test_clips_can_be_queued_while_a_movie_is_running(self):
+        (controller.INBOX/"Long Movie (2020).mp4").touch()
+        started = []
+        overtaken = []
+        with patch.dict(os.environ, LIBRARY_SCAN_SECONDS="3600"):
+            def process(path, key, item, admitted):
+                started.append(item["kind"])
+                if len(started) > 1:
+                    (controller.OUT/key).mkdir()
+                    return
+                # The controller is busy, so nothing rescans the library.
+                self.connect()
+                self.options(approved=["friend"])
+                twitch.run(self.state)
+                rows = media.catalog(controller.INBOX, self.state)["items"]
+                clips = [k for k, v in rows.items() if v["kind"] == "twitch"]
+                self.assertEqual(len(clips), 3)
+                self.assertTrue(admitted())
+                media.prioritize(self.state, controller.EXCHANGE, controller.OUT, rows, clips[0], False)
+                self.assertEqual(media.priority(self.state)["keys"], [clips[0]])
+                media.prioritize(self.state, controller.EXCHANGE, controller.OUT, rows, clips[1], False, "clips")
+                self.assertEqual(set(media.priority(self.state)["front"]), set(clips))
+                overtaken.append(not admitted())
+            seen = {}
+            with patch.object(controller, "process", side_effect=process):
+                controller.tick(seen)
+                self.assertEqual(overtaken, [True])
+                controller.tick(seen)
+        self.assertEqual(started, ["movie", "twitch"])
+        movie = next(k for k, v in media.catalog(controller.INBOX, self.state)["items"].items() if v["kind"] == "movie")
+        with self.assertRaises(Invalid):
+            media.prioritize(self.state, controller.EXCHANGE, controller.OUT, media.catalog(controller.INBOX, self.state)["items"], movie, False, "clips")
+        # A removed clip leaves the queue at once too.
+        next(twitch.folder(self.state).glob("*.mp4")).unlink()
+        self.assertEqual(sum(v["kind"] == "twitch" for v in media.catalog(controller.INBOX, self.state)["items"].values()), 2)
+
     def test_daily_limit_takes_the_most_popular_first(self):
         self.connect()
         self.options(approved=["friend"], perDay=1)
