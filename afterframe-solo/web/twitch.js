@@ -60,14 +60,26 @@ function foundList(t){
    (t.waiting>t.clips.length?'<small>'+(t.waiting-t.clips.length)+' more below these in popularity.</small>':''):
    '<p>'+(t.connected?t.checked?'No waiting clips. Lower the minimum views or add games and channels to find more.':'The first search is about to start.':'Connect Twitch to start looking for clips.')+'</p>';
 }
+function waitingClips(){
+ const waiting=state.jobs.filter(j=>j.kind==='twitch'&&canPrioritize(j));
+ if(!waiting.length)return '';
+ const active=state.jobs.find(j=>j.active),busy=active&&active.kind!=='twitch';
+ const first=waiting.every(j=>j.runFirst);
+ const count=waiting.length===1?'1 clip is':waiting.length+' clips are';
+ const note=state.paused.processing?'Resume processing to edit them.':!state.nodes.controller.online?'The server is offline.':
+   busy?(first?'They start when '+nameOf(active)+' reaches its next safe point.':'They start when '+nameOf(active)+' is done. Edit clips first pauses it at its next safe point and resumes it later.'):
+   'They run one after another.';
+ return '<div class="between"><small>'+esc(count+' waiting to be edited. '+note)+'</small>'+
+   (busy&&!first&&!state.paused.processing?'<button class="primary" data-first="'+waiting[0].key+'" data-mode="clips" aria-pressed="false">Edit clips first</button>':'')+'</div>';
+}
 function recentClips(t){
  const rows=t.recent.map(r=>{
    const job=state.jobs.find(j=>j.key===r.key);
    const done=job?.clips[0];
    return '<li class="foundClip"><div class="rowLabel"><b>'+esc(r.title||'Untitled clip')+'</b><small>'+esc(r.streamer+' · '+(r.how||''))+'</small></div><div class="line">'+
-     (job?status(job):pill('Waiting for the next scan'))+(done?'<button data-clip="'+job.key+':'+done.index+'">Review</button>':job?'<button data-episode="'+job.key+'">Details</button>':'')+'</div></li>';
+     (job?status(job)+firstButton(job):pill('Waiting for the next scan'))+(done?'<button data-clip="'+job.key+':'+done.index+'">Review</button>':job?'<button data-episode="'+job.key+'">Details</button>':'')+'</div></li>';
  }).join('');
- return rows?'<ul class="foundClips">'+rows+'</ul>':'<p>Clips show up here once their video is on the server.</p>';
+ return rows?waitingClips()+'<ul class="foundClips">'+rows+'</ul>':'<p>Clips show up here once their video is on the server.</p>';
 }
 
 function batchActive(batch){
