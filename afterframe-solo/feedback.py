@@ -47,7 +47,7 @@ def deleted(state):
     rows = []
     for marker in state.glob("deleted-*-*.json"):
         record = _load(marker)
-        if isinstance(record, dict) and "title" in record:
+        if isinstance(record, dict) and "title" in record and record.get("editor") != "clip":
             rows.append(("deleted", record, marker.stat().st_mtime))
     return rows
 
@@ -64,7 +64,7 @@ def kept(state, out):
     manifests = {}
     for sent in ledger.glob("*.sent"):
         receipt = _load(sent)
-        if not isinstance(receipt, dict) or receipt.get("automatic") or receipt.get("destination") == "pulse":
+        if not isinstance(receipt, dict) or receipt.get("automatic") or receipt.get("destination") in ("pulse", "twitch"):
             continue
         try:
             key, n = sent.stem.rsplit("-", 1)

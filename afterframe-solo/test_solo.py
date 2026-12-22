@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 from common import write, read
 import resources
-import pulse
 from test_pipeline import dialogue, judge
 import worker
 import telemetry as t
@@ -69,10 +68,6 @@ class SoloTests(unittest.TestCase):
             resources.configure()
             self.assertEqual(resources.AUTOMATIC["llm"],"qwen3:4b")
             self.assertEqual(resources.live()["automatic"]["llm"],"qwen3:4b")
-
-    def test_automatic_pulse_writer(self):
-        self.assertEqual(pulse.automatic_writer(9000),"qwen2.5:7b")
-        self.assertEqual(pulse.automatic_writer(None),"qwen2.5:3b")
 
     @patch.dict("os.environ",RANKING="auto")
     @patch.object(worker,"ollama_ready",side_effect=ConnectionRefusedError)

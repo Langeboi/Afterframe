@@ -30,7 +30,15 @@ def roots(inbox):
             if any(path.is_relative_to(p) or p.is_relative_to(path) for p in paths.values()):
                 raise ValueError("Use separate, non-overlapping media roots")
             paths[key]=path
+    clips=twitch_library()
+    if clips.is_dir() and not clips.is_symlink():
+        paths["twitch"]=clips
     return paths
+
+
+def twitch_library():
+    """Clips collected by twitch.py. Written by Solo itself, unlike the read-only shares."""
+    return Path(os.getenv("STATE","/state"))/"twitch"/"library"
 
 
 def location(path,inbox):
@@ -58,7 +66,17 @@ def release(value):
             pass
 
 
+def twitch_metadata(path,relative,st):
+    """Clip details come from the sidecar twitch.py saves next to the video."""
+    source=read(path.with_suffix(".json"))
+    day=datetime.fromtimestamp(source["created"],timezone.utc).date()
+    return dict(origin="twitch",relative=relative,kind="twitch",label=clean(source["streamer"]+" · "+source["title"],90),
+                date=day.isoformat(),basis="Clipped",priority=[day.toordinal(),0,0,int(st.st_mtime)],modified=st.st_mtime,twitch=source)
+
+
 def metadata(path,origin,relative,st,sidecar=None):
+    if origin=="twitch":
+        return twitch_metadata(path,relative,st)
     stem=path.stem
     ep=EP.search(stem)
     parent=Path(relative).parent.name
@@ -160,6 +178,10 @@ def discover(inbox,strict=False,local_only=False,previous=None):
                             items[key]=dict(metadata(path,origin,relative,st,nfo),nfo=stamp)
                     except OSError as exc:
                         problem(exc)
+                    except (ValueError,KeyError,TypeError):
+                        # A clip whose details were damaged. Shares never raise these.
+                        if origin!="twitch":
+                            raise
         health.append(dict(origin=origin,count=len(items)-count,errors=len(errors)))
     # For undated episodes of one show, sort the available date slots by season/episode.
     # This keeps a recently copied older season from jumping ahead of the actual newest episode.
@@ -261,7 +283,7 @@ def redo(state,exchange,index,data):
     """Create independent work, plan, draft and upload identities for local review."""
     scope,key,clip=data.get("scope"),data.get("key"),data.get("clip")
     if (scope not in ("series","episode","short") or not isinstance(key,str)
-            or not re.fullmatch("[a-f0-9]{20}",key) or os.getenv("PULSE_ONLY")=="1"):
+            or not re.fullmatch("[a-f0-9]{20}",key)):
         raise preferences.Invalid("Choose a series, episode or Short.")
     history=revisions(state)
     source=history.get(key,{}).get("source",key)
@@ -393,10 +415,29 @@ def prioritize(state,exchange,out,index,key,clear,mode="first"):
     t.event("Title selected to run first",key,label=label,count=len(keys))
 
 
+def next_video(state,exchange):
+    """The single video picked with Make Shorts next, until it finishes or fails."""
+    target=preferences.stored(state/"media-release.json",{}).get("target","")
+    if (isinstance(target,str) and re.fullmatch("[a-f0-9]{20}",target) and not (state/f"{target}.error.json").exists()
+            and not (exchange/target/"done.json").exists()
+            and not (exchange/target/"analysis-error.json").exists()):
+        return target
+    return ""
+
+
+def choose_next(state,exchange,target):
+    if target and (exchange/"processing.pause").exists():
+        raise preferences.Invalid("Resume processing first.")
+    write(state/"media-release.json",dict(target=target))
+    t.event("Next video changed",target=target or "schedule")
+
+
 def queue_order(index,first,order,selected):
     ordered=schedule(index,first,order)
+    # Twitch clips are short and date quickly, so they run between episodes, not after the library.
+    ordered.sort(key=lambda k:(k!=first,index[k]["kind"]!="twitch"))
     if selected:
-        # The priority lane runs in its own order. A single-video Pulse release still leads.
+        # The priority lane runs in its own order.
         rank={k:i for i,k in enumerate(selected)} if not isinstance(selected,(set,frozenset)) else dict.fromkeys(selected,0)
         ordered.sort(key=lambda k:(k!=first,k not in rank,rank.get(k,0)))
     return ordered
@@ -413,7 +454,9 @@ def queue(inbox,state,seen,exchange,first=""):
             return
         info=index[key]
         source=info.get("redo",{}).get("source",key)
-        if info.get("superseded") or now-seen[source]<int(os.getenv("SETTLE_SECONDS","90")):
+        # Collected clips appear complete, so only shares and the inbox need time to settle.
+        settle=0 if info["origin"]=="twitch" else int(os.getenv("SETTLE_SECONDS","90"))
+        if info.get("superseded") or now-seen[source]<settle:
             continue
         if ((exchange/key/"done.json").exists() or (state/f"{key}.error.json").exists()
                 or (exchange/key/"analysis-error.json").exists()):

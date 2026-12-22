@@ -7,6 +7,7 @@ import media
 import subtitles
 import short_metadata
 import screening
+import twitch_edit
 import os
 import threading
 import tempfile
@@ -21,7 +22,6 @@ import telemetry as t
 from common import EXCHANGE, clean, number, read, write
 from render import FF, probe, render, tighten, verify_output
 import preferences
-import pulse
 import autopilot
 
 INBOX = Path(os.getenv("INBOX", "/inbox"))
@@ -39,14 +39,14 @@ def episode(path):
     return clean(name[:match.end()] if match else name, 80)
 
 
-def validate(plan, duration):
+def validate(plan, duration, minimum=30):
     if not isinstance(plan, list) or not 1 <= len(plan) <= 10:
         raise ValueError("Invalid clip count")
     intervals = []
     for c in plan:
         a, b = number(c["start"]), number(c["end"])
         story="segments" in c
-        if not (0 <= a < b <= duration and 30 <= b-a <= (story_arc.STORY_LIMIT if story else 120)+.000001):
+        if not (0 <= a < b <= duration and minimum <= b-a <= (story_arc.STORY_LIMIT if story else 120)+.000001):
             raise ValueError("Invalid interval")
         spans=c.get("segments",[[a,b]])
         if story and (a!=0 or not isinstance(spans,list) or not 1<=len(spans)<=7):
@@ -63,7 +63,7 @@ def validate(plan, duration):
             intervals.append((x,y))
         if abs(length-(b-a))>.001:
             raise ValueError("Invalid story length")
-        if not isinstance(c["words"], list) or not 1 <= len(c["words"]) <= (900 if story else 600):
+        if not isinstance(c["words"], list) or not (1 if minimum>=30 else 0) <= len(c["words"]) <= (900 if story else 600):
             raise ValueError("Missing or excessive captions")
         last = a
         for word in c["words"]:
@@ -101,16 +101,9 @@ def thumbnail(source, key, index, seconds):
         t.event("Preview unavailable", key, "warn", clip=index, **t.describe(exc))
 
 
-def media_allowed(key=None):
+def media_allowed():
     if (EXCHANGE/"processing.pause").exists():
         return False
-    reason=pulse.hold_reason(STATE,OUT,key=key)
-    if reason:
-        if t.current.get("stage")!=reason:
-            t.stage(reason,pulse_hold=True)
-        return False
-    if t.current.get("pulse_hold"):
-        t.stage("Idle")
     return True
 
 
@@ -183,6 +176,11 @@ def apply_settings(key):
     return settings
 
 
+def shortest(info):
+    """Twitch clips can be a few seconds long. Scenes cut from longer sources keep the old floor."""
+    return twitch_edit.SHORTEST if info.get("kind")=="twitch" else 30
+
+
 def inspect_source(source,key,item,redo):
     """Record the source's duration and queue metadata once. Returns (info, probe data or None)."""
     local = STATE/f"{key}.json"
@@ -191,10 +189,10 @@ def inspect_source(source,key,item,redo):
         t.stage("Inspecting media", key)
         probe_data=probe(source)
         duration = number(float(probe_data["format"]["duration"]))
-        if duration < 30:
-            raise ValueError("Video too short")
         if item is None:
             item=media.metadata(source,*media.location(source,INBOX),source.stat())
+        if duration < shortest(item):
+            raise ValueError("Video too short")
         info=dict(item,file=source.name,duration=duration)
         info["session"]=None if redo else autopilot.admission(STATE,source,INBOX)
         write(local,info)
@@ -204,6 +202,10 @@ def inspect_source(source,key,item,redo):
 
 def choose_audio(source,key,job,info,probe_data,settings):
     """Pick the English dialogue track once and drop work made from another track."""
+    if info.get("kind")=="twitch" and "englishAudio" not in info:
+        # Clips have one soundtrack and the search only keeps English channels.
+        info.update(englishAudio=0,audioSelection="Twitch clip")
+        write(STATE/f"{key}.json",info)
     if "englishAudio" not in info:
         t.stage("Inspecting media",key,phase="Selecting English audio")
         probe_data=probe_data or probe(source)
@@ -226,7 +228,7 @@ def reuse_scene(key,job,info,redo):
     parent=EXCHANGE/redo["parent"]/"plan.json"
     if parent.parent.is_symlink() or parent.is_symlink() or not parent.is_file():
         raise ValueError("Original edit plan unavailable. Restart this episode instead.")
-    plan=validate(read(parent),info["duration"])
+    plan=validate(read(parent),info["duration"],shortest(info))
     write(job/"plan.json",[plan[redo["clip"]-1]])
     info["transcript"]="Saved scene"
     write(STATE/f"{key}.json",info)
@@ -287,7 +289,10 @@ def render_clip(source,key,c,index,total,settings,series,staging,name,started):
         t.clip_progress(4,"Framing shots")
         encode_clip(working,staging/name,c,series,index)
         t.clip_progress(62,"Checking speech")
-        timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
+        if c["words"]:
+            timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
+        else:
+            timed,sync=[],dict(status="checked",matched=0,count=0,reason="No speech in this clip")
         heard=sync.pop("heard_profanity",[])
         c["words"]=timed
         if sync["status"]=="aligned" and c["captions"]:
@@ -317,7 +322,7 @@ def render_clip(source,key,c,index,total,settings,series,staging,name,started):
     elapsed=round(time.monotonic()-started,2)
     t.event("Clip verified",key,clip=index,total=total,render_s=render_s,
             elapsed_s=elapsed,size_bytes=(staging/name).stat().st_size)
-    entry=dict(**short_metadata.publication(c,series),elapsed_s=elapsed,sync=sync,
+    entry=dict(**(twitch_edit.publication(c) if c["kind"]=="twitch" else short_metadata.publication(c,series)),elapsed_s=elapsed,sync=sync,
                edit=c.get("edit"),style=settings["style"],kind=c["kind"],
                genre=c.get("genre","Entertainment"),series=series,file=name,render_s=render_s,
                score=c.get("score"),pace=c.get("pace"),
@@ -344,7 +349,7 @@ def produce(source,key,item,admitted,job,final,started):
         if worker.analyze(job,admitted,source) is False:
             return
     t.stage("Checking edit plan", key)
-    plan = validate(read(job/"plan.json"), info["duration"])
+    plan = validate(read(job/"plan.json"), info["duration"], shortest(info))
     series = info.get("label") or episode(source)
     if settings["profanity"]:
         series=screening.mask(series)
@@ -367,6 +372,9 @@ def produce(source,key,item,admitted,job,final,started):
         # every 3rd or 4th cut; "alternate" does that on every other Short.
         c["mirror"]=settings["mirror"]=="always" or (settings["mirror"]=="alternate" and index%2==1)
         c["framing"]=settings["framing"]
+        if c["kind"]=="twitch":
+            # Mirroring would reverse the game's text, and clips carry their own sound.
+            c.update(brand=c.get("credit",settings["brand"]),mirror=False,soundtrack="off")
         c["profanity"]=settings["profanity"]
         if c["profanity"]:
             screening.clean_copy(c)
@@ -405,28 +413,22 @@ def publish_episode(source,key,job,final,staging,checkpoint,info,plan,metadata,c
 def tick(seen):
     if (EXCHANGE/"processing.pause").exists():
         return
-    target=pulse.media_release(STATE,pulse.local_time(pulse.config(STATE)))
-    first=target if target!="all" else ""
-    if not media_allowed(first):
-        # Keep the library visible and observe file stability even during a Pulse hold.
-        media.observe(INBOX,STATE,seen)
-        return
     lane=media.priority(STATE)
-    for path,key,item in media.queue(INBOX,STATE,seen,EXCHANGE,first):
+    for path,key,item in media.queue(INBOX,STATE,seen,EXCHANGE,media.next_video(STATE,EXCHANGE)):
         try:
-            if not media_allowed(key):
+            if not media_allowed():
                 return
             # The queue order was taken when this pass began. If the priority lane
             # changed since then, start over so the new order applies right away.
             if media.priority(STATE)!=lane:
                 return
             def admitted():
-                return (not media.skipped(key,item,media.exclusions(STATE)) and media_allowed(key)
+                return (not media.skipped(key,item,media.exclusions(STATE)) and media_allowed()
                         and not overtaken(key,lane))
             if not admitted():
                 continue
             process(path,key,item,admitted)
-            if not media_allowed(key):
+            if not media_allowed():
                 return
             if (OUT/key).exists():
                 return True
@@ -454,26 +456,6 @@ def overtaken(key,lane):
         OVERTAKEN[key]=now["jump"]
         t.event("Paused for Run first",key,next=now["front"][0] if now["front"] else "")
     return True
-
-
-def dispatch(seen):
-    if os.getenv("PULSE_ONLY")=="1":
-        return pulse.tick(STATE,OUT)
-    if pulse.config(STATE)["pulseFirst"]:
-        pulse.tick(STATE,OUT)
-        return tick(seen)
-    # Share one GPU at episode boundaries. An explicit request takes the next
-    # slot. A scheduled attempt gets a turn after media, even with a backlog.
-    if (STATE/"pulse-request.json").is_file() and pulse.tick(STATE,OUT):
-        return
-    finished=tick(seen)
-    if (EXCHANGE/"processing.pause").exists():
-        return
-    # During the initial scan the whole library may still be settling. Don't
-    # let a catch-up edition seize the GPU before the first eligible episode.
-    if not finished and seen and time.monotonic()-min(seen.values())<int(os.getenv("SETTLE_SECONDS","90")):
-        return
-    pulse.tick(STATE,OUT)
 
 
 def purge_short(state,out,request):
@@ -588,7 +570,7 @@ if __name__ == "__main__":
     seen = {}
     while True:
         try:
-            dispatch(seen)
+            tick(seen)
         except Exception as exc:
             t.failure("Controller scan failed", exc)
         time.sleep(10)

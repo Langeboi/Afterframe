@@ -43,7 +43,7 @@ def describe(exc):
             err=exc.stderr
             info["detail"]=(err.decode(errors="replace") if isinstance(err,bytes) else str(err))[-700:]
     elif frames and Path(frames[-1].filename).name in {
-            "controller.py", "worker.py", "screening.py", "render.py", "youtube.py", "common.py", "pulse_voice.py", "pulse_video.py"}:
+            "controller.py", "worker.py", "screening.py", "render.py", "youtube.py", "common.py"}:
         if type(exc) in (ValueError, RuntimeError) and frames[-1].line.startswith("raise "):
             info["detail"] = str(exc)[:240]
     elif isinstance(exc, OSError) and exc.strerror:
@@ -74,22 +74,14 @@ def event(message, job=None, level="info", **data):
 
 # Percentages weight stages, not wall-clock time. 100 is reserved for published manifests.
 STAGES = {"Inspecting media":2,"Checking subtitles":4,"Extracting audio":6,
-          "Transcribing":8,"Ranking scenes":32,"Checking edit plan":49,
-          "Reading Pulse feeds":2,"Downloading Pulse writer":6,"Comparing Pulse sources":10,"Writing and checking Pulse":12,
-          "Comparing Pulse scripts":21,"Editing repeated Pulse wording":22,
-          "Planning Pulse examples":23,"Rewriting Pulse explainer":24,"Choosing Pulse opening":25,
-          "Illustrating Pulse":25,"Downloading Pulse voice":28,"Narrating Pulse":30,
-          "Loading Pulse speech reviewer":31,"Aligning Pulse captions":50,
-          "Animating Pulse":54,"Verifying Pulse audio":97}
+          "Transcribing":8,"Ranking scenes":32,"Checking edit plan":49}
 
 
 def stage(name, job="", **data):
     global current
     now=time.time()
-    same=(current.get("job")==job and (job or ("Pulse" in current.get("stage","") and "Pulse" in name)))
+    same=bool(job) and current.get("job")==job
     percent=STAGES.get(name)
-    if name=="Reviewing Pulse narration":
-        percent=32+int(17*((data["scene"]-1)+(data["take"]-1)/data["takes"])/6)
     if name=="Rendering":
         percent=50+int(48*(data["clip"]-1)/data["total"])
     if percent is not None:
@@ -119,7 +111,7 @@ def finished(message, **data):
 
 def failure(message, exc, job=None, **context):
     info=describe(exc)
-    if not job or current.get("job")==job or "Pulse" in current.get("stage",""):
+    if not job or current.get("job")==job:
         for field in ("stage","phase","percent","clip","total","clipPercent","window","windows","model","device"):
             if field in current:
                 info[field]=current[field]

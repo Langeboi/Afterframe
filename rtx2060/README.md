@@ -51,9 +51,9 @@ Keep the tunnel open and visit the same localhost address on that computer. The 
 
 New installs use Close and manual YouTube review. No Google credentials are needed to render. Check **System → Editing** for saved preferences. Local output is under /srv/afterframe-solo/finished. The dashboard shows application events under Activity. Docker logs rotate at 10 MB per file with up to five files per service.
 
-## Daily schedule
+## Schedule
 
-One Solo controller handles the entire queue. Eligible TV and movie files can start on boot. [Pulse](../PULSE.md) is due at **01:00 Europe/Copenhagen** by default and runs between jobs. To restore the old daily hold, open **Pulse → Production** and enable **Require Pulse to finish before TV and movie Shorts**. Uploads start in manual mode. See [YouTube auto-upload](../afterframe-solo/README.md#youtube-auto-upload) to connect separate channels for media and news.
+One Solo controller handles the entire queue. Eligible TV and movie files can start on boot. Downloaded Twitch clips take a few minutes each and go before the next episode. See [Twitch clips](../afterframe-solo/README.md#twitch-clips) for setup. Uploads start in manual mode. See [YouTube auto-upload](../afterframe-solo/README.md#youtube-auto-upload) to connect separate channels for media and Twitch clips.
 
 ## Updates and recovery
 

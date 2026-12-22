@@ -360,7 +360,7 @@ class Publishing(unittest.TestCase):
         ap.enable(self.state,self.inbox,dict(self.policy,includeSecond=True,secondChannel="second",
                                                includeThird=True,thirdChannel="third"))
         for bad in (dict(media=70,media2=15),dict(media=70,media2=20,media3=15),
-                    dict(media=70,media2=15,media3=0),dict(media=70,media2=15,media3=15,pulse=1)):
+                    dict(media=70,media2=15,media3=0),dict(media=70,media2=15,media3=15,twitch=1)):
             with self.assertRaises(prefs.Invalid):
                 ap.set_limits(self.state,bad)
         ap.set_limits(self.state,dict(media=70,media2=15,media3=15))
@@ -400,7 +400,7 @@ class Publishing(unittest.TestCase):
         with self.assertRaises(prefs.Invalid):
             youtube.send_one(self.state,key,1,video,draft,dict(confirm=True,channel="channel",draft=draft))
         with self.assertRaises(prefs.Invalid):
-            youtube.send_one(self.state,key,2,d.clip_file(key,2)[0],draft,dict(confirm=True,channel="news",draft=draft,destination="pulse"))
+            youtube.send_one(self.state,key,2,d.clip_file(key,2)[0],draft,dict(confirm=True,channel="clips",draft=draft,destination="twitch"))
 
     def test_individual_hold(self):
         self.enable()
@@ -461,7 +461,7 @@ class Publishing(unittest.TestCase):
         old=self.inbox/"existing.mp4"
         old.touch()
         self.finish("a"*20)
-        policy=dict(self.policy,includeQueue=True,includePulse=False)
+        policy=dict(self.policy,includeQueue=True,includeTwitch=False)
         self.assertEqual(d.mutate({"op":"autopilot"},policy).status_code,200)
         self.assertTrue(ap.status(self.state)["includeQueue"])
         self.assertTrue(ap.admission(self.state,old))
@@ -475,39 +475,41 @@ class Publishing(unittest.TestCase):
         self.run_scheduler()
         self.send.assert_called_once()
 
-    def test_pulse_requires_opt_in_and_matching_session(self):
+    def test_twitch_requires_opt_in_and_matching_session(self):
         key="f"*20
         self.enable()
         cfg=ap.configuration(self.state)
-        manifest=dict(session=cfg["session"],media={"origin":"pulse"})
+        manifest=dict(session=cfg["session"],media={"origin":"twitch"})
         self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
         ap.disable(self.state)
         with self.assertRaises(prefs.Invalid):
-            ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True))
-        write(youtube.DIRECTORY/"pulse-token.json",{})
-        write(youtube.DIRECTORY/"pulse-verified.json",dict(id="news",name="News"))
-        ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True,pulseChannel="news"))
+            ap.enable(self.state,self.inbox,dict(self.policy,includeTwitch=True))
+        write(youtube.DIRECTORY/"twitch-token.json",{})
+        write(youtube.DIRECTORY/"twitch-verified.json",dict(id="clips",name="Clips"))
+        ap.enable(self.state,self.inbox,dict(self.policy,includeTwitch=True,twitchChannel="clips"))
         cfg=ap.configuration(self.state)
         self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
         manifest["session"]=cfg["session"]
+        self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
+        write(self.state/f"{key}.json",dict(session=cfg["session"]))
         self.assertTrue(ap.eligible(self.state,cfg,key,manifest,1))
 
     def test_split_channel_transfers_and_binding(self):
-        write(youtube.DIRECTORY/"pulse-token.json",{})
-        write(youtube.DIRECTORY/"pulse-verified.json",dict(id="news",name="News"))
+        write(youtube.DIRECTORY/"twitch-token.json",{})
+        write(youtube.DIRECTORY/"twitch-verified.json",dict(id="clips",name="Clips"))
         with self.assertRaises(prefs.Invalid):
-            ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True,pulseChannel="wrong"))
-        ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True,pulseChannel="news"))
+            ap.enable(self.state,self.inbox,dict(self.policy,includeTwitch=True,twitchChannel="wrong"))
+        ap.enable(self.state,self.inbox,dict(self.policy,includeTwitch=True,twitchChannel="clips"))
         key="f"*20
         self.finish(key)
         path=self.out/key/"episode.json"
-        write(path,dict(read(path),media=dict(origin="pulse")))
+        write(path,dict(read(path),media=dict(origin="twitch")))
         self.finish(count=2)
         self.run_scheduler()
         self.verify.assert_called_with(self.state,"channel","media")
-        # Each channel keeps its own schedule, so Pulse doesn't wait for the media slot.
+        # Each channel keeps its own schedule, so Twitch clips don't wait for the media slot.
         self.run_scheduler()
-        self.verify.assert_called_with(self.state,"news","pulse")
+        self.verify.assert_called_with(self.state,"clips","twitch")
         self.assertEqual(self.send.call_count,2)
         self.run_scheduler()
         self.assertEqual(self.send.call_count,2)
@@ -517,24 +519,37 @@ class Publishing(unittest.TestCase):
         self.assertEqual(self.send.call_count,3)
         ledger=self.state/"uploads"
         self.assertEqual(read(ledger/"channel.json"),"channel")
-        self.assertEqual(read(ledger/"pulse-channel.json"),"news")
-        self.assertEqual(read(ledger/f"{key}-1.sent")["destination"],"pulse")
+        self.assertEqual(read(ledger/"twitch-channel.json"),"clips")
+        self.assertEqual(read(ledger/f"{key}-1.sent")["destination"],"twitch")
         with self.assertRaises(prefs.Invalid):
-            youtube.check_binding(self.state,dict(id="channel"),"pulse")
+            youtube.check_binding(self.state,dict(id="channel"),"twitch")
         with self.assertRaises(prefs.Invalid):
-            youtube.check_binding(self.state,dict(id="different"),"pulse")
+            youtube.check_binding(self.state,dict(id="different"),"twitch")
 
-    @patch.dict("os.environ",PULSE_ONLY="1")
-    def test_standalone_station_keeps_unprefixed_credentials(self):
-        self.assertEqual(youtube.connection("pulse")["channel"]["id"],"channel")
-        self.assertFalse(youtube.connection("media")["token"])
-        ap.enable(self.state,self.inbox,dict(self.policy,includePulse=True,pulseChannel="channel"))
-        self.assertTrue(ap.status(self.state)["includePulse"])
+    def test_old_session_survives_the_twitch_folder(self):
+        # Solo creates the Twitch library itself, so it must not stop a running session.
+        self.enable()
+        (self.state/"twitch"/"library").mkdir(parents=True)
+        self.finish()
+        with patch.dict("os.environ",STATE=str(self.state)):
+            self.assertIn("twitch",ap.media.roots(self.inbox))
+            self.run_scheduler()
+        self.send.assert_called_once()
+        self.assertFalse(ap.configuration(self.state).get("stopped"))
+
+    def test_old_news_shorts_never_upload(self):
+        self.enable()
+        self.finish()
+        path=self.out/("b"*20)/"episode.json"
+        write(path,dict(read(path),media=dict(origin="pulse",kind="news")))
+        self.run_scheduler()
+        self.send.assert_not_called()
+        self.assertEqual(youtube.destination(read(path)),"news")
 
     def test_pre_split_session_only_keeps_media(self):
         self.enable()
-        write(self.state/"autopilot.json",dict(ap.configuration(self.state),includePulse=True))
-        self.assertFalse(ap.status(self.state)["includePulse"])
+        write(self.state/"autopilot.json",dict(ap.configuration(self.state),includeTwitch=True))
+        self.assertFalse(ap.status(self.state)["includeTwitch"])
         self.assertTrue(ap.status(self.state)["enabled"])
 
     def test_legacy_activation_stays_off(self):

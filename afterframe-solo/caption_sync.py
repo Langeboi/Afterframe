@@ -189,7 +189,7 @@ def refine(engine,audio,language,words):
     return result,checked
 
 
-def recognize(path,model,pull,pulse,words,start,end):
+def recognize(path,model,pull,words,start,end):
     import numpy as np
     audio=samples(path)
     if not len(audio) or np.max(np.abs(audio))<.003:
@@ -201,11 +201,10 @@ def recognize(path,model,pull,pulse,words,start,end):
     heard=[[float(w.start),float(w.end),w.word,float(w.probability)]
             for s in segments for w in s.words if w.end>w.start]
     aligned,report=align(words,heard,start,end)
-    if not pulse:
-        import screening
-        report["heard_profanity"]=[[a,b] for a,b,text,p in heard if p>=.45 and screening.SWEAR.search(text)]
-        if report["status"]=="review":
-            return repair_runs(words,heard,start,end,report)
+    import screening
+    report["heard_profanity"]=[[a,b] for a,b,text,p in heard if p>=.45 and screening.SWEAR.search(text)]
+    if report["status"]=="review":
+        return repair_runs(words,heard,start,end,report)
     if report["status"] in ("aligned","checked"):
         local=[[a-start,b-start,text] for a,b,text in aligned]
         try:
@@ -223,9 +222,9 @@ def recognize(path,model,pull,pulse,words,start,end):
     return aligned,report
 
 
-def recognize_in_child(path,model,pull,pulse,words,start,end):
+def recognize_in_child(path,model,pull,words,start,end):
     import resources
-    cmd=[sys.executable,str(Path(__file__).resolve()),str(path),model,str(int(pull)),str(int(pulse))]
+    cmd=[sys.executable,str(Path(__file__).resolve()),str(path),model,str(int(pull))]
     payload=json.dumps([words,start,end]).encode()
     try:
         proc=subprocess.run(cmd,input=payload,capture_output=True,check=True,timeout=180+int(end-start))
@@ -238,12 +237,12 @@ def recognize_in_child(path,model,pull,pulse,words,start,end):
     return json.loads(proc.stdout)
 
 
-def review(path,words,start,end,pulse=False,pull=True):
-    model=os.getenv("PULSE_WHISPER_MODEL","base.en") if pulse else os.getenv("AF_CAPTION_MODEL","base")
+def review(path,words,start,end,pull=True):
+    model=os.getenv("AF_CAPTION_MODEL","base")
     before=time.monotonic()
     try:
         # Keep the model's RAM lifetime and download/recognition time bounded per Short.
-        words,report=recognize_in_child(path,model,pull,pulse,words,start,end)
+        words,report=recognize_in_child(path,model,pull,words,start,end)
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         report=dict(status="unavailable",reason="Speech check timed out" if isinstance(exc,subprocess.TimeoutExpired)
                     else "Check the local Whisper model and audio stream")
@@ -273,4 +272,4 @@ def verify(reference,output,report):
 
 
 if __name__=="__main__":
-    print(json.dumps(recognize(sys.argv[1],sys.argv[2],sys.argv[3]=="1",sys.argv[4]=="1",*json.load(sys.stdin))))
+    print(json.dumps(recognize(sys.argv[1],sys.argv[2],sys.argv[3]=="1",*json.load(sys.stdin))))

@@ -75,8 +75,7 @@ class EditTests(unittest.TestCase):
             self.assertNotIn("windows",pulse)
             t.stage("Inspecting media","second")
             self.assertEqual(t.current["percent"],2)
-            t.stage("Reading Pulse feeds")
-            t.stage("Animating Pulse")
+            t.stage("Rendering","second",clip=1,total=1)
             t.progress(100,frame=999,frames=1000)
             self.assertEqual(t.current["percent"],99)
 
@@ -193,11 +192,3 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(worker.opening_title(rows,"She comes home to a different lock."),
                          "She comes home to a different lock.")
 
-    def test_pulse_heading_fit(self):
-        import pulse_video
-        for title in ("Hidden cost","Why does reading a book slow AI down?",
-                      "Twice the text means four times the scores"):
-            lines,face=pulse_video.heading(title)
-            self.assertEqual(" ".join(lines),title.upper())
-            self.assertEqual(len(lines),1 if len(title)<20 else 2)
-            self.assertTrue(all(face.getlength(line)<=838 for line in lines))

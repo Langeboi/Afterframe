@@ -222,19 +222,25 @@ dialog.wide{width:min(980px,95vw)}
 .sourceStatus .between .pill{min-width:76px;justify-content:center}
 @media(max-width:500px){.sourceStatus .between{gap:6px}.sourceStatus .between svg{display:none}}
 #edition{margin-bottom:20px}
-.pulseBanner{background:radial-gradient(ellipse at 115% 38%,#10607080,transparent 58%),linear-gradient(110deg,#081424,#102c3e);color:#eaf8ff;padding:24px;display:grid;gap:12px}
-.pulseBanner div{display:flex;align-items:center;gap:10px;font-weight:650;color:#68ebff}
-.pulseBanner strong{font-size:clamp(21px,2vw,29px);line-height:1.24;letter-spacing:-.7px}
-.pulseBanner span{font-size:13px;color:#bdea8a}
-.pulseFeeds,.pulseCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-#pulseDesk .link{line-height:1.45;overflow-wrap:anywhere}
-#pulseDesk .link svg{flex-shrink:0}
+.twitchBanner{background:radial-gradient(ellipse at 115% 38%,#10607080,transparent 58%),linear-gradient(110deg,#081424,#102c3e);color:#eaf8ff;padding:24px;display:grid;gap:12px}
+.twitchBanner div{display:flex;align-items:center;gap:10px;font-weight:650;color:#68ebff}
+.twitchBanner strong{font-size:clamp(21px,2vw,29px);line-height:1.24;letter-spacing:-.7px}
+.twitchBanner span{font-size:13px;color:#bdea8a}
+.deviceCode{font-size:30px;letter-spacing:4px;font-weight:700}
+.foundClips{list-style:none;margin:0;padding:0;display:grid}
+.foundClip{display:grid;gap:10px;padding:14px 0;border-top:1px solid var(--line);min-width:0}
+.foundClip:first-child{border-top:0;padding-top:0}
+.foundClip b{display:block;overflow-wrap:anywhere}
+.foundClip .rowLabel small{display:block}
+.foundClip :is(.button,button){padding:7px 12px}
+#twitchLink input{flex:1;min-width:200px;font:inherit;color:var(--text);border-radius:8px;border:1px solid var(--line);background:var(--page);padding:9px 12px}
+.setup>div>.panel+.panel{margin-top:20px}
+#foundCount{font-weight:400}
 #runMessage:empty{display:none}
 @media(max-width:720px){nav a{min-width:0;padding-inline:0}nav a .short{font-size:9px}}
 
 .runPanel{margin-bottom:18px}
 .mediaRun{display:grid;gap:10px;padding:18px 22px;min-width:0}
-#edition .mediaRun{border-top:1px solid var(--line)}
 .mediaRun p{font-size:13px;overflow-wrap:anywhere;line-height:1.55}
 .mediaRun .line{flex-wrap:wrap}
 .mediaRun .line:empty{display:none}
@@ -287,9 +293,7 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .showPanel progress{margin:19px 0 11px;height:6px}
 .showPanel .between,.showPanel .line,.episodeHeading .line,.version .between{flex-wrap:wrap}
 .showStats{display:flex;gap:8px 22px;align-items:center;color:var(--sub);font-size:13px;flex-wrap:wrap}
-.showStats .seriesTime,.seriesHold a{color:var(--blue)}
-.seriesHold{font-size:13px;margin:12px 0 0}
-.seriesGrid{display:grid;grid-template-columns:minmax(295px,32%) minmax(0,1fr);align-items:start;gap:18px}
+.showStats .seriesTime,.seriesGrid{display:grid;grid-template-columns:minmax(295px,32%) minmax(0,1fr);align-items:start;gap:18px}
 .episodeRail>.between,.episodeHeading,.version>.between{padding:17px 19px}
 .episodeRail select,.showPanel button,.seriesGrid button:not(.episodePick,.cutOpen){padding:8px 11px;font-size:12px}
 #episodeList{max-height:62vh;overflow:auto;overscroll-behavior:contain}
@@ -321,7 +325,7 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .controlGrid .empty{margin:auto;padding:21px 0}
 .controlGrid .pill{border-radius:8px;font-size:12px}
 .controlGrid .pill .dot{display:none}
-.controlGrid .currentWork,.controlGrid .newsPanel{min-height:228px}
+.controlGrid .currentWork,.controlGrid .twitchPanel{min-height:228px}
 .feature{display:flex;gap:21px;align-items:center;margin:auto 0}
 .feature .poster{width:34%;height:136px;object-fit:cover;border-radius:11px}
 .workInfo,.rowLabel{min-width:0;flex:1}
@@ -332,16 +336,15 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .workInfo progress::-webkit-progress-value{background:var(--blue)}
 .workInfo progress::-moz-progress-bar{background:var(--blue)}
 .feature small,.controlGrid .between small{font-size:13px}
-.currentNews{margin:auto 0}
-.newsPanel h2 a{display:flex;align-items:center;gap:12px}
-.newsPanel h2 svg{color:var(--violet)}
-.newsPanel p{color:color-mix(in srgb,var(--text) 45%,var(--sub));font-size:15px;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;margin:auto 0}
-.newsPanel>.between{padding-top:17px}
-.newsPanel .between button{padding:9px 14px}
+.twitchPanel h2 a{display:flex;align-items:center;gap:12px}
+.twitchPanel h2 svg{color:var(--violet)}
+.twitchPanel p{color:color-mix(in srgb,var(--text) 45%,var(--sub));font-size:15px;line-height:1.55;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere;margin:auto 0}
+.twitchPanel>.between{padding-top:17px}
+.twitchPanel .between button{padding:9px 14px}
 .controlGrid .nextList .head,.controlGrid .channelsPanel .head{padding-bottom:8px}
 .nextJob,.channelRow{display:flex;gap:15px;align-items:center;text-align:left;background:none;border:none;border-radius:0;padding:14px 0;color:var(--text);font-size:15px;font-weight:600;min-width:0}
 .nextJob+.nextJob,.channelRow+.channelRow{border-top:1px solid var(--line)}
-.nextJob:hover,.channelRow:hover,.newsPanel h2 a:hover{color:var(--blue);background:none}
+.nextJob:hover,.channelRow:hover,.twitchPanel h2 a:hover{color:var(--blue);background:none}
 .nextJob:last-child{padding-bottom:0}
 .nextJob .poster{width:78px;height:46px;border-radius:9px}
 .nextJob svg:last-child{color:var(--sub)}
@@ -359,10 +362,10 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 }
 @media(max-width:930px){
  .controlGrid{grid-template-columns:1fr}
- .controlGrid .currentWork,.controlGrid .newsPanel{min-height:0}
+ .controlGrid .currentWork,.controlGrid .twitchPanel{min-height:0}
  .feature .poster{width:32%;max-width:210px}
  .nextList{grid-row:2}
- .newsPanel>.between{padding-top:13px}
+ .twitchPanel>.between{padding-top:13px}
  .controlGrid .head{padding-bottom:13px}
  .controlGrid .empty{padding:14px 0}
 }
@@ -380,7 +383,7 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
  .nextJob>small{min-width:0}
  .nextJob,.channelRow{font-size:14px;gap:10px}
  .nextJob .poster{width:61px;height:43px}
- .newsPanel p{font-size:14px}
+ .twitchPanel p{font-size:14px}
  .stats .stat small{max-width:85px;overflow:hidden;text-overflow:ellipsis}
  .stat .between{gap:5px}
  .channelArt{width:36px;height:36px;border-radius:10px}
