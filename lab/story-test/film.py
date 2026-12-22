@@ -8,7 +8,7 @@ from story import DESIGNS, SCENES
 FONT = str(Path(__file__).with_name("PatrickHand.ttf"))
 SIZE = (1920, 1080)
 INK, PAPER, RED = (28, 24, 22), (250, 241, 219), (196, 44, 36)
-VIDEOS = [("qwen-ryan", "pompom"), ("qwen-aiden", "pompom"), ("kokoro", "pompom"), ("qwen-ryan", "cloud"), ("qwen-ryan", "fuzzy")]
+VOICE = "qwen-ryan"
 
 
 def label(im, text):
@@ -59,6 +59,23 @@ def sheet(design, count=len(SCENES)):
     out.save(DATA / "web" / f"{design}.jpg", quality=88)
 
 
+def takes(design, picks):
+    """Every take of every scene, one row per scene, with the chosen one framed in green."""
+    rows = [picks.get(f"{design}/{i:02}") for i in range(1, len(SCENES) + 1)]
+    most = max((len(r["scores"]) for r in rows if r), default=0)
+    if not most:
+        return
+    out = Image.new("RGB", (most * 400, len(rows) * 230), "white")
+    d = ImageDraw.Draw(out)
+    for y, row in enumerate(rows):
+        for n in range(len(row["scores"]) if row else 0):
+            path = DATA / "takes" / design / f"{y+1:02}-{n+1}.png"
+            out.paste(ImageOps.fit(Image.open(path).convert("RGB"), (388, 218)), (n * 400 + 6, y * 230 + 6))
+            if row["best"] == n + 1:
+                d.rectangle((n * 400 + 2, y * 230 + 2, n * 400 + 397, y * 230 + 227), outline=(38, 150, 70), width=5)
+    out.save(DATA / "web" / f"{design}-takes.jpg", quality=86)
+
+
 def video(voice, design):
     info = load("voices")[voice]
     frames = DATA / "frames" / design
@@ -82,12 +99,15 @@ def video(voice, design):
 
 
 def main():
-    for design in [*DESIGNS, "bigger"]:
+    picks = load("picks")
+    for design in DESIGNS:
         sheet(design)
-    voices = load("voices")
-    for voice, design in VIDEOS:
-        if voice in voices and all((DATA / "images" / design / f"{i:02}.png").exists() for i in range(1, len(SCENES) + 1)):
-            video(voice, design)
+        takes(design, picks)
+        if all((DATA / "images" / design / f"{i:02}.png").exists() for i in range(1, len(SCENES) + 1)):
+            video(VOICE, design)
+    prop = DATA / "images" / "prop" / "root.png"
+    if prop.exists():
+        ImageOps.fit(Image.open(prop).convert("RGB"), (672, 384)).save(DATA / "web" / "root.jpg", quality=88)
 
 
 if __name__ == "__main__":

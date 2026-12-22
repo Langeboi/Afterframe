@@ -1,30 +1,24 @@
-"""Draw character sheets and scenes with ComfyUI, and time every image."""
+"""Draw several takes of every picture with ComfyUI. check.py then picks the best."""
 import json, os, shutil, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 from report import DATA, load, save, say
-from story import DESIGNS, SCENES, scene_prompt, sheet_prompt
+from story import DESIGNS, PROP, SCENES, scene_prompt, sheet_prompt
 
 COMFY = Path(os.getenv("COMFY", "/opt/ComfyUI"))
 URL = "http://127.0.0.1:8188"
 W, H = 1344, 768
 KLEIN, ENCODER, VAE = "flux-2-klein-4b-fp8.safetensors", "qwen_3_4b.safetensors", "flux2-vae.safetensors"
-BIG, BIG_VAE = "z_image_turbo_bf16.safetensors", "ae.safetensors"
 MODELS = [
     ("black-forest-labs/FLUX.2-klein-4b-fp8", KLEIN, "diffusion_models"),
     ("Comfy-Org/flux2-klein-4B", "split_files/text_encoders/" + ENCODER, "text_encoders"),
     ("Comfy-Org/flux2-dev", "split_files/vae/" + VAE, "vae"),
 ]
-BIG_MODELS = [
-    ("Comfy-Org/z_image_turbo", "split_files/diffusion_models/" + BIG, "diffusion_models"),
-    ("Comfy-Org/z_image_turbo", "split_files/vae/" + BIG_VAE, "vae"),
-]
-
 
 def node(kind, **inputs):
     return {"class_type": kind, "inputs": inputs}
 
 
-def klein(prompt, seed, prefix, reference=None):
+def klein(prompt, seed, references=()):
     g = {
         "model": node("UNETLoader", unet_name=KLEIN, weight_dtype="default"),
         "clip": node("CLIPLoader", clip_name=ENCODER, type="flux2", device="default"),
@@ -36,34 +30,18 @@ def klein(prompt, seed, prefix, reference=None):
         "latent": node("EmptyFlux2LatentImage", width=W, height=H, batch_size=1),
     }
     positive = ["text", 0]
-    if reference:
-        g["image"] = node("LoadImage", image=reference)
-        g["small"] = node("ImageScale", image=["image", 0], upscale_method="area", width=896, height=512, crop="disabled")
-        g["encoded"] = node("VAEEncode", pixels=["small", 0], vae=["vae", 0])
-        g["ref"] = node("ReferenceLatent", conditioning=["text", 0], latent=["encoded", 0])
-        positive = ["ref", 0]
+    for n, reference in enumerate(references, 1):
+        g[f"image{n}"] = node("LoadImage", image=reference)
+        g[f"small{n}"] = node("ImageScale", image=[f"image{n}", 0], upscale_method="area", width=896, height=512, crop="disabled")
+        g[f"encoded{n}"] = node("VAEEncode", pixels=[f"small{n}", 0], vae=["vae", 0])
+        g[f"ref{n}"] = node("ReferenceLatent", conditioning=positive, latent=[f"encoded{n}", 0])
+        positive = [f"ref{n}", 0]
     g["guider"] = node("BasicGuider", model=["model", 0], conditioning=positive)
     g["sample"] = node("SamplerCustomAdvanced", noise=["noise", 0], guider=["guider", 0], sampler=["sampler", 0],
                        sigmas=["sigmas", 0], latent_image=["latent", 0])
     g["decode"] = node("VAEDecode", samples=["sample", 0], vae=["vae", 0])
-    g["save"] = node("SaveImage", images=["decode", 0], filename_prefix=prefix)
+    g["save"] = node("SaveImage", images=["decode", 0], filename_prefix="take")
     return g
-
-
-def big(prompt, seed, prefix):
-    return {
-        "model": node("UNETLoader", unet_name=BIG, weight_dtype="default"),
-        "shift": node("ModelSamplingAuraFlow", model=["model", 0], shift=3.0),
-        "clip": node("CLIPLoader", clip_name=ENCODER, type="lumina2", device="default"),
-        "vae": node("VAELoader", vae_name=BIG_VAE),
-        "text": node("CLIPTextEncode", clip=["clip", 0], text=prompt),
-        "none": node("ConditioningZeroOut", conditioning=["text", 0]),
-        "latent": node("EmptySD3LatentImage", width=W, height=H, batch_size=1),
-        "sample": node("KSampler", model=["shift", 0], seed=seed, steps=8, cfg=1.0, sampler_name="res_multistep", scheduler="simple",
-                       positive=["text", 0], negative=["none", 0], latent_image=["latent", 0], denoise=1.0),
-        "decode": node("VAEDecode", samples=["sample", 0], vae=["vae", 0]),
-        "save": node("SaveImage", images=["decode", 0], filename_prefix=prefix),
-    }
 
 
 def call(path, body=None):
@@ -140,38 +118,43 @@ def download(models, cached=False):
         link.symlink_to(source)
 
 
-def main():
+def takes(kind, picks, count, most=6):
+    """Which takes still need drawing: the first round for everything, then more only where every take so far has a mistake."""
+    for key in kind:
+        pick = picks.get(key, {})
+        if pick.get("ok"):
+            continue
+        start = len(pick.get("scores", []))
+        if start >= most:
+            continue
+        for n in range(start + 1, start + count + 1):
+            yield key, n
+
+
+def draw(stage):
     download(MODELS, cached=True)
-    times = load("images")
-    def record(key, model, result):
-        times[key] = dict(model=model, seconds=result[0], vram=result[1])
-        save("images", times)
-        say(f"{key}: {result[0]} s")
+    times, picks = load("images"), load("picks")
+    if stage == "sheets":
+        jobs = {f"{d}/sheet": (sheet_prompt(d), ()) for d in DESIGNS} | {"prop/root": (PROP, ())}
+    else:
+        jobs = {f"{d}/{i:02}": (scene_prompt(d, scene), (f"{d}.png", "root.png") if scene.get("root") else (f"{d}.png",))
+                for d in DESIGNS for i, scene in enumerate(SCENES, 1)}
+        for d in DESIGNS:
+            shutil.copy(DATA / "images" / d / "sheet.png", COMFY / "input" / f"{d}.png")
+        shutil.copy(DATA / "images" / "prop" / "root.png", COMFY / "input" / "root.png")
+    todo = [(key, n) for key, n in takes(jobs, picks, 3 if stage == "sheets" else 2) if not (DATA / "takes" / f"{key}-{n}.png").exists()]
+    if not todo:
+        return say("Nothing left to redraw")
+    say(f"Drawing {len(todo)} pictures")
     with Server() as server:
-        for d, design in enumerate(DESIGNS):
-            sheet = DATA / "images" / design / "sheet.png"
-            if not sheet.exists():
-                record(f"{design}/sheet", "klein", server.draw(klein(sheet_prompt(design), 1637 + d, "sheet"), sheet))
-            shutil.copy(sheet, COMFY / "input" / f"{design}.png")
-            for i, scene in enumerate(SCENES, 1):
-                target = DATA / "images" / design / f"{i:02}.png"
-                if not target.exists():
-                    record(f"{design}/{i:02}", "klein", server.draw(klein(scene_prompt(design, scene), 7000 + i, "scene", f"{design}.png"), target))
-
-
-def main_big():
-    download(MODELS[1:2] + BIG_MODELS, cached=True)
-    times = load("images")
-    with Server() as server:
-        for i in (1, 5, 8):
-            target = DATA / "images" / "bigger" / f"{i:02}.png"
-            if target.exists():
-                continue
-            seconds, vram = server.draw(big(scene_prompt("pompom", SCENES[i-1], False), 7000 + i, "big"), target)
-            times[f"bigger/{i:02}"] = dict(model="z-image", seconds=seconds, vram=vram)
+        for done, (key, n) in enumerate(todo, 1):
+            prompt, references = jobs[key]
+            seconds, vram = server.draw(klein(prompt, 100 * list(jobs).index(key) + n, references), DATA / "takes" / f"{key}-{n}.png")
+            times[f"{key}-{n}"] = dict(seconds=seconds, vram=vram, references=len(references))
             save("images", times)
-            say(f"Bigger model, scene {i}: {seconds} s")
+            if done % 10 == 0 or done == len(todo):
+                say(f"{done} of {len(todo)} pictures drawn, {seconds} s for the last one")
 
 
 if __name__ == "__main__":
-    {"download": lambda: download(MODELS), "download-big": lambda: download(BIG_MODELS), "draw": main, "big": main_big}[sys.argv[1]]()
+    download(MODELS) if sys.argv[1] == "download" else draw(sys.argv[1])

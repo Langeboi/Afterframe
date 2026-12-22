@@ -1,11 +1,12 @@
 """Read the same script with Kokoro and the large Qwen3-TTS, and find when each line starts."""
-import gc, re, sys, time, urllib.request
+import gc, re, subprocess, sys, time, urllib.request
 from difflib import SequenceMatcher
 from functools import partial
 from report import DATA, load, save, say
 from story import NARRATION, SCENES
 
 QWEN = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+DESIGNER = "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"
 TONE = ("Speak like a warm, engaging documentary storyteller talking to one friend. Natural pace, varied intonation, "
         "a little suspense, short pauses between sentences.")
 KOKORO = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
@@ -65,7 +66,7 @@ def finish(key, name, sound, rate, seconds, where, reader):
     say(f"{name}: {duration:.0f} s of speech in {seconds:.0f} s ({where}), {matched} of {len(SCENES)} lines timed")
 
 
-def qwen_model(where):
+def qwen_model(where, name=QWEN):
     import torch
     from qwen_tts import Qwen3TTSModel
     options = {
@@ -73,7 +74,7 @@ def qwen_model(where):
         "GPU + system memory": dict(device_map="auto", max_memory={0: "3GiB", "cpu": "20GiB"}, dtype=torch.bfloat16),
         "CPU": dict(device_map="cpu", dtype=torch.float32),
     }[where]
-    model = Qwen3TTSModel.from_pretrained(QWEN, attn_implementation="sdpa", **options)
+    model = Qwen3TTSModel.from_pretrained(name, attn_implementation="sdpa", **options)
     # Turning the finished speech codes into sound needs 800 MB at once by default, more than a 6 GB card has left.
     decoder = model.model.speech_tokenizer.model.decoder
     decoder.chunked_decode = partial(decoder.chunked_decode, chunk_size=60)
@@ -121,14 +122,76 @@ def main():
         raise SystemExit("Qwen3-TTS did not finish")
 
 
+# Voices made from a description. The recordings are kept, so a favourite can be reused for every video.
+DESIGNED = {
+    "british": ("Calm British narrator", "A mature British man with a deep, warm, slightly husky voice, like a classic nature and history documentary narrator. Calm, precise, quietly amused, natural pauses."),
+    "grandpa": ("Old storyteller", "An old man in his seventies with a gravelly, gentle, crackling voice, telling a story by the fireplace. Slow, cosy, a little mischievous."),
+    "friend": ("Lively young man", "A lively man in his late twenties with a clear, bright, natural American voice, like a popular YouTube explainer. Quick, curious, playful, conversational."),
+    "anchor": ("Warm woman", "A woman in her thirties with a warm, smooth, confident American voice, like a podcast host. Relaxed, engaging, natural and conversational."),
+    "dry": ("Dry-humoured woman", "A British woman in her forties with a low, clear, dry and witty voice. Deadpan humour, crisp consonants, unhurried."),
+}
+SAMPLE = " ".join(s["line"] for s in SCENES[:5])
+
+
+def clip(key, name, sound, rate, seconds, where):
+    import soundfile as sf
+    folder = DATA / "voices" / "lineup"
+    folder.mkdir(parents=True, exist_ok=True)
+    sf.write(folder / f"{key}.wav", sound, rate)
+    (DATA / "web").mkdir(exist_ok=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", folder / f"{key}.wav", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000",
+                    "-c:a", "aac", "-b:a", "160k", DATA / "web" / f"voice-{key}.m4a"], check=True)
+    lineup = load("lineup")
+    lineup[key] = dict(name=name, seconds=round(seconds, 1), duration=round(len(sound) / rate, 1), where=where)
+    save("lineup", lineup)
+    say(f"Voice ready: {name}")
+
+
+def lineup():
+    """The same five lines in several Qwen3-TTS voices."""
+    import soundfile as sf
+    done = load("lineup")
+    old = load("voices")
+    for key, name in (("qwen-ryan", "Ryan"), ("qwen-aiden", "Aiden")):
+        if key not in done and key in old:
+            sound, rate = sf.read(DATA / "voices" / f"{key}.wav")
+            clip(key, name + ", from the first test", sound[:int((old[key]["starts"][5] - .1) * rate)], rate, 0, "")
+    todo = [k for k in DESIGNED if k not in done]
+    for where in ("GPU", "CPU"):
+        if not todo:
+            break
+        model = None
+        try:
+            say(f"Making {len(todo)} new voices on {where}")
+            model = qwen_model(where, DESIGNER)
+            while todo:
+                name, description = DESIGNED[todo[0]]
+                start = time.monotonic()
+                sounds, rate = model.generate_voice_design(text=SAMPLE, language="English", instruct=description)
+                if not 8 < len(sounds[0]) / rate < 70:
+                    raise RuntimeError(f"{name} read for {len(sounds[0])/rate:.0f} s, which cannot be right")
+                clip(todo[0], name, sounds[0], rate, time.monotonic() - start, where)
+                todo.pop(0)
+        except Exception as e:
+            say(f"New voices on {where} did not work: {type(e).__name__}: {str(e)[:250]}")
+        del model
+        gc.collect()
+        try:
+            import torch
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
 def download():
     kokoro_files()
     from faster_whisper import download_model
     from huggingface_hub import snapshot_download
-    say("Downloading Qwen3-TTS 1.7B")
-    snapshot_download(QWEN)
+    for name in (QWEN, DESIGNER):
+        say(f"Downloading {name.split('/')[1]}")
+        snapshot_download(name)
     download_model("base.en")
 
 
 if __name__ == "__main__":
-    {"download": download, "read": main}[sys.argv[1]]()
+    {"download": download, "read": main, "lineup": lineup}[sys.argv[1]]()

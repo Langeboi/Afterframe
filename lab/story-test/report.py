@@ -31,37 +31,41 @@ def page(state=None):
     if state:
         (DATA / "state").write_text(state)
     state = (DATA / "state").read_text() if (DATA / "state").exists() else "running"
-    images, voices = load("images"), load("voices")
+    images, picks, lineup = load("images"), load("picks"), load("lineup")
     e = html.escape
-    out = []
-    videos = [("qwen-ryan-pompom", "Qwen3-TTS, Ryan"), ("qwen-aiden-pompom", "Qwen3-TTS, Aiden"), ("kokoro-pompom", "Kokoro, Michael"),
-              ("qwen-ryan-cloud", "Cloud bodies, Ryan"), ("qwen-ryan-fuzzy", "Fuzzy hair, Ryan")]
-    ready = [(f, n) for f, n in videos if (web / f"{f}.mp4").exists()]
-    if ready:
-        out.append("<h2>Videos</h2><p>The first three have the same pictures, so you can compare the voices.</p><div class=grid>" + "".join(
-            f"<figure><video controls preload=metadata src='{f}.mp4'></video><figcaption>{e(n)}</figcaption></figure>" for f, n in ready) + "</div>")
-    for key, name in [*((k, v["name"]) for k, v in DESIGNS.items()), ("bigger", "Bigger image model, no character sheet")]:
+    out = ["<p><a href='first/'>See the first test</a></p>"]
+    if lineup:
+        out.append("<h2>Voices</h2><p>All Qwen3-TTS, reading the same five lines.</p><div class=grid>" + "".join(
+            f"<figure><audio controls preload=none src='voice-{k}.m4a' style='width:100%'></audio><figcaption>{e(v['name'])}</figcaption></figure>" for k, v in lineup.items()) + "</div>")
+        made = [v for v in lineup.values() if v["where"]]
+        if made:
+            out.append(f"<p>On the {'graphics card' if made[0]['where'] == 'GPU' else 'processor'}, one second of speech took {statistics.median(v['seconds']/v['duration'] for v in made):.1f} seconds to make.</p>")
+    for key, design in DESIGNS.items():
+        body = ""
+        if (web / f"qwen-ryan-{key}.mp4").exists():
+            body += f"<video controls preload=metadata src='qwen-ryan-{key}.mp4'></video>"
         if (web / f"{key}.jpg").exists():
-            out.append(f"<h2>{e(name)}</h2><img src='{key}.jpg' alt='{e(name)}'>")
-    rows = []
-    for model, name in (("klein", "FLUX.2 klein 4B"), ("z-image", "Z-Image Turbo 6B (bigger)")):
-        # The first image of a run also loads the model, so leave it out of the average.
-        every = [v for v in images.values() if v["model"] == model]
-        t = [v["seconds"] for v in every][1:] or [v["seconds"] for v in every]
-        if t:
-            mid = statistics.median(t)
-            rows.append(f"<tr><td>{name}<td>{mid:.0f} s<td>{mid*220/3600:.1f} hours<td>{max(v['vram'] for v in every)/1024:.1f} GB</tr>")
-    if rows:
-        out.append("<h2>Image speed</h2><table><tr><th>Model<th>Per image<th>220 images<th>Most GPU memory used</tr>" + "".join(rows) + "</table>")
-    if voices:
-        out.append("<h2>Voice speed</h2><table><tr><th>Voice<th>Speech<th>Time to make<th>Ran on</tr>" + "".join(
-            f"<tr><td>{e(v['name'])}<td>{v['duration']:.0f} s<td>{v['seconds']:.0f} s<td>{e(v['where'])}</tr>" for v in voices.values()) + "</table>")
+            body += f"<img src='{key}.jpg' alt='Character and scenes'>"
+        if (web / f"{key}-takes.jpg").exists():
+            left = [f"scene {k[-2:].lstrip('0')}: {', '.join(p['scores'][p['best']-1]['problems']).replace('_', ' ') or 'weak match'}"
+                    for k, p in sorted(picks.items()) if k.startswith(key + "/") and not k.endswith("sheet") and not p["ok"]]
+            body += (f"<p>{'The checker still sees mistakes in ' + e('; '.join(left)) + '.' if left else 'The checker found no serious mistakes in the chosen pictures.'}</p>"
+                     f"<details><summary>All tries, with the chosen one in green</summary><img src='{key}-takes.jpg' alt='All tries'></details>")
+        if body:
+            out.append(f"<h2>{e(design['name'])}</h2>{body}")
+    if (web / "root.jpg").exists():
+        out.append("<h2>The tulip bulb the model copies</h2><img src='root.jpg' alt='Tulip bulb' style='max-width:420px'>")
+    if images:
+        t = [v["seconds"] for v in images.values() if v["references"]] or [v["seconds"] for v in images.values()]
+        scenes = {k: p for k, p in picks.items() if not k.endswith(("sheet", "root"))}
+        tries = sum(len(p["scores"]) for p in scenes.values()) / len(scenes) if scenes else 0
+        out.append(f"<h2>Speed</h2><p>{statistics.median(t):.0f} seconds per try" + (f", {tries:.1f} tries per picture on average. Drawing 220 pictures would take about {statistics.median(t)*tries*220/3600:.1f} hours, plus checking." if tries else ".") + "</p>")
     log = (DATA / "progress.log").read_text() if (DATA / "progress.log").exists() else ""
     refresh = "<meta http-equiv=refresh content=20>" if state == "running" else ""
     title = {"running": "The test is running", "done": "The test is finished"}.get(state, "The test stopped early")
     (web / "index.html").write_text(f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width">{refresh}
-<title>Tulip style test</title><style>body{{font:17px/1.5 system-ui;margin:32px auto;max-width:1180px;padding:0 20px;background:#faf6ec;color:#221e1b}}
-img,video{{width:100%;border-radius:8px}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px}}figure{{margin:0}}
+<title>Tulip style test 2</title><style>body{{font:17px/1.5 system-ui;margin:32px auto;max-width:1180px;padding:0 20px;background:#faf6ec;color:#221e1b}}
+img,video{{width:100%;border-radius:8px;margin-bottom:12px}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px}}figure{{margin:0}}
 td,th{{text-align:left;padding:6px 22px 6px 0}}pre{{background:#fff;padding:14px;overflow:auto;font-size:14px}}</style>
 <h1>{title}</h1>{''.join(out)}<h2>Script</h2><p>{e(NARRATION)}</p><h2>Progress</h2><pre>{e(chr(10).join(log.splitlines()[-60:]))}</pre></html>""")
 
