@@ -23,12 +23,6 @@ def configuration(state):
     if not edition.RELEASE:
         return {}
     config = prefs.stored(state/"autopilot.json", {})
-    # Pre-split sessions only had authorization for one channel.
-    if config.get("includePulse") and not config.get("pulseChannel"):
-        if youtube.primary()=="pulse":
-            config["pulseChannel"]=config.get("channel")
-        else:
-            config["includePulse"]=False
     # Require explicit activation in this version. Never revive a pre-switch session.
     return config if not config.get("session") or config.get("policy")==1 else {}
 
@@ -78,14 +72,13 @@ def recent_uploads(state,now=None):
 def targets(config):
     """Destination name -> channel id for every channel this session may publish to."""
     found={}
-    if youtube.primary()=="media":
-        found["media"]=config.get("channel")
-        if config.get("secondChannel"):
-            found["media2"]=config["secondChannel"]
-        if config.get("thirdChannel"):
-            found["media3"]=config["thirdChannel"]
-    if config.get("includePulse") and config.get("pulseChannel"):
-        found["pulse"]=config["pulseChannel"]
+    found["media"]=config.get("channel")
+    if config.get("secondChannel"):
+        found["media2"]=config["secondChannel"]
+    if config.get("thirdChannel"):
+        found["media3"]=config["thirdChannel"]
+    if config.get("includeTwitch") and config.get("twitchChannel"):
+        found["twitch"]=config["twitchChannel"]
     return found
 
 
@@ -110,7 +103,7 @@ def status(state):
                 perDay=per_day(config) if on else PER_DAY,
                 gapMinutes=round((gap(config) if on else DAY/PER_DAY)/60),
                 channels=channels, next_at=min((c["next_at"] for c in channels.values()),default=0),
-                includeQueue=config.get("includeQueue",False), includePulse=config.get("includePulse",False),
+                includeQueue=config.get("includeQueue",False), includeTwitch="twitch" in targets(config),
                 includeSecond=bool(config.get("secondChannel")),
                 includeThird=bool(config.get("thirdChannel")),
                 ownLimits=bool(config.get("limits")),
@@ -127,8 +120,7 @@ def enable(state, inbox, data):
         raise prefs.Invalid("This test build only permits individually confirmed uploads.")
     if configuration(state).get("session"):
         raise prefs.Invalid("Autopilot is already running.")
-    primary=youtube.primary()
-    channel = youtube.connection(primary)["channel"].get("id")
+    channel = youtube.connection("media")["channel"].get("id")
     defaults = prefs.validate(prefs.defaults(state))
     daily = data.get("perDay",PER_DAY)
     if type(daily) is not int or not 1 <= daily <= 100:
@@ -141,23 +133,19 @@ def enable(state, inbox, data):
     if any((state/"uploads").glob("*.pending")):
         raise prefs.Invalid("Check unfinished uploads in YouTube Studio first.")
     include_queue=data.get("includeQueue",True)
-    include_pulse=data.get("includePulse",False)
-    if type(include_queue) is not bool or type(include_pulse) is not bool:
+    include_twitch=data.get("includeTwitch",False)
+    if type(include_queue) is not bool or type(include_twitch) is not bool:
         raise prefs.Invalid("Choose which sources to publish.")
-    pulse_channel=None
-    if primary=="pulse":
-        if not include_pulse or data.get("pulseChannel")!=channel:
-            raise prefs.Invalid("Confirm the Pulse channel.")
-        pulse_channel=channel
-    elif include_pulse:
-        pulse_channel=youtube.connection("pulse")["channel"].get("id")
-        if not pulse_channel or pulse_channel==channel or data.get("pulseChannel")!=pulse_channel:
-            raise prefs.Invalid("Connect and confirm a separate Pulse channel first.")
-        youtube.verify(state,pulse_channel,"pulse")
+    twitch_channel=None
+    if include_twitch:
+        twitch_channel=youtube.connection("twitch")["channel"].get("id")
+        if not twitch_channel or twitch_channel==channel or data.get("twitchChannel")!=twitch_channel:
+            raise prefs.Invalid("Connect and confirm a separate channel for Twitch clips first.")
+        youtube.verify(state,twitch_channel,"twitch")
     def extra(destination,include,field,label):
         if data.get(include,False) is False:
             return None
-        found=youtube.connection(destination)["channel"].get("id") if primary=="media" else None
+        found=youtube.connection(destination)["channel"].get("id")
         if data.get(include) is not True or not found or found==channel or data.get(field)!=found:
             raise prefs.Invalid(f"Connect and confirm the {label} TV and movies channel first.")
         youtube.verify(state,found,destination)
@@ -166,16 +154,16 @@ def enable(state, inbox, data):
     third=extra("media3","includeThird","thirdChannel","third")
     if third and third==second:
         raise prefs.Invalid("Use a different YouTube channel for each destination.")
-    youtube.verify(state,channel,primary)
+    youtube.verify(state,channel)
     excluded = []   # kept for older readers; admission no longer skips files already in the library
-    roots={name:str(path) for name,path in media.roots(inbox).items()}
-    config = dict(policy=1, pulseChannel=pulse_channel, includeQueue=include_queue, includePulse=include_pulse,
+    roots=shares(inbox)
+    config = dict(policy=1, twitchChannel=twitch_channel, includeQueue=include_queue, includeTwitch=include_twitch,
                   session=secrets.token_hex(16), channel=channel, defaults=defaults,
                   secondChannel=second, thirdChannel=third, perDay=daily, next_at=0,
-                  slots=dict(media=0,pulse=0,media2=0,media3=0), excluded=excluded, roots=roots, started=time.time_ns())
+                  slots=dict(media=0,twitch=0,media2=0,media3=0), excluded=excluded, roots=roots, started=time.time_ns())
     write(state/"autopilot.json",config)
     t.event("Autopilot enabled for new episodes",visibility=defaults["privacy"],perDay=daily,
-            includeQueue=include_queue,includePulse=include_pulse,secondChannel=bool(second),thirdChannel=bool(third))
+            includeQueue=include_queue,includeTwitch=include_twitch,secondChannel=bool(second),thirdChannel=bool(third))
 
 
 def set_limit(state, daily):
@@ -216,13 +204,19 @@ def set_limits(state, limits):
     t.event("Auto-upload daily limits changed", previous=before, limits=config["limits"])
 
 
+def shares(inbox):
+    """The library folders a session was confirmed for. Solo creates its own Twitch folder later,
+    so that one never counts as a change."""
+    return {name:str(path) for name,path in media.roots(inbox).items() if name!="twitch"}
+
+
 def admission(state,source,inbox=None):
     """Called once when the first local job record is created, never on a retry."""
     config = configuration(state)
     if not config.get("session"):
         return None
     inbox=inbox or source.parent
-    if config.get("roots")!={name:str(path) for name,path in media.roots(inbox).items()}:
+    if config.get("roots")!=shares(inbox):
         return None
     # Every job that starts while auto-upload is on publishes, however long its file has been in the library.
     stat = source.stat()
@@ -313,10 +307,10 @@ def eligible(state,config,key,manifest,n,holds=None,picked=None):
     chosen=(key,n) in picked
     if not chosen and manifest.get("session") != session:
         return False
-    if youtube.destination(manifest)=="pulse":
-        if not config.get("includePulse") or not config.get("pulseChannel"):
-            return False
-    elif not chosen and prefs.stored(state/f"{key}.json",{}).get("session") != session:
+    kind=youtube.destination(manifest)
+    if kind=="news" or (kind=="twitch" and "twitch" not in targets(config)):
+        return False
+    if not chosen and prefs.stored(state/f"{key}.json",{}).get("session") != session:
         return False
     # When a user has requested a replacement, don't send the old cut automatically.
     if blocked(state,key,n,holds):
@@ -346,7 +340,7 @@ def tick(state,out,clip_file):
         config["slots"]={**slots,**due}
         write(state/"autopilot.json",config)
         return
-    if (youtube.connection(youtube.primary())["channel"].get("id") != config["channel"]
+    if (youtube.connection("media")["channel"].get("id") != config["channel"]
             or prefs.defaults(state) != config["defaults"]):
         raise prefs.Invalid("Channel or YouTube settings changed.")
     for name,channel in channels.items():

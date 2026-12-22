@@ -24,7 +24,7 @@ Check the underlying filesystem with `findmnt -T /mnt/afterframe/tv` and `findmn
 
 ## Solo output folder
 
-The root NVIDIA Compose deployment stores finished Shorts in `ROOT/finished` by default. Check **System → Finished Shorts** to see the active host path. The controller writes there and the dashboard mounts it read-only. This includes Pulse editions, manifests and temporary video staging. Models, state, credentials and work files stay local.
+The root NVIDIA Compose deployment stores finished Shorts in `ROOT/finished` by default. Check **System → Finished Shorts** to see the active host path. The controller writes there and the dashboard mounts it read-only. This includes Shorts from Twitch clips, manifests and temporary video staging. Models, state, credentials and work files stay local.
 
 1. Mount a separate writable share on the Docker host. Choose an existing subfolder inside that mount, such as `/mnt/afterframe/exports/shorts`. Verify the mount with `findmnt -T /mnt/afterframe/exports/shorts` and give the configured APP_UID and APP_GID read, write, rename and delete access. Ensure the share mounts before Docker starts. A missing subfolder blocks setup, but an empty local mount point can still look like a valid folder.
 2. Wait for active renders and uploads to finish. Run `docker compose stop` from the checkout. Back up the current finished directory. To retain library playback and history, copy the entire contents, including hidden staging directories, to the new destination. Changing the path does not move files or reset completed jobs.

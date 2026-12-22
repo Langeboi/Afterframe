@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import RedirectResponse
 import media
 import feedback
-import pulse
+import twitch
 import dashboard_password as auth
 from contextlib import asynccontextmanager
 import json
@@ -33,7 +33,6 @@ import telemetry as t
 PASSWORD = auth.PASSWORD
 KEY = re.compile("[0-9a-f]{20}")
 ASSETS = Path(__file__).with_name("web")
-VOICE_SAMPLES = {f"{voice}.mp3" for voice in pulse.video.VOICES}
 PAUSES = {"processing": EXCHANGE/"processing.pause"}
 
 
@@ -43,6 +42,7 @@ async def startup(app):
     if not PASSWORD.is_file():
         t.event("Set dashboard password to enable access", level="warn")
     stop=threading.Event()
+    threading.Thread(target=twitch.monitor,args=(stop,STATE),daemon=True).start()
     thread=None
     if edition.RELEASE:
         thread=threading.Thread(target=autopilot.monitor,args=(stop,STATE,OUT,clip_file),daemon=True)
@@ -95,9 +95,9 @@ def modified(path):
 
 
 def hosts():
-    pulse=load(STATE/"controller.pulse") or {}
-    pulse["online"]=abs(time.time()-pulse.get("ts",0))<45
-    return {"controller":pulse}
+    beat=load(STATE/"controller.pulse") or {}
+    beat["online"]=abs(time.time()-beat.get("ts",0))<45
+    return {"controller":beat}
 
 
 PROGRESS_FIELDS="percent started clip total clipPercent phase window windows frame frames speechPercent start_s end_s".split()
@@ -261,12 +261,12 @@ def snapshot(request):
     waiting={j["key"] for j in jobs if j["key"] in entries and not j.get("active")
              and j["stage"] in ("Waiting","Render queued","Analysis queued","Ranking queued")}
     upcoming=[]
-    if waiting and not current["pulse"]["pulseOnly"]:
-        first=current["pulse"]["release"]
+    if waiting:
+        first=current["next"]
         order=media.queue_order(entries,first,current["processing"]["episodeOrder"],selected)
         settled=time.time()-int(os.getenv("SETTLE_SECONDS","90"))
         for k in order:
-            if k in waiting and entries[k].get("observed",catalog["scanned"])<=settled:
+            if k in waiting and (entries[k]["kind"]=="twitch" or entries[k].get("observed",catalog["scanned"])<=settled):
                 upcoming.append(k)
                 if len(upcoming)==3:
                     break
@@ -514,12 +514,11 @@ def taste(base):
 
 def settings():
     processing=prefs.pipeline(STATE)
-    return dict(reasons=feedback.REASONS,taste=taste(processing["score"]),finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),pulse=pulse.status(STATE,OUT),autopilot=autopilot.status(STATE),processing=processing,youtube=prefs.defaults(STATE),
-                connection=youtube.connection(youtube.primary()),pulseConnection=youtube.connection("pulse"),
-                secondConnection=youtube.connection("media2") if youtube.primary()=="media" else None,
-                thirdConnection=youtube.connection("media3") if youtube.primary()=="media" else None,categories=prefs.CATEGORIES,
-                models=prefs.MODELS,speech=prefs.SPEECH,
-                pulseWriters=pulse.WRITERS,pulseWriterAuto=pulse.automatic_writer(hosts()["controller"].get("gpu_free")))
+    return dict(reasons=feedback.REASONS,taste=taste(processing["score"]),finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),twitch=twitch.status(STATE),next=media.next_video(STATE,EXCHANGE),autopilot=autopilot.status(STATE),processing=processing,youtube=prefs.defaults(STATE),
+                connection=youtube.connection(),twitchConnection=youtube.connection("twitch"),
+                secondConnection=youtube.connection("media2"),
+                thirdConnection=youtube.connection("media3"),categories=prefs.CATEGORIES,
+                models=prefs.MODELS,speech=prefs.SPEECH)
 
 
 def delete_reason(data):
@@ -641,11 +640,6 @@ def mutate(params,data):
                     or not all(isinstance(x,str) and re.fullmatch(r"[a-f0-9]{20}/([1-9]|10)",x) for x in shorts)):
                 raise prefs.Invalid("Select the Shorts to queue.")
             return JSONResponse(autopilot.enqueue(STATE,shorts,clip_file,add))
-        elif op=="pulse":
-            write(STATE/"pulse-settings.json",pulse.validate(data))
-            t.event("Pulse settings saved")
-        elif op=="pulse-run":
-            pulse.request(STATE,OUT,extra=isinstance(data,dict) and data.get("extra") is True)
         elif op=="redo":
             if data.get("scope")=="short":
                 key,n=data.get("key"),data.get("clip")
@@ -658,7 +652,7 @@ def mutate(params,data):
             clear=data.get("clear",False)
             mode=data.get("mode","first")
             if (not isinstance(key,str) or not KEY.fullmatch(key) or type(clear) is not bool
-                    or mode not in ("first","next") or os.getenv("PULSE_ONLY")=="1"):
+                    or mode not in ("first","next")):
                 raise prefs.Invalid("Choose a movie or series from the media queue.")
             media.prioritize(STATE,EXCHANGE,OUT,media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE)),key,clear,mode)
         elif op in ("skip","restore"):
@@ -687,13 +681,13 @@ def mutate(params,data):
                 remaining=[k for k in lane["keys"] if k in entries and not media.skipped(k,entries[k],rules)]
                 if len(remaining)!=len(lane["keys"]):
                     media.write_priority(STATE,remaining,lane["front"])
-            target=pulse.media_release(STATE,pulse.local_time(pulse.config(STATE)))
+            target=media.next_video(STATE,EXCHANGE)
             if target in entries and media.skipped(target,entries[target],rules):
-                pulse.release_media(STATE,OUT,"")
+                media.choose_next(STATE,EXCHANGE,"")
             t.event("Queue selection removed" if op=="skip" else "Queue selection restored",key,scope=scope)
         elif op=="media-run":
             target=data.get("target")
-            if target not in ("all",""):
+            if target!="":
                 if not isinstance(target,str) or not KEY.fullmatch(target):
                     raise prefs.Invalid("Choose a video from the media queue.")
                 row=media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE)).get(target)
@@ -701,7 +695,7 @@ def mutate(params,data):
                         or (EXCHANGE/target/"done.json").exists() or (STATE/f"{target}.error.json").exists()
                         or (EXCHANGE/target/"analysis-error.json").exists()):
                     raise prefs.Invalid("Choose an available, unfinished video. Retry failed videos first.")
-            pulse.release_media(STATE,OUT,target)
+            media.choose_next(STATE,EXCHANGE,target)
         elif op=="autopilot":
             if data.get("enabled") is False:
                 autopilot.disable(STATE)
@@ -726,16 +720,16 @@ def mutate(params,data):
                 autopilot.disable(STATE)
         elif op=="connect":
             origin=data.get("origin")
-            url,nonce,redirect=youtube.begin(data.get("destination",youtube.primary()),
+            url,nonce,redirect=youtube.begin(data.get("destination","media"),
                                              origin if isinstance(origin,str) else None)
             result=JSONResponse({"url":url})
             result.set_cookie("af_oauth",nonce,httponly=True,samesite="lax",max_age=600,
                               secure=redirect.startswith("https:"),path=youtube.PATH)
             return result
         elif op=="verify":
-            youtube.verify(STATE,destination=data.get("destination",youtube.primary()))
+            youtube.verify(STATE,destination=data.get("destination","media"))
         elif op=="disconnect":
-            youtube.disconnect(data.get("destination",youtube.primary()))
+            youtube.disconnect(data.get("destination","media"))
             autopilot.disable(STATE)
         else:
             return Response(status_code=404)
@@ -752,6 +746,57 @@ def mutate(params,data):
         return JSONResponse({"error":reason},502)
     finally:
         youtube.LOCK.release()
+
+
+def change_twitch(op,data):
+    try:
+        if op=="settings":
+            write(STATE/"twitch-settings.json",twitch.validate(data))
+            t.event("Twitch settings saved")
+        elif op=="connect":
+            twitch.begin(data.get("client"))
+        elif op=="disconnect":
+            twitch.disconnect(STATE)
+        elif op=="run":
+            twitch.request_run(STATE)
+        elif op=="add":
+            twitch.add_link(STATE,data.get("url"))
+        elif op=="hide":
+            twitch.hide(STATE,data.get("clip"))
+        else:
+            return Response(status_code=404)
+        return JSONResponse(settings())
+    except prefs.Invalid as exc:
+        return JSONResponse({"error":str(exc)},400)
+    except (OSError,ValueError,KeyError) as exc:
+        t.failure("Twitch request failed",exc)
+        detail=exc.message if isinstance(exc,twitch.ApiError) else "Check the server's internet connection."
+        return JSONResponse({"error":"Twitch did not answer as expected. "+detail},502)
+
+
+async def add_clip(request):
+    """Receive a clip the owner downloaded from Twitch by hand."""
+    clip=request.path_params["clip"]
+    if not twitch.CLIP_ID.fullmatch(clip) or request.query_params.get("permission")!="yes":
+        return JSONResponse({"error":"Confirm that you may use this clip."},400)
+    part=twitch.temporary(STATE,clip)
+    size=0
+    try:
+        with part.open("wb") as target:
+            async for chunk in request.stream():
+                size+=len(chunk)
+                if size>twitch.MAX_BYTES:
+                    return JSONResponse({"error":"This file is too large for a Twitch clip."},413)
+                await run_in_threadpool(target.write,chunk)
+        await run_in_threadpool(twitch.keep,STATE,clip,part,"Added by hand")
+        return JSONResponse(await run_in_threadpool(settings))
+    except prefs.Invalid as exc:
+        return JSONResponse({"error":str(exc)},400)
+    except OSError as exc:
+        t.failure("Could not save the Twitch clip",exc)
+        return JSONResponse({"error":"Could not save the clip. Check the free space on the server."},503)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 async def edit(request):
@@ -784,6 +829,9 @@ async def edit(request):
             return JSONResponse(await run_in_threadpool(prepare_download,data))
         except prefs.Invalid as exc:
             return JSONResponse({"error":str(exc)},400)
+    if str(request.path_params.get("op","")).startswith("twitch-"):
+        # Twitch has its own lock, so a YouTube transfer does not block these.
+        return await run_in_threadpool(change_twitch,request.path_params["op"].removeprefix("twitch-"),data)
     return await run_in_threadpool(mutate,request.path_params,data)
 
 
@@ -834,9 +882,7 @@ def asset(request):
     name = request.path_params.get("name","index.html")
     if name in ("cover-coast.webp","cover-city.webp","cover-lake.webp","cover-skyline.webp","cover-chip.webp"):
         return FileResponse(ASSETS/name,media_type="image/webp")
-    if name in VOICE_SAMPLES:
-        return FileResponse(ASSETS/name,media_type="audio/mpeg")
-    if name not in ("index.html","app.js","series.js","overview.js","settings.js","pulse.js","style.css"):
+    if name not in ("index.html","app.js","series.js","overview.js","settings.js","twitch.js","style.css"):
         return Response(status_code=404)
     return FileResponse(ASSETS/name)
 
@@ -847,6 +893,7 @@ app = Starlette(lifespan=startup,routes=[
     Route("/export/{key}/{n:int}",video), Route("/download/{token}",download), Route("/youtube/callback",callback),
     Route("/api/settings/{op}",edit,methods=["POST"]),
     Route("/api/clip/{key}/{n:int}/{op}",edit,methods=["POST"]),
+    Route("/api/twitch/{clip}",add_clip,methods=["POST"]),
     Route("/api/{name}/{value}",action,methods=["POST"]), Route("/{name}",asset)])
 
 

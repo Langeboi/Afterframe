@@ -62,10 +62,7 @@ services:
     deploy: *gpu
     environment:
       <<: *env
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video,graphics
-      PULSE_COMFY_URL: "${PULSE_COMFY_URL:-}"
-      PULSE_CHECKPOINT: "${PULSE_CHECKPOINT:-}"
-      PULSE_SDXL: "${PULSE_SDXL:-0}"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
     depends_on:
       ollama: {condition: service_healthy}
     stop_grace_period: 2m

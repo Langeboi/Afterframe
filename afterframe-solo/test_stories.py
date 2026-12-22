@@ -12,8 +12,6 @@ import worker
 import story_arc
 import render
 import caption_sync
-import pulse_news as news
-from test_pulse import PAIR,writer_output
 
 
 class EpisodeStory(unittest.TestCase):
@@ -280,39 +278,3 @@ class EpisodeStory(unittest.TestCase):
                 pixel=subprocess.check_output(render.FF+["-ss",str(at),"-i",str(cut),"-vf","scale=1:1,format=rgb24",
                     "-frames:v","1","-f","rawvideo","pipe:1"])
                 self.assertEqual(max(range(3),key=lambda j:pixel[j]),i)
-
-
-class PulseLength(unittest.TestCase):
-    def test_short_script_expands_without_changing_citations(self):
-        short=writer_output()
-        for row in short["beats"].values():
-            row["line"]="Acme introduced a computer for students."
-        lines={name:dict(point="Acme launched a new portable computer for students travelling between classrooms.",
-                         detail="It runs software locally and includes a detachable keyboard.") for name in news.SCENES}
-        with patch.object(news,"ask",side_effect=[short,lines,dict.fromkeys(news.REVIEW["required"],True)]) as ask:
-            result=news.write_story("local",PAIR)
-        self.assertEqual(ask.call_count,3)
-        self.assertEqual(sum(len(x["line"].split()) for x in result["beats"]),120)
-        self.assertEqual([x["source"] for x in result["beats"]],[1,2,1,2,1,2])
-
-    def test_second_pass_adds_detail_to_an_undersized_rewrite(self):
-        plan=writer_output()
-        for row in plan["beats"].values():
-            row["line"]="Acme introduced a computer for students."
-        lines={name:dict(point="Acme launched a portable computer.",
-                         detail="Students can take it between classrooms.") for name in news.SCENES}
-        additions={name:"The keyboard detaches, and the software can run locally." for name in news.SCENES}
-        with patch.object(news,"ask",side_effect=[plan,lines,additions,dict.fromkeys(news.REVIEW["required"],True)]):
-            result=news.write_story("local",PAIR)
-        self.assertGreaterEqual(sum(len(x["line"].split()) for x in result["beats"]),110)
-        self.assertIn("keyboard detaches",result["beats"][0]["line"])
-
-    def test_repair_does_not_bypass_number_check(self):
-        short=writer_output()
-        for row in short["beats"].values():
-            row["line"]="Acme introduced a computer for students."
-        lines={name:dict(point="Acme launched a new portable computer for students travelling between classrooms.",
-                         detail="It costs 1234567 dollars and includes a detachable keyboard.") for name in news.SCENES}
-        with patch.object(news,"ask",side_effect=[short,lines,short,lines]):
-            with self.assertRaisesRegex(news.Skip,"absent from its source"):
-                news.write_story("local",PAIR)

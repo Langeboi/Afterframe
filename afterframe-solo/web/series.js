@@ -8,7 +8,7 @@ function versionName(job){
  return label+' · '+new Date(job.redo.created*1000).toLocaleString();
 }
 function redoButton(job,clip){
- if(job.kind==='news'||job.offline||job.skipped||job.series?.skipped||state.settings.pulse.pulseOnly)return '';
+ if(job.kind==='news'||job.offline||job.skipped||job.series?.skipped)return '';
  if(clip&&!job.canRedo)return '';
  if(!clip&&(job.previous||job.redo?.clip||!['Complete','Failed','Archived'].includes(job.stage)))return '';
  const name=clip?'Redo Short':job.kind==='movie'?'Restart movie':'Restart episode';
@@ -31,7 +31,7 @@ function confirmRedo(button){
    '<div class="line">'+pill(s.style)+pill(s.captions?'Captions · '+s.captionLead+' ms':'Captions off')+
    pill(s.profanity?'Bleeps on':'Bleeps off')+'</div>'+
    '<p>New versions use additional storage. Originals, saved drafts and YouTube uploads stay intact. These versions and the selected originals are held for manual publishing.</p>'+
-   '<p>Runs first after current work and any processing or Pulse hold.</p></div>'+
+   '<p>Runs first after current work and any processing pause.</p></div>'+
    '<div class="line"><button data-close="1">Cancel</button><button class="primary" id="confirmRedo">'+esc(label)+'</button></div><output id="redoError" role="status"></output>');
  $('confirmRedo').onclick=async ev=>{
     const btn=ev.currentTarget;
@@ -82,11 +82,10 @@ function seriesPanel(){
  const finished=episodes.filter(({current:j})=>['Complete','Archived'].includes(j.stage)).length;
  const key=episodes.find(({current:j})=>!j.offline)?.current.key;
  const actions=key?firstButton(group)+'<button data-group="'+key+'">'+(show.skipped?'Restore':'Skip')+' series</button>'+
-   (eligible.length&&!state.settings.pulse.pulseOnly?'<button class="primary" data-redo="series" data-count="'+eligible.length+'" data-key="'+key+'">'+icon('refresh',16)+'Restart series</button>':''):'';
- const hold=state.settings.pulse.hold?'<p class="seriesHold">'+esc(state.settings.pulse.hold)+'. <a href="#queue">View queue controls</a></p>':'';
+   (eligible.length?'<button class="primary" data-redo="series" data-count="'+eligible.length+'" data-key="'+key+'">'+icon('refresh',16)+'Restart series</button>':''):'';
  const summary='<section class="panel showPanel"><div class="between"><div><small>Series controls</small><h2>'+esc(show.label)+'</h2></div><div class="line">'+actions+'</div></div>'+
    '<progress aria-label="Series completion" value="'+finished+'" max="'+episodes.length+'"></progress><div class="showStats"><span>'+finished+' / '+episodes.length+' episodes complete</span>'+
-   '<span>'+group.clips.length+' Shorts</span>'+seriesTime(folderId)+(group.failures?pill(group.failures+' failed','bad'):'')+'</div>'+hold+'</section>';
+   '<span>'+group.clips.length+' Shorts</span>'+seriesTime(folderId)+(group.failures?pill(group.failures+' failed','bad'):'')+'</div></section>';
  const seasons=[...new Set(episodes.map(e=>String(e.current.priority?.[1]||0)))];
  const list=episodes.filter(e=>(!seasonFilter||String(e.current.priority?.[1]||0)===seasonFilter)&&matching(e.versions));
  const selected=list.find(e=>sourceId(e.current)===selectedSource)||list.find(e=>e.versions.some(v=>v.active))||list[0];

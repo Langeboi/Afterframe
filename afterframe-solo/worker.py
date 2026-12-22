@@ -605,6 +605,16 @@ def listen(job,source,request,words):
     return cues
 
 
+def release_model():
+    """Free the GPU before rendering."""
+    try:
+        data=json.dumps({"model":PROFILE["llm"],"keep_alive":0}).encode()
+        with urllib.request.urlopen(HOST+"/api/generate",data,timeout=15):
+            pass
+    except OSError:
+        t.event("Could not release ranking model",level="warn")
+
+
 def rank(words,duration,kind=None,admitted=None,source=None,request=None,cues=None):
     mode=SETTINGS.get("ranking",os.getenv("RANKING","auto"))
     if mode not in ("auto","ollama","lightweight"):
@@ -647,12 +657,7 @@ def rank(words,duration,kind=None,admitted=None,source=None,request=None,cues=No
             t.event("Ollama unavailable",level="warn",model=PROFILE.get("llm"),**t.describe(exc))
         finally:
             if loaded:
-                try:
-                    data=json.dumps({"model":PROFILE["llm"],"keep_alive":0}).encode()
-                    with urllib.request.urlopen(HOST+"/api/generate",data,timeout=15):
-                        pass
-                except OSError:
-                    t.event("Could not release ranking model",level="warn")
+                release_model()
     PROFILE["ranking"]="Dialogue rules"
     t.event("Using dialogue rules and transcript excerpts",level="info" if mode=="lightweight" else "warn")
     plan=select(words,duration,lightweight,admitted=admitted,cues=cues)
@@ -706,6 +711,26 @@ class GarbledSpeech(subprocess.CalledProcessError):
     pass
 
 
+def plan_clip(job,source,request,words,admitted=None):
+    """A Twitch clip is one finished scene. The language model only writes its text."""
+    import twitch_edit
+    if admitted and not admitted():
+        return False
+    t.stage("Ranking scenes",job.name,words=len(words),phase="Writing title and headline")
+    ready=False
+    if SETTINGS.get("ranking",os.getenv("RANKING","auto"))!="lightweight":
+        try:
+            ready=ollama_ready()
+        except (OSError,ValueError,KeyError) as exc:
+            t.event("Ollama unavailable",level="warn",model=PROFILE.get("llm"),**t.describe(exc))
+    try:
+        write(job/"plan.json",twitch_edit.plan(source,request,words,story_arc.request if ready else None))
+    finally:
+        if ready:
+            release_model()
+    t.finished("Edit plan ready",clips=1)
+
+
 def analyze(job,admitted=None,source=None):
     transcript=job/"words.json"
     if not transcript.exists():
@@ -730,13 +755,15 @@ def analyze(job,admitted=None,source=None):
             run_speech(job,model,"cpu")
         t.finished("Transcript ready")
     words=read(transcript)
+    request=read(job/"request.json")
+    if request.get("kind")=="twitch":
+        return plan_clip(job,source,request,words,admitted)
     if not words:
         transcript.unlink()
         raise ValueError("No speech found on the selected English audio stream")
     if admitted and not admitted():
         return False
     t.stage("Ranking scenes",job.name,words=len(words))
-    request=read(job/"request.json")
     cues=listen(job,source,request,words)
     plan=rank(words,request["duration"],request.get("kind"),admitted,source,request,cues)
     if not plan:

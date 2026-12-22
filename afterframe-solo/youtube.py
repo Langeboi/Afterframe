@@ -26,38 +26,30 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 LOCK = threading.Lock()
 
 
-def primary():
-    # A standalone news station already has its Pulse credentials in token.json.
-    return "pulse" if os.getenv("PULSE_ONLY")=="1" else "media"
-
-
-# TV and movie Shorts can go to up to three channels; Pulse has its own.
+# TV and movie Shorts can go to up to three channels; Twitch clips have their own.
 EXTRA_MEDIA = ("media2","media3")
-DESTINATIONS = ("media",*EXTRA_MEDIA,"pulse")
-
-
-def available(destination):
-    """Extra TV and movie channels exist only on a TV and movies installation."""
-    return destination in DESTINATIONS and (destination not in EXTRA_MEDIA or primary()!="pulse")
+DESTINATIONS = ("media",*EXTRA_MEDIA,"twitch")
 
 
 def prefix(destination):
-    if not available(destination):
-        raise Invalid("Choose a TV and movies channel or Pulse.")
-    return "" if destination==primary() else destination+"-"
+    if destination not in DESTINATIONS:
+        raise Invalid("Choose a TV and movies channel or the Twitch clips channel.")
+    return "" if destination=="media" else destination+"-"
 
 
 def channels_for(kind):
-    """Destinations that may carry a Short of this kind ("media" or "pulse")."""
-    return ("pulse",) if kind=="pulse" else ("media",*EXTRA_MEDIA)
+    """Destinations that may carry a Short of this kind ("media" or "twitch").
+
+    News Shorts made before Pulse was removed stay in the library for download only."""
+    return {"twitch":("twitch",),"news":()}.get(kind,("media",*EXTRA_MEDIA))
 
 
 def destination(manifest):
     media=manifest.get("media",{})
     if (media.get("origin")=="pulse" or media.get("kind")=="news"
             or any(c.get("kind")=="news" for c in manifest.get("clips",[]))):
-        return "pulse"
-    return "media"
+        return "news"
+    return "twitch" if media.get("origin")=="twitch" else "media"
 
 
 LOOPBACK = ("127.0.0.1","localhost","[::1]")
@@ -128,8 +120,7 @@ def save_client(raw):
     if changed:
         # Tokens belong to the client that issued them.
         for destination in DESTINATIONS:
-            if available(destination):
-                disconnect(destination)
+            disconnect(destination)
     t.event("YouTube client saved",kind=kind)
     return changed
 
@@ -177,7 +168,7 @@ def check_binding(state,channel,destination="media"):
     if bound and channel["id"]!=bound:
         raise Invalid("This destination is bound to another channel.")
     for other in DESTINATIONS:
-        if other!=destination and available(other) and connection(other)["channel"].get("id")==channel["id"]:
+        if other!=destination and connection(other)["channel"].get("id")==channel["id"]:
             raise Invalid("Use a different YouTube channel for each destination.")
 
 

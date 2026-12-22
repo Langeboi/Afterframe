@@ -61,16 +61,6 @@ class Dashboard(TestCase):
         with patch.dict("os.environ",SETTLE_SECONDS="90"):
             self.assertEqual(self.state()["upcoming"],[])
 
-    def test_voice_samples(self):
-        for voice in d.pulse.video.VOICES:
-            response=self.client.get(f"/{voice}.mp3")
-            self.assertEqual(response.status_code,200)
-            self.assertEqual(response.headers["content-type"],"audio/mpeg")
-            self.assertGreater(len(response.content),10000)
-        self.assertEqual(self.client.get("/other.mp3").status_code,404)
-        self.client.auth=None
-        self.assertEqual(self.client.get("/am_michael.mp3").status_code,401)
-
     def test_auth(self):
         d.PASSWORD.unlink()
         self.assertEqual(self.client.get("/").status_code,503)
@@ -659,37 +649,17 @@ class Dashboard(TestCase):
         self.assertTrue(d.PASSWORD.exists())
 
     def test_start_media_controls(self):
-        write(d.STATE/"pulse-settings.json",dict(d.pulse.defaults(),pulseFirst=True))
         endpoint="/api/settings/media-run"
         def send(target):
             return self.client.post(endpoint,json=dict(target=target))
-        with patch.object(d.pulse,"EXCHANGE",d.EXCHANGE):
-            for bad in ("../outside",self.key,True,None):
-                self.assertEqual(send(bad).status_code,400)
-            (d.INBOX/"Example.S02E01.mp4").touch()
-            key=self.state()["jobs"][0]["key"]
-            self.assertEqual(send(key).json()["pulse"]["release"],key)
-            self.assertEqual(send("all").json()["pulse"]["release"],"all")
-            self.assertFalse(send("").json()["pulse"]["release"])
-            (d.EXCHANGE/"processing.pause").touch()
-            self.assertEqual(send("all").status_code,400)
-            (d.EXCHANGE/"processing.pause").unlink()
-            with patch.dict(d.os.environ,PULSE_ONLY="1"):
-                self.assertEqual(send(key).status_code,400)
-            self.assertEqual(self.state()["mode"],"manual")
-
-    def test_pulse_controls(self):
-        info = self.state()["settings"]["pulse"]
-        self.assertTrue(info["config"]["enabled"])
-        self.assertEqual(info["config"]["hour"],1)
-        endpoint = "/api/settings/pulse"
-        data = dict(info["config"], enabled=True, hour=18)
-        self.assertEqual(self.client.post(endpoint,json=dict(data,hour=24)).status_code,400)
-        self.assertEqual(self.client.post(endpoint,json=data).status_code,200)
-        self.assertEqual(self.state()["settings"]["pulse"]["config"],data)
-        self.assertEqual(self.client.post(endpoint+"-run",json={}).status_code,200)
-        self.assertEqual(self.client.post(endpoint+"-run",json={}).status_code,400)
-        self.assertTrue(self.state()["settings"]["pulse"]["queued"])
+        for bad in ("../outside",self.key,True,None,"all"):
+            self.assertEqual(send(bad).status_code,400)
+        (d.INBOX/"Example.S02E01.mp4").touch()
+        key=self.state()["jobs"][0]["key"]
+        self.assertEqual(send(key).json()["next"],key)
+        self.assertEqual(send("").json()["next"],"")
+        (d.EXCHANGE/"processing.pause").touch()
+        self.assertEqual(send(key).status_code,400)
         self.assertEqual(self.state()["mode"],"manual")
 
     def test_style_upgrade_and_selection(self):
@@ -748,17 +718,17 @@ class Dashboard(TestCase):
         send.assert_called_once()
 
     @patch("youtube.verify")
-    @patch("youtube.upload",return_value="newsid")
-    def test_pulse_manual_upload_isolated(self,send,verify):
+    @patch("youtube.upload",return_value="clipid")
+    def test_twitch_manual_upload_isolated(self,send,verify):
         body=self.setup_send()
         path=d.OUT/self.key/"episode.json"
-        write(path,dict(d.read(path),media=dict(origin="pulse",kind="news")))
+        write(path,dict(d.read(path),media=dict(origin="twitch",kind="twitch")))
         self.assertEqual(self.post(self.base+"upload",json=body).status_code,400)
-        write(d.youtube.DIRECTORY/"pulse-token.json",{})
-        write(d.youtube.DIRECTORY/"pulse-verified.json",dict(id="news",name="News"))
+        write(d.youtube.DIRECTORY/"twitch-token.json",{})
+        write(d.youtube.DIRECTORY/"twitch-verified.json",dict(id="clips",name="Clips"))
         self.assertEqual(self.post(self.base+"upload",json=dict(body,destination="media")).status_code,400)
-        self.assertEqual(self.post(self.base+"upload",json=dict(body,channel="news")).status_code,200)
-        verify.assert_called_once_with(d.STATE,"news","pulse")
+        self.assertEqual(self.post(self.base+"upload",json=dict(body,channel="clips")).status_code,200)
+        verify.assert_called_once_with(d.STATE,"clips","twitch")
         send.assert_called_once()
 
     @patch("youtube.verify")
@@ -806,17 +776,17 @@ class Dashboard(TestCase):
         self.assertIn("failed",self.client.get(path,follow_redirects=False).headers["location"])
         self.assertEqual(self.state()["settings"]["connection"]["channel"]["id"],"abc")
         self.assertEqual(self.client.post("/api/settings/connect",json=dict(destination="../")).status_code,400)
-        url=self.client.post("/api/settings/connect",json=dict(destination="pulse")).json()["url"]
+        url=self.client.post("/api/settings/connect",json=dict(destination="twitch")).json()["url"]
         nonce=parse_qs(urlsplit(url).query)["state"][0]
         identify.return_value=(None,dict(id="news",name="Tech"))
         fetch.return_value=io.BytesIO(json.dumps(token).encode())
         path="/youtube/callback?state="+nonce+"&code=sample&destination=media"
         self.assertIn("connected",self.client.get(path,follow_redirects=False).headers["location"])
-        self.assertEqual(self.state()["settings"]["pulseConnection"]["channel"]["id"],"news")
+        self.assertEqual(self.state()["settings"]["twitchConnection"]["channel"]["id"],"news")
         self.assertEqual(self.state()["settings"]["connection"]["channel"]["id"],"abc")
         self.assertNotIn("secret-access",str(self.state()))
-        self.client.post("/api/settings/disconnect",json=dict(destination="pulse"))
-        self.assertFalse(self.state()["settings"]["pulseConnection"]["token"])
+        self.client.post("/api/settings/disconnect",json=dict(destination="twitch"))
+        self.assertFalse(self.state()["settings"]["twitchConnection"]["token"])
         self.assertTrue(self.state()["settings"]["connection"]["token"])
         self.assertFalse(self.client.post("/api/settings/disconnect",json={}).json()["connection"]["token"])
 

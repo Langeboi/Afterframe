@@ -11,6 +11,7 @@ from render import FF,probe
 import controller as c
 import dashboard as d
 import media
+import preferences as prefs
 import subtitles
 import worker
 from test_pipeline import dialogue,judge
@@ -44,8 +45,6 @@ class Media(unittest.TestCase):
             paths[name].mkdir()
         for module in (c,d):
             self.enterContext(patch.multiple(module,**paths))
-        if hasattr(c,"pulse"):
-            write(c.STATE/"pulse-settings.json",dict(c.pulse.defaults(),enabled=False))
         self.enterContext(patch.object(d,"PAUSES",{}))
         if hasattr(worker,"SETTINGS"):
             self.enterContext(patch.dict(worker.SETTINGS,clear=True))
@@ -76,35 +75,28 @@ class Media(unittest.TestCase):
             c.tick(seen)
         self.assertEqual(started[:3],[running,target,running])
 
-    def test_one_manual_title_during_pulse_hold(self):
-        write(c.STATE/"pulse-settings.json",dict(c.pulse.defaults(),pulseFirst=True))
-        self.enterContext(patch.object(c.pulse,"EXCHANGE",c.EXCHANGE))
+    def test_chosen_title_goes_next(self):
         movie=self.movies/"Latest (2025).mp4"
         episode=self.tv/"Show.S01E01.mp4"
         for path in (movie,episode):
             path.touch()
         seen={}
+        media.observe(c.INBOX,c.STATE,seen)
+        order=[key for _,key,_ in media.queue(c.INBOX,c.STATE,seen,c.EXCHANGE)]
+        chosen=order[-1]
+        media.choose_next(c.STATE,c.EXCHANGE,chosen)
         with patch.object(c,"process") as process:
-            c.tick(seen)
-            process.assert_not_called()
-            self.assertEqual(len(seen),2)
-            chosen=c.identity(episode)
-            c.pulse.release_media(c.STATE,c.OUT,chosen)
             (c.EXCHANGE/"processing.pause").touch()
+            with self.assertRaises(prefs.Invalid):
+                media.choose_next(c.STATE,c.EXCHANGE,chosen)
             c.tick(seen)
             process.assert_not_called()
             (c.EXCHANGE/"processing.pause").unlink()
             c.tick(seen)
-            process.assert_called_once()
-            self.assertEqual(process.call_args.args[1],chosen)
-            (c.EXCHANGE/chosen).mkdir()
-            write(c.EXCHANGE/chosen/"done.json",{})
-            c.tick(seen)
-            process.assert_called_once()
-            self.assertFalse(c.pulse.status(c.STATE,c.OUT)["release"])
-            c.pulse.release_media(c.STATE,c.OUT,"all")
-            c.tick(seen)
-            self.assertEqual(process.call_args.args[0],movie)
+            self.assertEqual(process.call_args_list[0].args[1],chosen)
+        (c.EXCHANGE/chosen).mkdir()
+        write(c.EXCHANGE/chosen/"done.json",{})
+        self.assertEqual(media.next_video(c.STATE,c.EXCHANGE),"")
 
     def test_priority_and_identity(self):
         for folder in ["A/Season 1","B/Season 1"]:
