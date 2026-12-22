@@ -128,37 +128,43 @@ class Editing(unittest.TestCase):
         self.assertEqual(close.fit([Face(.5, .08, 100)], 16/9)[0], 1920)
         self.assertEqual(close.fit([Face(.2, .1, 100), Face(.8, .1, 100)], 16/9)[0], 720)
 
-    def test_zooms_only_a_couple_of_times(self):
+    def zooms(self, tight, medium):
+        views = sorted(tight+medium, key=lambda v: v[0])
+        return [b[0] for a, b in zip(views, views[1:]) if a[3] != b[3]]
+
+    def test_zooms_land_on_cuts_near_the_turn_and_payoff(self):
         clip = dict(self.clip(), framing="large")
-        tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 30, .5, 1920)], [])
-        views = sorted(tight+medium)
-        sizes = [v[3] for v in views]
-        zooms = [t for (_, t, *_), a, b in zip(views, sizes, sizes[1:]) if a != b]
-        self.assertEqual(len(zooms), focus.ZOOMS)
+        cuts = [0, 3, 7.2, 12, 16, 21, 26, 30]
+        shots = [(a, b, .4+.02*i, 1920) for i, (a, b) in enumerate(zip(cuts, cuts[1:]))]
+        tight, medium, changes = focus.rhythm(clip, 16/9, shots, [])
+        self.assertEqual(self.zooms(tight, medium), [7.2, 21])  # Turn 8 s, payoff 20 s.
         self.assertEqual(changes, focus.ZOOMS)
-        # Near the turn (8 s) and the payoff (20 s).
-        self.assertTrue(all(min(abs(t-8), abs(t-20)) <= 1.5 for t in zooms), zooms)
         self.assertEqual({v[3] for v in tight}, {1920, 1200})  # Full screen and a close-up.
+        # Every shot keeps its own centre.
+        self.assertEqual([v[:3] for v in sorted(tight+medium)], [s[:3] for s in shots])
+
+    def test_a_running_shot_never_zooms(self):
+        tight, medium, changes = focus.rhythm(self.clip(), 16/9, [(0, 30, .5, 1140)], [])
+        self.assertEqual((tight, medium, changes), ([(0, 30, .5, 1140)], [], 0))
+        # A long take may change size at a removed pause, where the picture jumps anyway.
+        tight, medium, _ = focus.rhythm(self.clip(), 16/9, [(0, 30, .5, 1140)], [], cuts=[(255, 270), (400, 420)])
+        self.assertEqual(self.zooms(tight, medium), [9])
 
     def test_longer_shorts_zoom_more(self):
         self.assertEqual([focus.zooms_for(t) for t in (20, 30, 45, 60, 90)], [2, 2, 4, 5, 5])
         clip = dict(self.clip(60), edit=dict(turn=20, payoff=50))
-        tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 60, .5, 1140)], [])
-        views = sorted(tight+medium)
-        sizes = [v[3] for v in views]
-        zooms = [t for (_, t, *_), a, b in zip(views, sizes, sizes[1:]) if a != b]
+        shots = [(a, a+2.5, .5, 1140) for a in (i*2.5 for i in range(24))]
+        tight, medium, _ = focus.rhythm(clip, 16/9, shots, [])
+        zooms = self.zooms(tight, medium)
         self.assertEqual(len(zooms), 5)
         self.assertGreaterEqual(min(b-a for a, b in zip(zooms, zooms[1:])), 60/12.5-1e-6)
-        self.assertTrue(any(abs(t-20) <= 1.5 for t in zooms) and any(abs(t-50) <= 1.5 for t in zooms), zooms)
+        self.assertTrue(20 in zooms and 50 in zooms, zooms)
 
-    def test_removed_pauses_reframe_without_zooming(self):
+    def test_removed_pauses_keep_people_centred(self):
         clip = self.clip(10)
-        clip["words"] = [[0, .4, "word"], [9.5, 9.9, "word."]]
         with patch.object(focus, "zooms_for", lambda length: 0):
-            tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 10, .5, 1140)], [], cuts=[(60, 75), (180, 195)])
-        views = sorted(tight+medium)
-        self.assertEqual(len({v[3] for v in views}), 1)
-        self.assertEqual([round(focus.settled(v[2]), 2) for v in views], [.5, .44, .5])
+            tight, medium, _ = focus.rhythm(clip, 16/9, [(0, 10, .4, 1140)], [], cuts=[(60, 75), (180, 195)])
+        self.assertEqual(tight+medium, [(0, 10, .4, 1140)])
 
     def test_medium_size_is_the_default(self):
         self.assertEqual(close.levels({}), (1140, 960, 760))
@@ -172,13 +178,6 @@ class Editing(unittest.TestCase):
         graph = focus.graph(16/9, tight, medium)
         self.assertIn("scale=-2:960,crop=1080:960", graph)
         self.assertIn("overlay=0:480:", graph)
-
-    def test_removed_pauses_change_the_view(self):
-        clip = self.clip(10)
-        clip["words"] = [[0, .4, "word"], [9.5, 9.9, "word."]]
-        tight, medium, changes = focus.rhythm(clip, 16/9, [(0, 10, .5)], [], cuts=[(60, 75)])
-        bounds = sorted(b for _, b, *_ in tight+medium)
-        self.assertIn(2.5, bounds)
 
     def test_never_cuts_out_to_the_letterbox(self):
         clip = dict(self.clip(20), framing="large")
