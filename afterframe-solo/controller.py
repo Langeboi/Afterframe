@@ -7,7 +7,6 @@ import media
 import subtitles
 import short_metadata
 import screening
-import twitch_edit
 import os
 import threading
 import tempfile
@@ -39,14 +38,14 @@ def episode(path):
     return clean(name[:match.end()] if match else name, 80)
 
 
-def validate(plan, duration, minimum=30):
+def validate(plan, duration):
     if not isinstance(plan, list) or not 1 <= len(plan) <= 10:
         raise ValueError("Invalid clip count")
     intervals = []
     for c in plan:
         a, b = number(c["start"]), number(c["end"])
         story="segments" in c
-        if not (0 <= a < b <= duration and minimum <= b-a <= (story_arc.STORY_LIMIT if story else 120)+.000001):
+        if not (0 <= a < b <= duration and 30 <= b-a <= (story_arc.STORY_LIMIT if story else 120)+.000001):
             raise ValueError("Invalid interval")
         spans=c.get("segments",[[a,b]])
         if story and (a!=0 or not isinstance(spans,list) or not 1<=len(spans)<=7):
@@ -63,7 +62,7 @@ def validate(plan, duration, minimum=30):
             intervals.append((x,y))
         if abs(length-(b-a))>.001:
             raise ValueError("Invalid story length")
-        if not isinstance(c["words"], list) or not (1 if minimum>=30 else 0) <= len(c["words"]) <= (900 if story else 600):
+        if not isinstance(c["words"], list) or not 1 <= len(c["words"]) <= (900 if story else 600):
             raise ValueError("Missing or excessive captions")
         last = a
         for word in c["words"]:
@@ -176,11 +175,6 @@ def apply_settings(key):
     return settings
 
 
-def shortest(info):
-    """Twitch clips can be a few seconds long. Scenes cut from longer sources keep the old floor."""
-    return twitch_edit.SHORTEST if info.get("kind")=="twitch" else 30
-
-
 def inspect_source(source,key,item,redo):
     """Record the source's duration and queue metadata once. Returns (info, probe data or None)."""
     local = STATE/f"{key}.json"
@@ -191,13 +185,10 @@ def inspect_source(source,key,item,redo):
         duration = number(float(probe_data["format"]["duration"]))
         if item is None:
             item=media.metadata(source,*media.location(source,INBOX),source.stat())
-        if duration < shortest(item):
+        if duration < 30:
             raise ValueError("Video too short")
         info=dict(item,file=source.name,duration=duration)
-        # A public link import is for review. Existing Twitch auto-upload consent
-        # only covers the original collection workflow.
-        manual = redo or info.get("twitch",{}).get("imported")
-        info["session"]=None if manual else autopilot.admission(STATE,source,INBOX)
+        info["session"]=None if redo else autopilot.admission(STATE,source,INBOX)
         write(local,info)
         thumbnail(source, key, 0, duration * .23)
     return read(local),probe_data
@@ -205,10 +196,6 @@ def inspect_source(source,key,item,redo):
 
 def choose_audio(source,key,job,info,probe_data,settings):
     """Pick the English dialogue track once and drop work made from another track."""
-    if info.get("kind")=="twitch" and "englishAudio" not in info:
-        # Public clip downloads have a single soundtrack.
-        info.update(englishAudio=0,audioSelection="Clip soundtrack")
-        write(STATE/f"{key}.json",info)
     if "englishAudio" not in info:
         t.stage("Inspecting media",key,phase="Selecting English audio")
         probe_data=probe_data or probe(source)
@@ -231,7 +218,7 @@ def reuse_scene(key,job,info,redo):
     parent=EXCHANGE/redo["parent"]/"plan.json"
     if parent.parent.is_symlink() or parent.is_symlink() or not parent.is_file():
         raise ValueError("Original edit plan unavailable. Restart this episode instead.")
-    plan=validate(read(parent),info["duration"],shortest(info))
+    plan=validate(read(parent),info["duration"])
     write(job/"plan.json",[plan[redo["clip"]-1]])
     info["transcript"]="Saved scene"
     write(STATE/f"{key}.json",info)
@@ -241,10 +228,8 @@ def reuse_scene(key,job,info,redo):
 def prepare_transcript(source,key,job,info,probe_data,original):
     """Reuse English subtitles or extract speech for Whisper, then publish the request marker."""
     t.stage("Checking subtitles",key)
-    silent = info.get("twitch",{}).get("silent")
-    transcript,method=([], "Video only") if silent else subtitles.reuse(
-        source,probe_data or probe(source),info["duration"],key,english=True)
-    if transcript or silent:
+    transcript,method=subtitles.reuse(source,probe_data or probe(source),info["duration"],key,english=True)
+    if transcript:
         write(job/"words.json",transcript)
     else:
         # A crash before publishing a request may leave an uncommitted subtitle transcript.
@@ -294,10 +279,7 @@ def render_clip(source,key,c,index,total,settings,series,staging,name,started):
         t.clip_progress(4,"Framing shots")
         encode_clip(working,staging/name,c,series,index)
         t.clip_progress(62,"Checking speech")
-        if c["words"]:
-            timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
-        else:
-            timed,sync=[],dict(status="checked",matched=0,count=0,reason="No speech in this clip")
+        timed,sync=caption_sync.review(staging/name,c["words"],c["start"],c["end"],pull=settings["pull"])
         heard=sync.pop("heard_profanity",[])
         c["words"]=timed
         if sync["status"]=="aligned" and c["captions"]:
@@ -327,7 +309,7 @@ def render_clip(source,key,c,index,total,settings,series,staging,name,started):
     elapsed=round(time.monotonic()-started,2)
     t.event("Clip verified",key,clip=index,total=total,render_s=render_s,
             elapsed_s=elapsed,size_bytes=(staging/name).stat().st_size)
-    entry=dict(**(twitch_edit.publication(c) if c["kind"]=="twitch" else short_metadata.publication(c,series)),elapsed_s=elapsed,sync=sync,
+    entry=dict(**short_metadata.publication(c,series),elapsed_s=elapsed,sync=sync,
                edit=c.get("edit"),style=settings["style"],kind=c["kind"],
                genre=c.get("genre","Entertainment"),series=series,file=name,render_s=render_s,
                score=c.get("score"),pace=c.get("pace"),
@@ -354,7 +336,7 @@ def produce(source,key,item,admitted,job,final,started):
         if worker.analyze(job,admitted,source) is False:
             return
     t.stage("Checking edit plan", key)
-    plan = validate(read(job/"plan.json"), info["duration"], shortest(info))
+    plan = validate(read(job/"plan.json"), info["duration"])
     series = info.get("label") or episode(source)
     if settings["profanity"]:
         series=screening.mask(series)
@@ -377,9 +359,6 @@ def produce(source,key,item,admitted,job,final,started):
         # every 3rd or 4th cut; "alternate" does that on every other Short.
         c["mirror"]=settings["mirror"]=="always" or (settings["mirror"]=="alternate" and index%2==1)
         c["framing"]=settings["framing"]
-        if c["kind"]=="twitch":
-            # Mirroring would reverse the game's text, and clips carry their own sound.
-            c.update(brand=c.get("credit",settings["brand"]),mirror=False,soundtrack="off")
         c["profanity"]=settings["profanity"]
         if c["profanity"]:
             screening.clean_copy(c)

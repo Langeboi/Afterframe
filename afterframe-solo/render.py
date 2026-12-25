@@ -6,7 +6,6 @@ import close
 import focus
 import accents
 import screening
-import twitch_edit
 import ambience
 import json
 from resources import PROFILE,encoder_args
@@ -213,17 +212,6 @@ def render(source, dest, clip, series, index):
             output=f"fade=out:st={duration-fade}:d={fade},"+output
         if style in ("close", "focus"):
             ratio = focus.aspect(probe(source))
-            cam=None
-            if clip.get("kind")=="twitch":
-                if "_facecam" not in clip:
-                    span=clip.get("_source",clip)
-                    clip["_facecam"]=twitch_edit.facecam(source,span["end"]-span["start"],ratio)
-                    if clip.get("edit"):
-                        clip["edit"]["facecam"]=bool(clip["_facecam"])
-                cam=clip["_facecam"]
-            if cam:
-                clip["_framing"]=([],[])
-                display=dict(display,caption_y=twitch_edit.SEAM)
             if "_framing" not in clip:
                 original=clip.get("_source",clip)
                 if style == "close":
@@ -243,7 +231,7 @@ def render(source, dest, clip, series, index):
                 # Go back and forth every few cuts instead of mirroring the whole Short.
                 span=clip.get("_source",clip)
                 mirror=focus.mirror_windows(crops,medium,clip.get("cuts",()),span["end"]-span["start"]) or True
-            filters = (twitch_edit.stacked(ratio,cam,twitch_edit.zooms(clip.get("_source",clip))) if cam else focus.graph(ratio,crops,medium,mirror))+output+"[v]"
+            filters = focus.graph(ratio,crops,medium,mirror)+output+"[v]"
         else:
             Path(tmp, "cue.ass").write_text(overlay(display, series, index))
             filters = (

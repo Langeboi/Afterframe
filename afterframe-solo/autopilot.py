@@ -77,8 +77,6 @@ def targets(config):
         found["media2"]=config["secondChannel"]
     if config.get("thirdChannel"):
         found["media3"]=config["thirdChannel"]
-    if config.get("includeTwitch") and config.get("twitchChannel"):
-        found["twitch"]=config["twitchChannel"]
     return found
 
 
@@ -103,7 +101,7 @@ def status(state):
                 perDay=per_day(config) if on else PER_DAY,
                 gapMinutes=round((gap(config) if on else DAY/PER_DAY)/60),
                 channels=channels, next_at=min((c["next_at"] for c in channels.values()),default=0),
-                includeQueue=config.get("includeQueue",False), includeTwitch="twitch" in targets(config),
+                includeQueue=config.get("includeQueue",False),
                 includeSecond=bool(config.get("secondChannel")),
                 includeThird=bool(config.get("thirdChannel")),
                 ownLimits=bool(config.get("limits")),
@@ -133,15 +131,8 @@ def enable(state, inbox, data):
     if any((state/"uploads").glob("*.pending")):
         raise prefs.Invalid("Check unfinished uploads in YouTube Studio first.")
     include_queue=data.get("includeQueue",True)
-    include_twitch=data.get("includeTwitch",False)
-    if type(include_queue) is not bool or type(include_twitch) is not bool:
-        raise prefs.Invalid("Choose which sources to publish.")
-    twitch_channel=None
-    if include_twitch:
-        twitch_channel=youtube.connection("twitch")["channel"].get("id")
-        if not twitch_channel or twitch_channel==channel or data.get("twitchChannel")!=twitch_channel:
-            raise prefs.Invalid("Connect and confirm a separate channel for Twitch clips first.")
-        youtube.verify(state,twitch_channel,"twitch")
+    if type(include_queue) is not bool:
+        raise prefs.Invalid("Choose whether to include the queue.")
     def extra(destination,include,field,label):
         if data.get(include,False) is False:
             return None
@@ -157,13 +148,13 @@ def enable(state, inbox, data):
     youtube.verify(state,channel)
     excluded = []   # kept for older readers; admission no longer skips files already in the library
     roots=shares(inbox)
-    config = dict(policy=1, twitchChannel=twitch_channel, includeQueue=include_queue, includeTwitch=include_twitch,
+    config = dict(policy=1, includeQueue=include_queue,
                   session=secrets.token_hex(16), channel=channel, defaults=defaults,
                   secondChannel=second, thirdChannel=third, perDay=daily, next_at=0,
-                  slots=dict(media=0,twitch=0,media2=0,media3=0), excluded=excluded, roots=roots, started=time.time_ns())
+                  slots=dict(media=0,media2=0,media3=0), excluded=excluded, roots=roots, started=time.time_ns())
     write(state/"autopilot.json",config)
     t.event("Autopilot enabled for new episodes",visibility=defaults["privacy"],perDay=daily,
-            includeQueue=include_queue,includeTwitch=include_twitch,secondChannel=bool(second),thirdChannel=bool(third))
+            includeQueue=include_queue,secondChannel=bool(second),thirdChannel=bool(third))
 
 
 def set_limit(state, daily):
@@ -205,9 +196,8 @@ def set_limits(state, limits):
 
 
 def shares(inbox):
-    """The library folders a session was confirmed for. Solo creates its own Twitch folder later,
-    so that one never counts as a change."""
-    return {name:str(path) for name,path in media.roots(inbox).items() if name!="twitch"}
+    """The library folders a session was confirmed for."""
+    return {name:str(path) for name,path in media.roots(inbox).items()}
 
 
 def admission(state,source,inbox=None):
@@ -282,7 +272,8 @@ def enqueue(state,shorts,clip_file,add=True):
     added,skipped=0,{}
     for key,n in picked:
         item=clip_file(key,n)
-        why="no longer available" if not item else blocked(state,key,n,holds)
+        why=("no longer available" if not item else "download only" if item[1].get("kind") in youtube.RETIRED
+             else blocked(state,key,n,holds))
         if not why and prefs.draft_path(state,key,n).exists():
             # The scheduler only sends with the saved visibility and audience.
             data=prefs.draft(state,key,n,item[1])
@@ -307,8 +298,7 @@ def eligible(state,config,key,manifest,n,holds=None,picked=None):
     chosen=(key,n) in picked
     if not chosen and manifest.get("session") != session:
         return False
-    kind=youtube.destination(manifest)
-    if kind=="news" or (kind=="twitch" and "twitch" not in targets(config)):
+    if youtube.destination(manifest)=="retired":
         return False
     if not chosen and prefs.stored(state/f"{key}.json",{}).get("session") != session:
         return False

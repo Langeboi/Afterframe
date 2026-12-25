@@ -360,7 +360,7 @@ class Publishing(unittest.TestCase):
         ap.enable(self.state,self.inbox,dict(self.policy,includeSecond=True,secondChannel="second",
                                                includeThird=True,thirdChannel="third"))
         for bad in (dict(media=70,media2=15),dict(media=70,media2=20,media3=15),
-                    dict(media=70,media2=15,media3=0),dict(media=70,media2=15,media3=15,twitch=1)):
+                    dict(media=70,media2=15,media3=0),dict(media=70,media2=15,media3=15,other=1)):
             with self.assertRaises(prefs.Invalid):
                 ap.set_limits(self.state,bad)
         ap.set_limits(self.state,dict(media=70,media2=15,media3=15))
@@ -400,7 +400,7 @@ class Publishing(unittest.TestCase):
         with self.assertRaises(prefs.Invalid):
             youtube.send_one(self.state,key,1,video,draft,dict(confirm=True,channel="channel",draft=draft))
         with self.assertRaises(prefs.Invalid):
-            youtube.send_one(self.state,key,2,d.clip_file(key,2)[0],draft,dict(confirm=True,channel="clips",draft=draft,destination="twitch"))
+            youtube.send_one(self.state,key,2,d.clip_file(key,2)[0],draft,dict(confirm=True,channel="clips",draft=draft,destination="other"))
 
     def test_individual_hold(self):
         self.enable()
@@ -461,7 +461,7 @@ class Publishing(unittest.TestCase):
         old=self.inbox/"existing.mp4"
         old.touch()
         self.finish("a"*20)
-        policy=dict(self.policy,includeQueue=True,includeTwitch=False)
+        policy=dict(self.policy,includeQueue=True)
         self.assertEqual(d.mutate({"op":"autopilot"},policy).status_code,200)
         self.assertTrue(ap.status(self.state)["includeQueue"])
         self.assertTrue(ap.admission(self.state,old))
@@ -475,82 +475,36 @@ class Publishing(unittest.TestCase):
         self.run_scheduler()
         self.send.assert_called_once()
 
-    def test_twitch_requires_opt_in_and_matching_session(self):
-        key="f"*20
-        self.enable()
-        cfg=ap.configuration(self.state)
-        manifest=dict(session=cfg["session"],media={"origin":"twitch"})
-        self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
-        ap.disable(self.state)
-        with self.assertRaises(prefs.Invalid):
-            ap.enable(self.state,self.inbox,dict(self.policy,includeTwitch=True))
+    def test_shorts_from_removed_features_never_upload(self):
+        # A leftover sign-in for the old clips channel must not matter either.
         write(youtube.DIRECTORY/"twitch-token.json",{})
         write(youtube.DIRECTORY/"twitch-verified.json",dict(id="clips",name="Clips"))
-        ap.enable(self.state,self.inbox,dict(self.policy,includeTwitch=True,twitchChannel="clips"))
-        cfg=ap.configuration(self.state)
-        self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
-        manifest["session"]=cfg["session"]
-        self.assertFalse(ap.eligible(self.state,cfg,key,manifest,1))
-        write(self.state/f"{key}.json",dict(session=cfg["session"]))
-        self.assertTrue(ap.eligible(self.state,cfg,key,manifest,1))
-
-    def test_split_channel_transfers_and_binding(self):
-        write(youtube.DIRECTORY/"twitch-token.json",{})
-        write(youtube.DIRECTORY/"twitch-verified.json",dict(id="clips",name="Clips"))
-        with self.assertRaises(prefs.Invalid):
-            ap.enable(self.state,self.inbox,dict(self.policy,includeTwitch=True,twitchChannel="wrong"))
-        ap.enable(self.state,self.inbox,dict(self.policy,includeTwitch=True,twitchChannel="clips"))
-        key="f"*20
-        self.finish(key)
-        path=self.out/key/"episode.json"
-        write(path,dict(read(path),media=dict(origin="twitch")))
-        self.finish(count=2)
-        self.run_scheduler()
-        self.verify.assert_called_with(self.state,"channel","media")
-        # Each channel keeps its own schedule, so Twitch clips don't wait for the media slot.
-        self.run_scheduler()
-        self.verify.assert_called_with(self.state,"clips","twitch")
-        self.assertEqual(self.send.call_count,2)
-        self.run_scheduler()
-        self.assertEqual(self.send.call_count,2)
-        with patch("time.time",return_value=time.time()+ap.DAY/25+5):
-            self.run_scheduler()
-        self.verify.assert_called_with(self.state,"channel","media")
-        self.assertEqual(self.send.call_count,3)
-        ledger=self.state/"uploads"
-        self.assertEqual(read(ledger/"channel.json"),"channel")
-        self.assertEqual(read(ledger/"twitch-channel.json"),"clips")
-        self.assertEqual(read(ledger/f"{key}-1.sent")["destination"],"twitch")
-        with self.assertRaises(prefs.Invalid):
-            youtube.check_binding(self.state,dict(id="channel"),"twitch")
-        with self.assertRaises(prefs.Invalid):
-            youtube.check_binding(self.state,dict(id="different"),"twitch")
-
-    def test_old_session_survives_the_twitch_folder(self):
-        # Solo creates the Twitch library itself, so it must not stop a running session.
         self.enable()
-        (self.state/"twitch"/"library").mkdir(parents=True)
+        key="b"*20
         self.finish()
-        with patch.dict("os.environ",STATE=str(self.state)):
-            self.assertIn("twitch",ap.media.roots(self.inbox))
+        path=self.out/key/"episode.json"
+        saved=read(path)
+        for origin,kind in (("pulse","news"),("twitch","twitch")):
+            write(path,dict(saved,media=dict(origin=origin,kind=kind),clips=[dict(c,kind=kind) for c in saved["clips"]]))
+            self.assertEqual(youtube.destination(read(path)),"retired")
+            self.assertEqual(ap.enqueue(self.state,[f"{key}/1"],d.clip_file)["skipped"],{"download only":1})
+            # Picked by hand before the feature was removed.
+            ap.save_queue(self.state,[(key,1)])
             self.run_scheduler()
+            self.assertEqual(d.episode(key,None,{})["clips"][0]["status"],"Local")
+            ap.save_queue(self.state,[])
+        self.send.assert_not_called()
+
+    def test_session_that_included_clips_keeps_uploading_media(self):
+        self.enable()
+        write(self.state/"autopilot.json",dict(ap.configuration(self.state),includeTwitch=True,twitchChannel="clips",
+                                               limits=dict(media=30,twitch=5)))
+        (self.state/"twitch"/"library").mkdir(parents=True)
+        self.assertEqual(set(ap.status(self.state)["channels"]),{"media"})
+        self.finish()
+        self.run_scheduler()
         self.send.assert_called_once()
         self.assertFalse(ap.configuration(self.state).get("stopped"))
-
-    def test_old_news_shorts_never_upload(self):
-        self.enable()
-        self.finish()
-        path=self.out/("b"*20)/"episode.json"
-        write(path,dict(read(path),media=dict(origin="pulse",kind="news")))
-        self.run_scheduler()
-        self.send.assert_not_called()
-        self.assertEqual(youtube.destination(read(path)),"news")
-
-    def test_pre_split_session_only_keeps_media(self):
-        self.enable()
-        write(self.state/"autopilot.json",dict(ap.configuration(self.state),includeTwitch=True))
-        self.assertFalse(ap.status(self.state)["includeTwitch"])
-        self.assertTrue(ap.status(self.state)["enabled"])
 
     def test_legacy_activation_stays_off(self):
         write(self.state/"autopilot.json",dict(session="old"))

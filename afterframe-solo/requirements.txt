@@ -8,6 +8,3 @@ ctranslate2==4.6.1
 opencv-python-headless==4.12.0.88
 Pillow>=11.3,<14
 defusedxml==0.7.1
-
-# Public clip imports, including the bundled YouTube JS solver and runtime.
-yt-dlp[default,deno]==2026.12.12

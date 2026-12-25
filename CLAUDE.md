@@ -8,7 +8,6 @@ The upstream repository is [Langeboi/Afterframe](https://github.com/Langeboi/Aft
 
 - The primary installation runs in an Ubuntu VM with an RTX 2060 6 GB passed through to Docker. The target host has a Ryzen 5900X and 32 GB RAM. Keep the low-memory and CPU fallbacks usable. Real performance depends on available resources, driver support and the model cache.
 - Solo scans read-only TV and movie shares, groups episodes by series and supports manual queue control. Preserve the English track selection, phrase captions, story-based edits, Close framing, review controls and existing job history. Use licensed or synthetic fixtures in development.
-- The Clips page handles public batches without Twitch sign-in. Limit downloads to supported public video links, channel lists or opted-in public Twitch discovery, require permission, preserve platform and creator credits and hold these imports for review. The optional Twitch API scheduler retains its separate broadcaster and editor checks.
 - Keep the two YouTube destinations separate. Use manual review for testing, leave automatic uploads disabled on a test install and never test with live publishing credentials. Do not copy real data into the repository. Avoid running queue resets or deploying over an active installation during development.
 
 ## Code map
@@ -17,14 +16,13 @@ The upstream repository is [Langeboi/Afterframe](https://github.com/Langeboi/Aft
 | --- | --- |
 | Installation | Root `README.md`, `deploy.py`, `compose.yaml`, `.env.example`, `rtx2060/README.md` and `LIBRARIES.md`. |
 | Solo control | `controller.py` dispatches work. `media.py`, `preferences.py`, `resources.py`, `telemetry.py` and `status.py` handle libraries, settings, hardware, logs and status. |
-| Dashboard | `dashboard.py` serves the Starlette API and static `web/` HTML, JS and CSS. The Twitch page is in `web/twitch.js`. |
+| Dashboard | `dashboard.py` serves the Starlette API and static `web/` HTML, JS and CSS. |
 | TV and movies | `controller.produce` runs the per-source stages (inspect, audio, transcript, render, publish) as separate functions. Then `speech.py`, `subtitles.py`, `worker.py`, `story_arc.py`, `short_metadata.py`, `render.py`, `close.py`, `screening.py` and `caption_sync.py`. |
 | Publishing | `autopilot.py`, `delivery.py` and `youtube.py`. Check the Solo README for OAuth and channel separation. |
-| Online clips | `clip_discovery.py` for the public Twitch schedule, ranking and shared worker. `clip_download.py` for public link batches and Twitch channel lists. `twitch.py` for sign-in, search, downloads and records (runs in the dashboard process). `twitch_edit.py` for the edit plan, facecam detection, layout and credits. |
 
 ## Local verification
 
-Use a disposable checkout, scratch storage and a Python 3.12 virtual environment. Install FFmpeg with ffprobe and DejaVu fonts. The Solo Dockerfile lists Linux packages. The root deployment tests require Docker Compose 2.24 or newer. Node is useful for checking dashboard JavaScript.
+Use a disposable checkout, scratch storage and a Python 3.12 virtual environment. Install FFmpeg with ffprobe and DejaVu fonts. The Solo Dockerfile lists Linux packages. The root deployment tests require Docker Compose 2.24 or newer. Node is useful for checking dashboard JavaScript, for example `node --check web/app.js`.
 
 From the repository root, with the virtual environment active, run
 
@@ -32,8 +30,6 @@ From the repository root, with the virtual environment active, run
 python3 -m pip install -r afterframe-solo/requirements.txt httpx
 python3 -m unittest -q test_deploy
 cd afterframe-solo
-node --check web/twitch.js
-SMOKE=1 python3 -m unittest -q test_clip_discovery test_clip_download test_twitch
 SMOKE=1 python3 -m unittest -q
 ```
 

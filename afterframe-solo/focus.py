@@ -537,7 +537,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
         if stamp(a) != stamp(b) and b > a:
             events.append(f"Dialogue: {layer},{stamp(a)},{stamp(b)},{style},,0,0,0,,{{{fx}}}{text}\n")
 
-    brand = clean(clip.get("brand","AF / AFTERFRAME"),36).upper()
+    brand = clean(clip.get("brand","AF / AFTERFRAME"),24).upper()
     if brand == "AF / AFTERFRAME":
         brand = "AFTERFRAME"
     add(1,"Tag",0,duration,r"\an5\pos(524,1460)\fs32\fsp5\c&HFFFFFF&\alpha&H45&\bord2\blur2",brand)
@@ -559,7 +559,7 @@ def overlay(clip, header, stamp, headline, crops=(), ratio=16/9, lower=False):
     for k,(i,j,begin,finish) in enumerate(windows):
         tokens = [clean(w[2],32).upper() for w in clip["words"][i:j]]
         tight = ratio < 1.35 or any(c[0]<=begin<c[1] for c in crops)
-        y = clip.get("caption_y") or CAPTION_Y if lower else (1140 if tight else 1200)
+        y = CAPTION_Y if lower else (1140 if tight else 1200)
         face,slant,kind = caption_face(clip,i,j)
         # Both rows enter together on the first word, even during rapid dialogue.
         split = row_split(tokens)

@@ -2,7 +2,6 @@
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
- twitch:'M5 3h15v11l-4 4h-4l-3 3v-3H5z M11 7.5v4M15.5 7.5v4',
  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1 1M18 18l1 1M19 5l-1 1M6 18l-1 1',
  moon:'M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z',
  bell:'M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3z M10 20q2 2 4 0',
@@ -25,7 +24,7 @@ const paths={
 function icon(name,size=18){
  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
 }
-const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to manage episodes, restart a show or redo individual Shorts.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],twitch:['Clips','Download public videos and turn each clip into a Short.'],youtube:['YouTube','Manage your channels, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
+const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to manage episodes, restart a show or redo individual Shorts.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],youtube:['YouTube','Manage your channels, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
 let state,events=[],page,frozen=false,loading=false,failed=false,again=false;
 const fmt=(n)=>Number(n).toLocaleString();
 const time=ts=>new Date(ts*1000).toLocaleTimeString('en-GB');
@@ -257,7 +256,7 @@ function status(j){
 function nameOf(j){return j.label||titlePlain(j.source)}
 function typeMatch(j){return !$('mediaType').value||(j.kind||'tv')===$('mediaType').value}
 function typeName(j){return ({news:'Tech news',movie:'Movie',twitch:'Online clip'})[j.kind]||'TV episode'}
-function originName(k){return ({pulse:'Pulse',twitch:'Clips',inbox:'Local inbox',movies:'Movie share',tv:'TV share'})[k]||'Inbox'}
+function originName(k){return ({inbox:'Local inbox',movies:'Movie share',tv:'TV share'})[k]||'Inbox'}
 function sources(){
  return '<section class="panel sourceStatus">'+head('Media sources','<small>Scanned '+age(state.scanned)+'</small>')+
    (state.sources||[]).map(r=>'<div class="between">'+icon('folder')+'<b>'+originName(r.origin)+'</b><small>'+fmt(r.count)+' files</small>'+
@@ -310,7 +309,7 @@ function canPrioritize(j){
 }
 function firstButton(j){
  if(j.skipped)return '';
- const key=j.folder?j.waitKey:['movie','twitch'].includes(j.kind)&&canPrioritize(j)?j.key:'';
+ const key=j.folder?j.waitKey:j.kind==='movie'&&canPrioritize(j)?j.key:'';
  if(!key)return '';
  const button=(mode,on,title,label)=>'<button class="folderAction firstAction" data-first="'+key+'" data-mode="'+mode+
    '" aria-pressed="'+on+'" title="'+title+'">'+label+'</button>';
@@ -397,6 +396,17 @@ function journal(summary){
 function clips(j,items){
  return items.map(c=>'<button class="clip" data-clip="'+j.key+':'+c.index+'"><div class="tile">'+icon('play')+'</div><div><b>'+esc(c.title)+'</b><small>Cut '+c.index+' · '+Math.round(c.seconds)+'s</small>'+clipTime(c,true)+syncInfo(c.sync)+'</div>'+pill(c.status,c.status==='Uploaded'?'good':c.status==='Local'?'':'wait')+'</button>').join('');
 }
+function sourceControls(){
+ const next=state.settings.next,job=next&&state.jobs.find(j=>j.key===next);
+ const note=next?'Selected for the next available slot · '+(job?nameOf(job):'Waiting for source'):
+   'Eligible videos run automatically. Select a title to make it next.';
+ return '<div class="mediaRun"><strong>TV and movie Shorts</strong><p>'+esc(note)+'</p>'+
+   (state.paused.processing?'<small>Resume processing to start.</small>':'')+
+   '<div class="line">'+(next?'<button data-media-run="">Clear selection</button>':'')+'</div>'+
+   '<div class="sourceCounts">'+(state.sources||[]).map(r=>
+     pill(originName(r.origin)+' · '+(r.errors?'Read error':fmt(r.count)+' files'),r.errors?'bad':r.count?'good':'')).join('')+
+     link('system','Check sources')+'</div><small>Library folders include subfolders. The inbox takes files at the top level. Newly detected files wait for copying to finish.</small></div>';
+}
 function system(){
  return '<div class="settings"><section class="panel">'+head('Dashboard access')+
  '<div class="between"><b>admin</b><button id="changePassword">Change password</button></div></section>'+sources()+nodes(false)+
@@ -427,13 +437,14 @@ function draw(){
     }
  }
  $('alert').textContent=[(state.sources||[]).some(r=>r.errors)?'A media source reported read errors. Check the mounts in System.':'',state.settings.autopilot.stopped||'',state.mode==='autopilot'?'Autopilot is on · '+state.settings.youtube.privacy+' uploads for eligible Shorts.':'',failed?'Connection lost. Showing the last known state.':'',state.pending?'Transfer started or unconfirmed. Check YouTube Studio if it was interrupted.':'',state.paused.processing?'Processing paused. Active stages will finish.':''].filter(Boolean).join(' ');
+ // Finished Shorts from removed features stay downloadable, so offer their filter only while some are left.
+ for(const kind of ['twitch','news'])$('mediaType').querySelector('[value='+kind+']').hidden=!state.jobs.some(j=>j.kind===kind);
  const h=state.nodes.controller;
  $('hardware').textContent=hardwareName(h);
  if(page==='overview')$('subtitle').textContent=new Date(state.now*1000).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
  $('errors').classList.toggle('has-errors',events.some(e=>e.level==='error'));
  $('space').innerHTML=h.disk_total&&h.online?'<div class="left">'+icon('system',15)+'Output storage</div><progress aria-label="Output storage" max="'+Number(h.disk_total)+'" value="'+(h.disk_total-h.free)+'"></progress><small>'+bytes(h.free)+' available</small>':'';
  $('actions').innerHTML=page==='logs'||page==='system'?'<a href="/diagnostics" class="button">'+icon('download',16)+'Download diagnostics</a>':page==='youtube'?pill(state.mode==='autopilot'?'Autopilot on':'Manual only',state.mode==='autopilot'?'wait':'good'):page==='shorts'?link('youtube','YouTube settings'):toggle('processing');
- if(page==='twitch'){drawTwitch();return;}
  if(page==='youtube'||page==='system'){
    if(!$('settingsForm'))buildSettings();
    if(page==='system')$('health').innerHTML=system();
@@ -470,7 +481,7 @@ function route(){
  $('mediaType').value='';
  $('mediaType').hidden=!!folderId||!['queue','shorts'].includes(page);
  $('visibility').hidden=$('order').hidden=page!=='shorts';
- $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='youtube'?'<label>Manage</label>':'')+'<a '+(page===k?'class="on" aria-current="page" ':'')+'href="#'+k+'">'+icon(k==='queue'?'folder':k==='logs'?'queue':k==='twitch'?'download':k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',twitch:'Clips',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
+ $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='youtube'?'<label>Manage</label>':'')+'<a '+(page===k?'class="on" aria-current="page" ':'')+'href="#'+k+'">'+icon(k==='queue'?'folder':k==='logs'?'queue':k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
  $('heading').textContent=pages[page][0];
  document.title=pages[page][0]+' · Afterframe Solo';
  $('subtitle').textContent=pages[page][1];
@@ -531,7 +542,6 @@ document.addEventListener('click',async ev=>{
    $('modal').close();
    if(b.hash&&b.hash===location.hash)route();
  }
- if(d.twitch){await twitchAction(b);return}
  if(d.redo){confirmRedo(b);return}
  if(d.pickMode){picking=picking?null:new Set();draw();return}
  if(d.pick){picking.has(d.pick)?picking.delete(d.pick):picking.add(d.pick);draw();return}

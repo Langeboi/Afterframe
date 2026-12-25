@@ -65,3 +65,7 @@ Tests: `SMOKE=1 python3 -m unittest` in afterframe-solo (236 tests, including th
     - `close.track` keeps the crop still unless the subject really moves across the picture, then makes one smooth pan. It is computed from the whole shot, so it doesn't lag. `close.subject` ignores missed and extra detections, which used to swing the crop in group shots. Shots under a third of a second get their own framing.
     - `focus.rhythm` changes the picture size only at cuts between shots, nearest the turn and the payoff first, or at a removed pause in a long take. The sideways shift at every removed pause (`NUDGE`) is gone. A tighter size needs room for whole faces (`close.SNUG`).
     - Only the Close style has the new cut detection. Focus gets the new zoom rules.
+44. **Online clips removed.** The Clips page, Twitch sign-in, search, scheduled discovery, link downloads, the facecam layout and the clips YouTube channel are gone, along with yt-dlp and its JavaScript runtime.
+    - Updating deletes nothing on the server. Unfinished clips leave the queue. Finished clip Shorts can still be played, downloaded and deleted, but not uploaded, like the old Pulse Shorts (`youtube.destination` returns `retired` for both).
+    - A running auto-upload session keeps its schedule for TV and movies.
+    - The Solo README lists the leftover files that can be deleted by hand.

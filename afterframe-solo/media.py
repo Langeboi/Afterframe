@@ -30,15 +30,7 @@ def roots(inbox):
             if any(path.is_relative_to(p) or p.is_relative_to(path) for p in paths.values()):
                 raise ValueError("Use separate, non-overlapping media roots")
             paths[key]=path
-    clips=twitch_library()
-    if clips.is_dir() and not clips.is_symlink():
-        paths["twitch"]=clips
     return paths
-
-
-def twitch_library():
-    """Clips collected by twitch.py. Written by Solo itself, unlike the read-only shares."""
-    return Path(os.getenv("STATE","/state"))/"twitch"/"library"
 
 
 def location(path,inbox):
@@ -66,17 +58,7 @@ def release(value):
             pass
 
 
-def twitch_metadata(path,relative,st):
-    """Clip details come from the sidecar twitch.py saves next to the video."""
-    source=read(path.with_suffix(".json"))
-    day=datetime.fromtimestamp(source["created"],timezone.utc).date()
-    return dict(origin="twitch",relative=relative,kind="twitch",label=clean(source["streamer"]+" · "+source["title"],90),
-                date=day.isoformat(),basis="Clipped",priority=[day.toordinal(),0,0,int(st.st_mtime)],modified=st.st_mtime,twitch=source)
-
-
 def metadata(path,origin,relative,st,sidecar=None):
-    if origin=="twitch":
-        return twitch_metadata(path,relative,st)
     stem=path.stem
     ep=EP.search(stem)
     parent=Path(relative).parent.name
@@ -130,11 +112,11 @@ def metadata(path,origin,relative,st,sidecar=None):
                 basis=basis,priority=priority,modified=st.st_mtime)
 
 
-def discover(inbox,strict=False,local_only=False,previous=None,paths=None):
+def discover(inbox,strict=False,local_only=False,previous=None):
     previous=previous or {}
     items={}
     health=[]
-    paths=paths or ({"inbox":inbox} if local_only else roots(inbox))
+    paths={"inbox":inbox} if local_only else roots(inbox)
     for origin,base in paths.items():
         errors=[]
         count=len(items)
@@ -178,10 +160,6 @@ def discover(inbox,strict=False,local_only=False,previous=None,paths=None):
                             items[key]=dict(metadata(path,origin,relative,st,nfo),nfo=stamp)
                     except OSError as exc:
                         problem(exc)
-                    except (ValueError,KeyError,TypeError):
-                        # A clip whose details were damaged. Shares never raise these.
-                        if origin!="twitch":
-                            raise
         health.append(dict(origin=origin,count=len(items)-count,errors=len(errors)))
     # For undated episodes of one show, sort the available date slots by season/episode.
     # This keeps a recently copied older season from jumping ahead of the actual newest episode.
@@ -197,37 +175,17 @@ def discover(inbox,strict=False,local_only=False,previous=None,paths=None):
     return dict(items=items,roots=health,scanned=time.time())
 
 
-def with_clips(index,inbox):
-    """Bring the collected clips in a saved index up to date.
-
-    The controller only rescans between jobs, so during a long movie new clips would be missing
-    from the queue. Their folder is small and local, unlike the shares, so it is read every time."""
-    library=twitch_library()
-    if not library.is_dir() or library.is_symlink():
-        return index
-    found=discover(inbox,previous=index["items"],paths={"twitch":library})
-    if found["roots"][0]["errors"]:
-        return index
-    rows={k:v for k,v in index["items"].items() if v["origin"]!="twitch"}
-    for key,row in found["items"].items():
-        row.setdefault("observed",found["scanned"])
-        rows[key]=row
-    index["items"]=rows
-    index["roots"]=[r for r in index["roots"] if r["origin"]!="twitch"]+found["roots"]
-    return index
-
-
 def catalog(inbox,state,refresh=False):
     path=state/"media-index.json"
     previous={}
     if path.is_file() and not path.is_symlink():
         previous=read(path)
         if not refresh:
-            return with_clips(previous,inbox)
+            return previous
         if previous.get("mounts")!={k:str(v) for k,v in roots(inbox).items()}:
             previous={}
         if previous and 0 <= time.time()-previous["scanned"] < int(os.getenv("LIBRARY_SCAN_SECONDS","30")):
-            return with_clips(previous,inbox)
+            return previous
     index=discover(inbox,local_only=not refresh,previous=previous.get("items"))
     if refresh:
         if index["roots"]!=previous.get("roots"):
@@ -395,20 +353,14 @@ def lane_positions(keys,index):
 def prioritize(state,exchange,out,index,key,clear,mode="first"):
     """Put one title's current jobs in the priority lane. New seasons added later enter normally.
     `first` moves the title to the front and takes over from the active job at its next safe
-    point. `next` adds the title to the end of the lane. `clear` takes it out of the lane.
-    `clips` works like `first` for every waiting clip."""
+    point. `next` adds the title to the end of the lane. `clear` takes it out of the lane."""
     row=index.get(key)
     if not row:
         raise preferences.Invalid("This title is no longer in the library.")
     show=series(row)
-    if not show and row["kind"] not in ("movie","twitch"):
-        raise preferences.Invalid("Choose a movie, series or clip.")
-    if mode=="clips":
-        if row["kind"]!="twitch":
-            raise preferences.Invalid("Choose a clip.")
-        group=[k for k,item in index.items() if item["kind"]=="twitch"]
-    else:
-        group=[k for k,item in index.items() if series(item)==show] if show else [key]
+    if not show and row["kind"]!="movie":
+        raise preferences.Invalid("Choose a movie or series.")
+    group=[k for k,item in index.items() if series(item)==show] if show else [key]
     lane=priority(state)
     current=lane["keys"]
     if clear:
@@ -460,8 +412,6 @@ def choose_next(state,exchange,target):
 
 def queue_order(index,first,order,selected):
     ordered=schedule(index,first,order)
-    # Twitch clips are short and date quickly, so they run between episodes, not after the library.
-    ordered.sort(key=lambda k:(k!=first,index[k]["kind"]!="twitch"))
     if selected:
         # The priority lane runs in its own order.
         rank={k:i for i,k in enumerate(selected)} if not isinstance(selected,(set,frozenset)) else dict.fromkeys(selected,0)
@@ -480,9 +430,7 @@ def queue(inbox,state,seen,exchange,first=""):
             return
         info=index[key]
         source=info.get("redo",{}).get("source",key)
-        # Collected clips appear complete, so only shares and the inbox need time to settle.
-        settle=0 if info["origin"]=="twitch" else int(os.getenv("SETTLE_SECONDS","90"))
-        if info.get("superseded") or now-seen[source]<settle:
+        if info.get("superseded") or now-seen[source]<int(os.getenv("SETTLE_SECONDS","90")):
             continue
         if ((exchange/key/"done.json").exists() or (state/f"{key}.error.json").exists()
                 or (exchange/key/"analysis-error.json").exists()):

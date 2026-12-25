@@ -48,7 +48,7 @@ class Dashboard(TestCase):
             (d.INBOX/f"Harbor.S01E{n:02}.mkv").touch()
         keys=[key for _,key,_ in d.media.queue(d.INBOX,d.STATE,{},d.EXCHANGE)]
         self.assertEqual(len(keys),6)
-        self.assertEqual(self.state()["upcoming"],keys[:3])
+        self.assertEqual(self.state()["upcoming"],keys[:5])
         now=time.time()
         write(d.STATE/"controller.pulse",dict(ts=now,since=now,stage="Rendering",job=keys[0],
               cpu=42,loadHistory=[[42,86]]))
@@ -395,7 +395,7 @@ class Dashboard(TestCase):
             self.assertTrue(jobs["Escape (2010)"]["runFirst"])
             self.assertEqual([jobs[n].get("upNext") for n in ("Escape (2010)","Zed (2001)","Harbor.S01E01","Top (2025)")],[1,2,3,None])
             self.assertNotIn("runFirst",jobs["Zed (2001)"])
-            self.assertEqual(self.state()["upcoming"],[film,zed,keys["Harbor.S01E01"]])
+            self.assertEqual(self.state()["upcoming"][:3],[film,zed,keys["Harbor.S01E01"]])
             # Run first on a lane title moves it to the front and marks a takeover.
             self.assertEqual(post(series),200)
             self.assertGreater(media.priority(d.STATE)["jump"],jump)
@@ -719,17 +719,28 @@ class Dashboard(TestCase):
 
     @patch("youtube.verify")
     @patch("youtube.upload",return_value="clipid")
-    def test_twitch_manual_upload_isolated(self,send,verify):
+    def test_old_clip_shorts_are_download_only(self,send,verify):
         body=self.setup_send()
         path=d.OUT/self.key/"episode.json"
         write(path,dict(d.read(path),media=dict(origin="twitch",kind="twitch")))
-        self.assertEqual(self.post(self.base+"upload",json=body).status_code,400)
-        write(d.youtube.DIRECTORY/"twitch-token.json",{})
-        write(d.youtube.DIRECTORY/"twitch-verified.json",dict(id="clips",name="Clips"))
-        self.assertEqual(self.post(self.base+"upload",json=dict(body,destination="media")).status_code,400)
-        self.assertEqual(self.post(self.base+"upload",json=dict(body,channel="clips")).status_code,200)
-        verify.assert_called_once_with(d.STATE,"clips","twitch")
-        send.assert_called_once()
+        for target in ({},dict(destination="media"),dict(destination="twitch")):
+            self.assertEqual(self.post(self.base+"upload",json=dict(body,**target)).status_code,400)
+        send.assert_not_called()
+        self.assertEqual(self.client.get(f"/video/{self.key}/1").status_code,200)
+
+    def test_unfinished_clips_leave_the_queue_but_stay_on_disk(self):
+        before={j["key"] for j in self.state()["jobs"]}
+        clip=d.STATE/"twitch"/"library"/"Clip.mp4"
+        clip.parent.mkdir(parents=True)
+        clip.write_bytes(b"clip")
+        waiting,failed="c"*20,"d"*20
+        for key in (waiting,failed):
+            write(d.STATE/f"{key}.json",dict(origin="twitch",kind="twitch",label="Old clip",file="Clip.mp4"))
+        write(d.STATE/f"{failed}.error.json",dict(error="ValueError"))
+        self.assertEqual({j["key"] for j in self.state()["jobs"]},before)
+        self.assertNotIn(failed,[row.get("job") for row in self.client.get("/api/logs").json()])
+        self.assertNotIn("twitch",d.media.roots(d.INBOX))
+        self.assertTrue(clip.is_file())
 
     @patch("youtube.verify")
     @patch("youtube.upload",side_effect=TimeoutError)
@@ -776,17 +787,17 @@ class Dashboard(TestCase):
         self.assertIn("failed",self.client.get(path,follow_redirects=False).headers["location"])
         self.assertEqual(self.state()["settings"]["connection"]["channel"]["id"],"abc")
         self.assertEqual(self.client.post("/api/settings/connect",json=dict(destination="../")).status_code,400)
-        url=self.client.post("/api/settings/connect",json=dict(destination="twitch")).json()["url"]
+        url=self.client.post("/api/settings/connect",json=dict(destination="media2")).json()["url"]
         nonce=parse_qs(urlsplit(url).query)["state"][0]
         identify.return_value=(None,dict(id="news",name="Tech"))
         fetch.return_value=io.BytesIO(json.dumps(token).encode())
         path="/youtube/callback?state="+nonce+"&code=sample&destination=media"
         self.assertIn("connected",self.client.get(path,follow_redirects=False).headers["location"])
-        self.assertEqual(self.state()["settings"]["twitchConnection"]["channel"]["id"],"news")
+        self.assertEqual(self.state()["settings"]["secondConnection"]["channel"]["id"],"news")
         self.assertEqual(self.state()["settings"]["connection"]["channel"]["id"],"abc")
         self.assertNotIn("secret-access",str(self.state()))
-        self.client.post("/api/settings/disconnect",json=dict(destination="twitch"))
-        self.assertFalse(self.state()["settings"]["twitchConnection"]["token"])
+        self.client.post("/api/settings/disconnect",json=dict(destination="media2"))
+        self.assertFalse(self.state()["settings"]["secondConnection"]["token"])
         self.assertTrue(self.state()["settings"]["connection"]["token"])
         self.assertFalse(self.client.post("/api/settings/disconnect",json={}).json()["connection"]["token"])
 

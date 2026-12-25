@@ -26,30 +26,30 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 LOCK = threading.Lock()
 
 
-# TV and movie Shorts can go to up to three channels; Twitch clips have their own.
+# TV and movie Shorts can go to up to three channels.
 EXTRA_MEDIA = ("media2","media3")
-DESTINATIONS = ("media",*EXTRA_MEDIA,"twitch")
+DESTINATIONS = ("media",*EXTRA_MEDIA)
+RETIRED = ("news","twitch")
 
 
 def prefix(destination):
     if destination not in DESTINATIONS:
-        raise Invalid("Choose a TV and movies channel or the Twitch clips channel.")
+        raise Invalid("Choose a TV and movies channel.")
     return "" if destination=="media" else destination+"-"
 
 
 def channels_for(kind):
-    """Destinations that may carry a Short of this kind ("media" or "twitch").
-
-    News Shorts made before Pulse was removed stay in the library for download only."""
-    return {"twitch":("twitch",),"news":()}.get(kind,("media",*EXTRA_MEDIA))
+    """Destinations that may carry a Short of this kind ("media" or "retired")."""
+    return () if kind=="retired" else ("media",*EXTRA_MEDIA)
 
 
 def destination(manifest):
+    """Shorts from the removed news and online clip features stay in the library for download only."""
     media=manifest.get("media",{})
-    if (media.get("origin")=="pulse" or media.get("kind")=="news"
-            or any(c.get("kind")=="news" for c in manifest.get("clips",[]))):
-        return "news"
-    return "twitch" if media.get("origin")=="twitch" else "media"
+    if (media.get("origin") in ("pulse","twitch") or media.get("kind") in RETIRED
+            or any(c.get("kind") in RETIRED for c in manifest.get("clips",[]))):
+        return "retired"
+    return "media"
 
 
 LOOPBACK = ("127.0.0.1","localhost","[::1]")
