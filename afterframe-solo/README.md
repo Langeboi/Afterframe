@@ -1,6 +1,6 @@
 # Afterframe Solo 0.8
 
-Solo starts eligible TV and movie work at boot. Enable [Automatic Twitch clips](#automatic-twitch-clips) to find and edit public highlights on a schedule. Use [Clips → Download all](#download-clips) for public video links or popular clips from Twitch channels. YouTube auto-upload starts off.
+Solo starts eligible TV and movie work at boot. YouTube auto-upload starts off.
 
 One Linux machine handles the inbox, speech recognition, highlight selection, rendering, dashboard and optional YouTube uploads. No worker VM or network share is required. The dashboard and controller run independently. If you still run the retired Afterframe Cluster, keep it separate: never let both watch the same inbox or share queue state.
 
@@ -17,60 +17,13 @@ For the NVIDIA deployment with TV and movie shares, see the [root installer](../
 * **Now processing** shows elapsed time and estimated progress. Open the current job or any **Up next** row for its controls. The preview uses the last library scan, episode order and Run first selections. The controller checks each file again before processing. Illustrated covers appear until a thumbnail is available.
 * **Clips** shows the latest download batch, failures and clips in production. **YouTube channels** shows the connected destinations and whether auto-upload is enabled.
 
-## Automatic Twitch clips
-
-Open **Clips → Automatic Twitch clips → Set up**. This feature starts off. Choose sources you have permission to download and edit, confirm that permission and select **Enable and search**. No Twitch sign-in, developer registration, pasted links or open browser tab is needed. [View the settings with sample data](../design/Afterframe-Discovery.png).
-
-* **Popular categories** checks the current top 10 on Twitch. To narrow the search choose **Specific channels** or **Specific games or categories** and enter up to 10 names, one per line.
-* By default Solo checks up to 20 listings per source every 6 hours. It looks for clips tagged English from the last 24 hours with at least 500 views and 10 seconds of footage. You can change the interval, minimums and age window. Results depend on the public listings Twitch returns to your server.
-* Solo ranks by views and age, gives different streamers a turn before repeats, and skips hidden or previously collected clips. It saves up to **5 clips per rolling 24 hours** by default. Change this to 1–25 in **Automatic download settings**. Saving changes or restarting the dashboard keeps the count. Once the limit is reached, the next search waits for a slot to open.
-* **Search now** requests an early check within that limit. **Turn off** clears pending selections. A download already in progress may finish. Manual batches take priority between downloads and have separate limits. The optional signed-in Twitch scheduler is independent.
-* See the last result and next search on **Clips**. A failed search retries in an hour. Check **Activity logs** for errors. Public discovery uses Twitch's public listings through yt-dlp and may need an update if Twitch changes its site.
-
-Downloads go to **In production** with creator credit. The editor runs automatically while processing is active. These Shorts wait for manual review before publishing, even if YouTube auto-upload is on. A public listing does not grant permission to reuse someone's footage.
-
-## Download clips
-
-Open **Clips** and use either input or both. [View the downloader with sample data](../design/Afterframe-Clips.png). No developer registration, account connection, API key or browser cookies are needed for the public downloader.
-
-1. Paste one link per line in **Clip links**. Supported inputs include Twitch clip pages, YouTube videos, Shorts and clip links, TikTok videos and Instagram Reels or video posts. Use individual public videos. Playlists, streams and private posts are unsupported.
-2. To find popular Twitch clips, enter up to ten channel names or channel home page links in **Twitch channels**, one per line. Pick the last 24 hours, 7 days, 30 days or all time and the number of top results to check per channel. Solo skips clips marked as non-English. The top results may include duplicates or clips outside the duration limit.
-3. Confirm permission to download and edit the selected material, then click **Download all**. Each successful import goes into the existing edit queue. The dashboard can be closed while the server works. The last channel list and range are saved. Searches here run only when requested.
-4. **Downloads** shows each item's status and error. **Stop after current** leaves completed clips intact. **Retry unfinished** retries failed or stopped entries. A dashboard restart resumes unfinished work. A new batch replaces the previous status list and keeps collected clips.
-
-Each batch can request up to 200 clips, with 1–100 results per channel. Solo works through them one at a time, checks for 2 GB of free storage before each job, and accepts MP4 video between 5 and 120 seconds up to 400 MiB. Silent posts are labeled **Video only** and skip speech recognition. Captions are designed for English speech. The downloader uses yt-dlp and a JavaScript runtime installed with the application. Some sites limit requests, require sign-in or offer no usable media to a particular server. Check **Activity logs** for the failure reason. A public link alone does not grant publishing rights.
-
-Imported Shorts credit the creator and platform and include the source URL in the description. **Public downloads wait for manual review** even with an existing auto-upload session. They use the existing Twitch clips destination for manual publishing. The original signed-in Twitch scheduler and its upload settings remain separate.
-
-## Twitch clips
-
-Solo searches Twitch for popular English clips and edits them with the same framing, captions, speech checks and export as TV and movie Shorts.
-
-**Optional Twitch account.** Use this section for the separate Twitch API scheduler or manual file uploads. Scheduled downloads through the Twitch API require the broadcaster or an editor. **Use all listed links** copies the visible results into the public downloader for review. **Add file** still accepts a matching MP4.
-
-**Connect.** Twitch asks for a free app registration once.
-
-1. Turn on two-factor sign-in for your Twitch account.
-2. [Register an application](https://dev.twitch.tv/console/apps/create). Use any name, `http://localhost` as the redirect URL and **Public** as the Client Type.
-3. Paste the **Client ID** under **Clips → Optional Twitch account** and select **Connect Twitch**. Open the link, check the code and approve. No client secret is used. The sign-in is stored in the secrets folder, readable by the dashboard alone, and expires after 30 days without use.
-
-**Automatic downloads.** Ask a streamer to add you under **Creator Dashboard → Community → Roles Manager** with the Editor role, then add their channel name under **Channels that made you an editor**. Clips from your own channel are included. The most popular new clips are downloaded first, up to **Automatic downloads a day**.
-
-**Search.** Enter games, categories and channels to search. With both lists empty, Solo uses the 12 most watched categories. Defaults: every 6 hours, clips from the last 3 days with at least 500 views and 10 seconds, 5 downloads a day.
-
-**Editing.** One clip becomes one Short and keeps its full length. In gameplay with a steady facecam, the streamer goes on top and the game below, and the game zooms in on the loudest moment. Other clips use Close framing. The streamer's Twitch address stays on screen, and the description credits the streamer, the game, the clip and the person who clipped it. Clips are never mirrored and get no added music. Qwen writes the title from the clip title and speech, and the Twitch title is used when it can't. Clips without speech get no captions.
-
-**Files.** Clips are stored in the state folder under `twitch/library`. The source is removed two weeks after it arrived, once its Short is finished. The Short stays.
-
-**Publishing.** Twitch Shorts have their own YouTube channel and are uploaded by hand unless you tick them when turning auto-upload on. YouTube limits the reach and monetization of channels that mostly repost other people's clips.
-
 ## YouTube auto-upload
 
 Solo starts in manual mode. To automate uploads, open **YouTube**, [connect and verify the channel](#connect-a-youtube-channel), and save visibility and audience under **Video defaults**. Start with **Private** while testing. Switch **Auto-upload** on, review the channel and settings, choose how many Shorts each channel gets per day, and confirm you have publishing rights. The default is 25 a day per channel, spread evenly over 24 hours, so one upload starts about every 58 minutes. Each channel never starts more than that number in any 24-hour window. Manual uploads and uploads from an earlier auto-upload session count too, so switching auto-upload off and on again cannot cause a burst. The first upload can start right after an eligible job finishes if the channel has not uploaded recently. YouTube allows 100 API uploads a day per Google Cloud project, shared by all channels connected through it. Run one dashboard process per installation. The browser can close.
 
 * Every movie or episode that starts processing while auto-upload is on qualifies, including files that were already in the library. A running session picks this up after an update, with no need to switch it off and on.
 * **Up to three TV & movies channels.** Once the first TV & movies channel is connected, a **TV & movies · second channel** card appears, and once that one is connected, a **TV & movies · third channel** card. Connect a different channel on each and tick **Also publish to …** for each extra channel when turning auto-upload on. All channels draw from the same finished Shorts, each keeps its own schedule and they all start uploading as soon as auto-upload turns on. While auto-upload is on, **Split limits** gives each channel its own number of Shorts per day, for example 70, 15 and 15. The total can't exceed 100, the daily upload allowance of one Google project. **Same for all** goes back to one shared number per channel. A Short is only ever uploaded once, to one channel: the shared receipt ledger blocks sending it anywhere else. **Review upload** lets you pick any connected channel for a manual upload. Every channel counts toward the same Google project's daily API quota.
-* Twitch clips require their own verified channel and the separate Twitch checkbox. They have their own daily limit and schedule but share the switch and video defaults. When upgrading, any running media schedule continues without Twitch clips. Shorts from the retired Pulse news station can be downloaded but not uploaded. Completed jobs, jobs already underway, bundled samples and saved individual drafts stay manual. Saving a draft before transfer holds that Short.
+* Shorts from the removed Pulse news station and online clips features can be downloaded but not uploaded. A running media schedule continues without them. Completed jobs, jobs already underway, bundled samples and saved individual drafts stay manual. Saving a draft before transfer holds that Short.
 * To send Shorts that were already finished, open **Shorts library**, choose **Select Shorts**, pick them and click **Add to upload queue**. Queued Shorts go out before newly finished ones, in the order you added them, using the same daily limit and spacing. They show **Queued** and wait while Auto-upload is off. Uploaded, deleted, redo-held and pending Shorts are skipped. A queued Short can keep its saved draft if the draft's visibility and audience match **Video defaults**. **Remove from queue** takes picked Shorts out again.
 * Switch **Auto-upload** off to stop after any transfer underway. Pausing rendering alone does not stop uploads. Disconnecting or an automatic transfer error stops scheduling. Check Activity and YouTube Studio before turning it back on. The switch survives a normal service restart. A [full queue reset](../README.md#start-over-on-solo) disarms it and preserves upload receipts to prevent duplicate sends.
 
@@ -148,7 +101,7 @@ Both methods default to HTTP on the server's loopback interface, port 8787. From
 
 ## Series and local files
 
-**Run first** on a series, movie or clip starts it now. **Edit clips first** on the Clips page does the same for every waiting clip. Active work pauses at its next safe point (after transcription, during scene ranking or between clips), keeps its transcript, edit plan and verified clips, and resumes right after. **Add to Up next** builds a priority lane inside the queue: titles run in the order you add them, after any Run first title, and before the rest of the queue. Each title shows its place as **Up next 1**, **Up next 2** and so on. Run first on a title already in the lane moves it to the front, and the previous Run first title stays next in line. **First · Undo** or **Up next · Undo** takes a title out of the lane. A series includes its current unfinished episodes in your configured order. Skipped and failed items stay out. The lane survives restarts. Pauses and a specific episode selected with **Make Shorts next** still take precedence.
+**Run first** on a series or movie starts it now. Active work pauses at its next safe point (after transcription, during scene ranking or between clips), keeps its transcript, edit plan and verified clips, and resumes right after. **Add to Up next** builds a priority lane inside the queue: titles run in the order you add them, after any Run first title, and before the rest of the queue. Each title shows its place as **Up next 1**, **Up next 2** and so on. Run first on a title already in the lane moves it to the front, and the previous Run first title stays next in line. **First · Undo** or **Up next · Undo** takes a title out of the lane. A series includes its current unfinished episodes in your configured order. Skipped and failed items stay out. The lane survives restarts. Pauses and a specific episode selected with **Make Shorts next** still take precedence.
 
 **Media queue** groups TV shows by their directory across seasons. Flat libraries use episode codes such as S01E03 or 1x03. Movies stay separate. Open a folder for **Series controls**, then filter by season, select an episode and preview its versions. **Skip series** excludes all unfinished episodes and future episodes with that same show identity. **Remove from queue** excludes one source version. **Removed** lets you restore either choice. Restoring a show preserves separately removed episodes. Active work stops at the next checkpoint. Renaming a show folder or replacing a file can change its identity.
 
@@ -192,11 +145,11 @@ Solo uses the full transcript, series or movie label, clip tags and recurring de
 
 **Titles, descriptions and hashtags** use the same dialogue matches as the caption colors. On new TV and movie plans, Qwen makes one additional local writing pass per selected Short before the ranking model unloads. It gets up to 12 matching details and the dialogue leading up to the payoff, with earlier titles from the same plan to avoid repetition. Qwen proposes three hooks of up to 60 characters each in the same request. Solo favors specific questions, reversals and cliffhangers, penalizes repeated openings and checks for unsupported names and clues. Descriptions target two or three sentences of context, around 40–65 words. The same request writes a separate on-screen headline of 2–6 words (at most 36 characters) that teases the payoff, and up to four hashtags. The screen uses that headline and falls back to the title. YouTube gets the title, plus the series or movie label when it fits. Hashtags lead with the show, then the writer's hashtags, then subtitle topics. Headlines and hashtags pass the same checks for unsupported names and clues, and generic tags such as #viral are dropped. If the writer is unavailable or the copy fails checks, Solo can use a specific line and a short exchange from the scene. The **Short metadata prepared** activity entry lists which fields came from the writing pass.
 
-Solo adds hashtags for the title of the show or film, up to four scene details, the genre when known and the format. It keeps your YouTube footer and skips matching hashtags already in it. The editor, Studio ZIP and uploads use the same draft. Check names and story details before publishing. Completed Shorts and manual drafts are preserved. Twitch clips credit the streamer instead of a show.
+Solo adds hashtags for the title of the show or film, up to four scene details, the genre when known and the format. It keeps your YouTube footer and skips matching hashtags already in it. The editor, Studio ZIP and uploads use the same draft. Check names and story details before publishing. Completed Shorts and manual drafts are preserved.
 
 **English audio** applies to new TV and movie Shorts. Solo checks language tags and track titles, excludes commentary and audio descriptions, then prefers a default English mix. When the remaining tracks have no language label, multilingual Whisper `base` checks speech sampled at three points and requires at least 80% confidence. Activity records the chosen audio track number starting at 1. If no English track qualifies, that file is marked failed and the queue continues. Review the labels and retry. Only English subtitle files or tracks are reused. The selected track follows every cut into the final mix.
 
-**System → Editing** includes a profanity filter enabled by default. It also covers Twitch clips.
+**System → Editing** includes a profanity filter enabled by default.
 
 **Mask swear words and bleep speech** uses a list of common English swear words. Solo masks matches with asterisks in burned captions, exported SRT, and generated titles and descriptions. It removes matching generated tags. The speech check also listens for words omitted by the subtitles. After timing corrections, the track goes quiet over each flagged span and a soft-edged 960 Hz tone plays for up to 230 ms. Adjacent words can share one bleep. Captions can be switched off independently.
 
@@ -240,7 +193,7 @@ GPU support depends on what Linux, the runtime and installed drivers expose. Whi
 
 The media queue shows **Series time** for each show, including active work. It adds each episode once, including saved work on holds, failures and retries. Pauses and time in the queue do not count. A hard shutdown may lose work time since the last saved Short. Series totals use the recorded episode times available on disk.
 
-Open a Short for **Ready after**, the processing time from the start of its episode, movie or clip through that Short, and **Rendered in**, the individual render time. A later Short includes earlier work from that source. Older clips show only the times already saved. The full episode appears in the library after verification.
+Open a Short for **Ready after**, the processing time from the start of its episode or movie through that Short, and **Rendered in**, the individual render time. A later Short includes earlier work from that source. Older clips show only the times already saved. The full episode appears in the library after verification.
 
 ## Diagnostics
 
@@ -271,12 +224,24 @@ Everything happens in the dashboard under **YouTube**. A **Set up YouTube** chec
 1. In Google Cloud, enable **YouTube Data API v3**. In **Google Auth Platform**, choose **External** and add your Google account as a test user. Testing-mode connections expire after seven days, so set the publishing status to **In production** to stay connected. Google then shows an unverified-app warning, which is fine for your own channel.
 2. Under **Clients**, create a client of type **Desktop app** and download its JSON.
 3. In Solo, open **YouTube → Google client**, choose the downloaded file (or paste its contents) and click **Save client**. Solo stores only the client ID and secret, readable by the dashboard alone.
-4. Click **Connect YouTube** under **TV & movies**, sign in, pick the media channel and tick both permissions. Repeat under **Twitch clips** with a different channel if you want to upload those. Solo checks the channel during sign-in. **Check connection** rechecks it later, **Switch channel** signs in again and **Disconnect** deletes the local token. To revoke access at Google, use your Google account permissions page. Connecting, switching or disconnecting any channel turns off auto-upload. Saving a different Google client disconnects every channel, because tokens belong to the client that issued them.
+4. Click **Connect YouTube** under **TV & movies**, sign in, pick the media channel and tick both permissions. Solo checks the channel during sign-in. **Check connection** rechecks it later, **Switch channel** signs in again and **Disconnect** deletes the local token. To revoke access at Google, use your Google account permissions page. Connecting, switching or disconnecting any channel turns off auto-upload. Saving a different Google client disconnects every channel, because tokens belong to the client that issued them.
 5. Save **Video defaults** with an audience, then open one Short. Choose **Review upload**, check the channel, visibility and audience, confirm you have publishing rights and click **Upload this short**. This sends that single MP4 and its metadata. Private uploads still send data to Google. The SRT and preview are not sent. Check YouTube Studio for processing, restrictions and final visibility. Google may restrict uploads to private for unaudited API projects.
 
 A Desktop app client works wherever Solo is opened on a loopback address, such as `http://127.0.0.1:8787` on the server, `http://localhost:<port>` or an SSH tunnel (`ssh -N -L 8787:127.0.0.1:8787 user@server`). The port does not matter. For a permanent HTTPS reverse proxy, use a **Web application** client instead: set YOUTUBE_CALLBACK to the public HTTPS origin plus `/youtube/callback`, register that exact URL in Google Cloud, open Solo at that origin and disable query logging for the callback. Existing `client_secret.json` files in the secrets folder keep working.
 
 The first transfer for each destination binds it to its verified channel. Solo routes uploads using the saved output manifest. The same receipt ledger prevents duplicate uploads across both destinations. A .pending marker blocks resending that clip after an uncertain transfer. Check Studio before changing it. The controller never scans for uploads or uses Google credentials. Protect the secrets folder, dashboard password and backups. Any dashboard administrator can authorize uploads. Legacy UPLOAD_MODE and ALL_SOURCES_CLEARED values have no effect. An auto-upload session started before the daily limit keeps its old minute interval until it is turned off and on again.
+
+## After removing online clips
+
+The Twitch and online clips feature is gone. Updating deletes nothing on the server. Unfinished clips leave the queue. Finished clip Shorts stay in the Shorts library, where you can play, download and delete them.
+
+These leftovers in ROOT are no longer read and can be deleted by hand once you no longer want them:
+
+* `state/twitch/`, with the downloaded clips, their search history and import lists
+* `state/twitch-settings.json` and `state/twitch-status.json`
+* `secrets/twitch.json`, `secrets/twitch-flow.json`, `secrets/twitch-token.json` and `secrets/twitch-verified.json`
+
+To end the access itself, remove the app under **Connections** in your Twitch settings. If you connected a YouTube channel for clips, remove that access in your Google account permissions, unless the same Google account also manages your TV & movies channels.
 
 ## Upgrade from Solo 0.4, 0.5, 0.6 or 0.7
 

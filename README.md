@@ -1,10 +1,10 @@
 # Afterframe
 
-Solo starts eligible TV and movie work at boot. [Automatic Twitch clips](afterframe-solo/README.md#automatic-twitch-clips) can find and download popular clips on a schedule without channel names or a Twitch login. [Clips → Download all](afterframe-solo/README.md#download-clips) imports public Twitch, YouTube, TikTok and Instagram links or popular clips from Twitch channels without a developer account. YouTube auto-upload starts off.
+Solo starts eligible TV and movie work at boot. YouTube auto-upload starts off.
 
 [View all three dashboard concepts on GitHub](design/README.md) or download the [interactive comparison](design/Afterframe.html) and open it locally. The examples use sample data.
 
-Afterframe turns TV episodes, films and online clips into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. Solo supports manual publishing and [optional YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload). No Google account is needed to test.
+Afterframe turns TV episodes and films into captioned portrait clips on local hardware. It ranks dialogue, creates titles and descriptions, then verifies each 1080 × 1920 H.264/AAC render. Solo supports manual publishing and [optional YouTube auto-upload](afterframe-solo/README.md#youtube-auto-upload). No Google account is needed to test.
 
 | Deployment | Entry point |
 | --- | --- |
@@ -99,7 +99,7 @@ To permanently delete **all local Solo Shorts** and restart from your original m
 git pull --ff-only origin main && python3 deploy.py reset --delete-shorts
 ```
 
-This builds and checks the updated image, stops both writers, rescans the inbox and shares, then restarts the stack. It removes finished and partial TV, film and Twitch renders from the configured output, clears local drafts, thumbnails, plans, progress, failures, skips and pauses, and turns auto-upload off. Previously skipped shows return. Twitch clips still in the library are edited again.
+This builds and checks the updated image, stops both writers, rescans the inbox and shares, then restarts the stack. It removes finished and partial renders from the configured output, clears local drafts, thumbnails, plans, progress, failures, skips and pauses, and turns auto-upload off. Previously skipped shows return.
 
 Sources, settings, channel credentials, model downloads, activity logs, upload receipts and videos on YouTube stay intact. If an unknown file blocks cleanup, move it outside the generated job directory and rerun the reset. A failed reset leaves the services stopped. Use `python3 deploy.py update` for routine upgrades that preserve the queue and Shorts.
 

@@ -9,9 +9,6 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import RedirectResponse
 import media
 import feedback
-import twitch
-import clip_download
-import clip_discovery
 import dashboard_password as auth
 from contextlib import asynccontextmanager
 import json
@@ -44,8 +41,6 @@ async def startup(app):
     if not PASSWORD.is_file():
         t.event("Set dashboard password to enable access", level="warn")
     stop=threading.Event()
-    threading.Thread(target=twitch.monitor,args=(stop,STATE),daemon=True).start()
-    threading.Thread(target=clip_discovery.monitor,args=(stop,STATE),daemon=True).start()
     thread=None
     if edition.RELEASE:
         thread=threading.Thread(target=autopilot.monitor,args=(stop,STATE,OUT,clip_file),daemon=True)
@@ -148,7 +143,7 @@ def episode(key, source, nodes, indexed=None, config=None, manifests=None, holds
                 "Check Studio" if ledger.with_suffix(".pending").exists() else "Local")
             if picked is None:
                 picked=set(autopilot.queue(STATE))
-            if status=="Local" and (key,i) in picked:
+            if status=="Local" and (key,i) in picked and item["destination"]!="retired":
                 status="Queued"
             elif status=="Local" and autopilot.eligible(STATE,config,key,details,i,holds,picked):
                 status="Scheduled"
@@ -228,9 +223,11 @@ def snapshot(request):
         if info and info.get("superseded") and k not in manifests and k not in active:
             continue
         item=episode(k,v,nodes,info,config,manifests,holds,picked)
+        if item.get("origin")=="twitch" and not item["clips"]:
+            continue  # The online clips feature was removed. Only its finished Shorts are still listed.
         if k in history:
             item["redo"]=history[k]
-        if k in manifests and info and item.get("kind")!="news":
+        if k in manifests and info and item.get("destination")!="retired":
             item["canRedo"]=(EXCHANGE/k/"plan.json").is_file()
         if info and info.get("superseded"):
             item["previous"]=True
@@ -269,9 +266,9 @@ def snapshot(request):
         order=media.queue_order(entries,first,current["processing"]["episodeOrder"],selected)
         settled=time.time()-int(os.getenv("SETTLE_SECONDS","90"))
         for k in order:
-            if k in waiting and (entries[k]["kind"]=="twitch" or entries[k].get("observed",catalog["scanned"])<=settled):
+            if k in waiting and entries[k].get("observed",catalog["scanned"])<=settled:
                 upcoming.append(k)
-                if len(upcoming)==3:
+                if len(upcoming)==5:
                     break
     return JSONResponse(dict(nodes=nodes, jobs=jobs, upcoming=upcoming, seriesElapsed=totals, removed=removed, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
                              pending=any((STATE/"uploads").glob("*.pending")),
@@ -314,8 +311,8 @@ def entries():
         if not KEY.fullmatch(key):
             continue
         value=load(path)
-        if not isinstance(value,dict):
-            continue
+        if not isinstance(value,dict) or load(STATE/f"{key}.json",{}).get("origin")=="twitch":
+            continue  # Nobody can retry a failed clip now that online clips are removed.
         progress=value.get("progress",{})
         fields={k:progress[k] for k in ("stage",*PROGRESS_FIELDS) if k in progress}
         fields.update(failure_details(value))
@@ -517,9 +514,8 @@ def taste(base):
 
 def settings():
     processing=prefs.pipeline(STATE)
-    clips=dict(twitch.status(STATE),batch=clip_download.status(STATE),discovery=clip_discovery.status(STATE))
-    return dict(reasons=feedback.REASONS,taste=taste(processing["score"]),finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),twitch=clips,next=media.next_video(STATE,EXCHANGE),autopilot=autopilot.status(STATE),processing=processing,youtube=prefs.defaults(STATE),
-                connection=youtube.connection(),twitchConnection=youtube.connection("twitch"),
+    return dict(reasons=feedback.REASONS,taste=taste(processing["score"]),finishedDir=os.getenv("AF_FINISHED_DIR",str(OUT)),next=media.next_video(STATE,EXCHANGE),autopilot=autopilot.status(STATE),processing=processing,youtube=prefs.defaults(STATE),
+                connection=youtube.connection(),
                 secondConnection=youtube.connection("media2"),
                 thirdConnection=youtube.connection("media3"),categories=prefs.CATEGORIES,
                 models=prefs.MODELS,speech=prefs.SPEECH)
@@ -656,8 +652,8 @@ def mutate(params,data):
             clear=data.get("clear",False)
             mode=data.get("mode","first")
             if (not isinstance(key,str) or not KEY.fullmatch(key) or type(clear) is not bool
-                    or mode not in ("first","next","clips")):
-                raise prefs.Invalid("Choose a movie, series or clip from the media queue.")
+                    or mode not in ("first","next")):
+                raise prefs.Invalid("Choose a movie or series from the media queue.")
             media.prioritize(STATE,EXCHANGE,OUT,media.jobs(media.catalog(INBOX,STATE)["items"],media.revisions(STATE)),key,clear,mode)
         elif op in ("skip","restore"):
             key,scope=data.get("key"),data.get("scope")
@@ -752,65 +748,6 @@ def mutate(params,data):
         youtube.LOCK.release()
 
 
-def change_twitch(op,data):
-    try:
-        if op=="settings":
-            write(STATE/"twitch-settings.json",twitch.validate(data))
-            t.event("Twitch settings saved")
-        elif op=="discovery":
-            clip_discovery.configure(STATE,data)
-        elif op=="discover-now":
-            clip_discovery.request(STATE)
-        elif op=="download":
-            clip_download.enqueue(STATE,data)
-        elif op in ("retry","stop"):
-            clip_download.control(STATE,op)
-        elif op=="connect":
-            twitch.begin(data.get("client"))
-        elif op=="disconnect":
-            twitch.disconnect(STATE)
-        elif op=="run":
-            twitch.request_run(STATE)
-        elif op=="add":
-            twitch.add_link(STATE,data.get("url"))
-        elif op=="hide":
-            twitch.hide(STATE,data.get("clip"))
-        else:
-            return Response(status_code=404)
-        return JSONResponse(settings())
-    except prefs.Invalid as exc:
-        return JSONResponse({"error":str(exc)},400)
-    except (OSError,ValueError,KeyError) as exc:
-        t.failure("Twitch request failed",exc)
-        detail=exc.message if isinstance(exc,twitch.ApiError) else "Check the server's internet connection."
-        return JSONResponse({"error":"Twitch did not answer as expected. "+detail},502)
-
-
-async def add_clip(request):
-    """Receive a clip the owner downloaded from Twitch by hand."""
-    clip=request.path_params["clip"]
-    if not twitch.CLIP_ID.fullmatch(clip) or request.query_params.get("permission")!="yes":
-        return JSONResponse({"error":"Confirm that you may use this clip."},400)
-    part=twitch.temporary(STATE,clip)
-    size=0
-    try:
-        with part.open("wb") as target:
-            async for chunk in request.stream():
-                size+=len(chunk)
-                if size>twitch.MAX_BYTES:
-                    return JSONResponse({"error":"This file is too large for a Twitch clip."},413)
-                await run_in_threadpool(target.write,chunk)
-        await run_in_threadpool(twitch.keep,STATE,clip,part,"Added by hand")
-        return JSONResponse(await run_in_threadpool(settings))
-    except prefs.Invalid as exc:
-        return JSONResponse({"error":str(exc)},400)
-    except OSError as exc:
-        t.failure("Could not save the Twitch clip",exc)
-        return JSONResponse({"error":"Could not save the clip. Check the free space on the server."},503)
-    finally:
-        part.unlink(missing_ok=True)
-
-
 async def edit(request):
     if request.headers.get("content-type","").split(";")[0]!="application/json":
         return Response(status_code=415)
@@ -841,9 +778,6 @@ async def edit(request):
             return JSONResponse(await run_in_threadpool(prepare_download,data))
         except prefs.Invalid as exc:
             return JSONResponse({"error":str(exc)},400)
-    if str(request.path_params.get("op","")).startswith("twitch-"):
-        # Twitch has its own lock, so a YouTube transfer does not block these.
-        return await run_in_threadpool(change_twitch,request.path_params["op"].removeprefix("twitch-"),data)
     return await run_in_threadpool(mutate,request.path_params,data)
 
 
@@ -894,7 +828,7 @@ def asset(request):
     name = request.path_params.get("name","index.html")
     if name in ("cover-coast.webp","cover-city.webp","cover-lake.webp","cover-skyline.webp","cover-chip.webp"):
         return FileResponse(ASSETS/name,media_type="image/webp")
-    if name not in ("index.html","app.js","series.js","overview.js","settings.js","twitch.js","style.css"):
+    if name not in ("index.html","app.js","series.js","overview.js","settings.js","style.css"):
         return Response(status_code=404)
     return FileResponse(ASSETS/name)
 
@@ -905,7 +839,6 @@ app = Starlette(lifespan=startup,routes=[
     Route("/export/{key}/{n:int}",video), Route("/download/{token}",download), Route("/youtube/callback",callback),
     Route("/api/settings/{op}",edit,methods=["POST"]),
     Route("/api/clip/{key}/{n:int}/{op}",edit,methods=["POST"]),
-    Route("/api/twitch/{clip}",add_clip,methods=["POST"]),
     Route("/api/{name}/{value}",action,methods=["POST"]), Route("/{name}",asset)])
 
 

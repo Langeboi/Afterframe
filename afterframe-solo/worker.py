@@ -742,26 +742,6 @@ class GarbledSpeech(subprocess.CalledProcessError):
     pass
 
 
-def plan_clip(job,source,request,words,admitted=None):
-    """A Twitch clip is one finished scene. The language model only writes its text."""
-    import twitch_edit
-    if admitted and not admitted():
-        return False
-    t.stage("Ranking scenes",job.name,words=len(words),phase="Writing title and headline")
-    ready=False
-    if SETTINGS.get("ranking",os.getenv("RANKING","auto"))!="lightweight":
-        try:
-            ready=ollama_ready()
-        except (OSError,ValueError,KeyError) as exc:
-            t.event("Ollama unavailable",level="warn",model=PROFILE.get("llm"),**t.describe(exc))
-    try:
-        write(job/"plan.json",twitch_edit.plan(source,request,words,story_arc.request if ready else None))
-    finally:
-        if ready:
-            release_model()
-    t.finished("Edit plan ready",clips=1)
-
-
 def analyze(job,admitted=None,source=None):
     transcript=job/"words.json"
     if not transcript.exists():
@@ -787,8 +767,6 @@ def analyze(job,admitted=None,source=None):
         t.finished("Transcript ready")
     words=read(transcript)
     request=read(job/"request.json")
-    if request.get("kind")=="twitch":
-        return plan_clip(job,source,request,words,admitted)
     if not words:
         transcript.unlink()
         raise ValueError("No speech found on the selected English audio stream")

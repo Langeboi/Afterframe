@@ -53,7 +53,7 @@ New installs use Close and manual YouTube review. No Google credentials are need
 
 ## Schedule
 
-One Solo controller handles the entire queue. Eligible TV and movie files can start on boot. Downloaded Twitch clips take a few minutes each and go before the next episode. See [Twitch clips](../afterframe-solo/README.md#twitch-clips) for setup. Uploads start in manual mode. See [YouTube auto-upload](../afterframe-solo/README.md#youtube-auto-upload) to connect separate channels for media and Twitch clips.
+One Solo controller handles the entire queue. Eligible TV and movie files can start on boot. Uploads start in manual mode. See [YouTube auto-upload](../afterframe-solo/README.md#youtube-auto-upload) to connect your channels.
 
 ## Updates and recovery
 

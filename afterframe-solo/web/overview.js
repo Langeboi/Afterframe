@@ -71,7 +71,7 @@ function liveWork(job,upcoming){
  const pct=Number(job.percent||0);
  const phase=(job.phase||job.stage)+(job.clip?' Short '+job.clip+' of '+job.total:'');
  const elapsed=job.elapsed_s??Math.max(0,state.now-job.started||0);
- const control='<button class="link" data-episode="'+job.key+'">'+({movie:'Movie',twitch:'Clip'}[job.kind]||'Episode')+' controls'+icon('arrow',15)+'</button>';
+ const control='<button class="link" data-episode="'+job.key+'">'+(job.kind==='movie'?'Movie':'Episode')+' controls'+icon('arrow',15)+'</button>';
  return wrap(control,'<div class="feature">'+poster(job)+'<div class="workInfo"><h3 title="'+esc(name)+'">'+esc(name)+'</h3>'+
     '<p>'+esc(code)+' &nbsp;·&nbsp; '+esc(phase)+'</p><progress aria-label="Estimated progress" max="100" value="'+pct+'"></progress>'+
     '<div class="between"><b>'+pct+'%</b><small>Elapsed &nbsp;<span data-clock="'+elapsed+'">'+secondsLabel(elapsed)+'</span></small></div></div></div>');
@@ -92,34 +92,23 @@ function upcomingPanel(upcoming){
    (rows||empty('folder','No upcoming jobs','Open the media queue to see your sources.'))+'</section>';
 }
 
-function twitchPanel(){
- const t=state.settings.twitch,b=t.batch,a=t.discovery,active=batchActive(b);
- const failed=b.jobs.filter(j=>j.status==='failed').length;
- const label=active||a.remaining?'Downloading':a.working?'Searching':failed||a.error?'Check downloads':a.config.enabled?'Auto on':'Ready';
- const note=!active&&a.config.enabled?(a.error||a.working||'Twitch discovery · '+a.today+' of '+a.config.perDay+' automatic downloads in the last 24 hours'):b.jobs.length?b.jobs.filter(j=>j.status==='ready').length+' saved · '+failed+' failed · '+b.jobs.filter(j=>j.status==='duplicate').length+' skipped':
-    'Find Twitch clips automatically or paste public video links. No sign-in needed.';
- return '<section class="panel twitchPanel"><div class="head"><h2><a href="#twitch">'+icon('download',23)+'Clips</a></h2>'+pill(label,active||a.working?'busy':failed||a.error?'wait':'good')+'</div>'+
-   '<p>'+esc(note)+'</p><div class="between"><small>'+fmt(t.today)+' added in the last day</small>'+link('twitch','Open downloader')+'</div></section>';
-}
-
 function channelsPanel(){
  const s=state.settings;
  const a=s.autopilot;
- function row(con,label,kind,dest){
+ function row(con,label,dest){
     const ch=con.channel,count=a.enabled&&a.channels?.[dest];
     const sub=!ch.id?(con.token?'Check connection':'Connect YouTube'):count?label+' · '+count.today+' of '+a.perDay+' today':label;
-    return '<a class="channelRow" href="#youtube"><span class="channelArt '+(kind==='twitch'?'violet':'blue')+'">'+icon(kind,22)+'</span>'+
+    return '<a class="channelRow" href="#youtube"><span class="channelArt blue">'+icon('shorts',22)+'</span>'+
      '<span class="rowLabel"><b>'+esc(ch.name||label)+'</b><small>'+esc(sub)+'</small></span>'+
      pill(ch.id?'Verified':'Local only',ch.id?'good':'')+'</a>';
  }
- const mode=s.autopilot.enabled?'On · '+(s.autopilot.includeTwitch||s.autopilot.includeSecond?'Several channels':'TV & movies'):'Off · Manual review';
+ const mode=s.autopilot.enabled?'On · '+(a.includeSecond||a.includeThird?'Several channels':'TV & movies'):'Off · Manual review';
  return '<section class="panel channelsPanel">'+head('YouTube channels',link('youtube','Manage'))+
-   row(s.connection,'TV & movies','shorts','media')+(s.secondConnection?.token?row(s.secondConnection,'TV & movies · second','shorts','media2'):'')+(s.thirdConnection?.token?row(s.thirdConnection,'TV & movies · third','shorts','media3'):'')+row(s.twitchConnection,'Online clips','twitch','twitch')+
+   row(s.connection,'TV & movies','media')+(s.secondConnection?.token?row(s.secondConnection,'TV & movies · second','media2'):'')+(s.thirdConnection?.token?row(s.thirdConnection,'TV & movies · third','media3'):'')+
    '<div class="between"><small>Auto-upload</small><b>'+esc(mode)+'</b></div></section>';
 }
 function overview(){
  const upcoming=(state.upcoming||[]).map(key=>state.jobs.find(j=>j.key===key)).filter(Boolean);
  const active=state.jobs.find(j=>j.active);
- return overviewStats()+'<div class="controlGrid">'+liveWork(active,upcoming)+twitchPanel()+
-    upcomingPanel(upcoming)+channelsPanel()+'</div>'+shelf()+journal(true);
+ return overviewStats()+'<div class="controlGrid">'+liveWork(active,upcoming)+upcomingPanel(upcoming)+channelsPanel()+'</div>'+shelf()+journal(true);
 }
