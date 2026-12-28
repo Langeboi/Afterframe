@@ -2,6 +2,8 @@
 !*.py
 !yunet.onnx
 !yunet-LICENSE
+!PatrickHand.ttf
+!PatrickHand-LICENSE.txt
 !youtube-requirements.txt
 !web/**
 !requirements.txt

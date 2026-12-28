@@ -9,6 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import RedirectResponse
 import media
 import feedback
+import longform
 import dashboard_password as auth
 from contextlib import asynccontextmanager
 import json
@@ -748,12 +749,13 @@ def mutate(params,data):
         youtube.LOCK.release()
 
 
-async def edit(request):
+async def body(request,limit):
+    """Read a JSON object, or give the error response."""
     if request.headers.get("content-type","").split(";")[0]!="application/json":
         return Response(status_code=415)
     raw=bytearray()
     async for chunk in request.stream():
-        if len(raw)+len(chunk)>48000:
+        if len(raw)+len(chunk)>limit:
             return Response(status_code=413)
         raw.extend(chunk)
     try:
@@ -762,6 +764,13 @@ async def edit(request):
             raise ValueError()
     except (ValueError,RecursionError):
         return Response(status_code=400)
+    return data
+
+
+async def edit(request):
+    data=await body(request,48000)
+    if isinstance(data,Response):
+        return data
     if request.path_params=={"op":"password"}:
         try:
             await run_in_threadpool(auth.change, PASSWORD, data.get("new"), data.get("confirm"),
@@ -820,6 +829,70 @@ def action(request):
     return Response(status_code=204)
 
 
+def stories(request):
+    try:
+        if "sid" in request.path_params:
+            return JSONResponse(longform.detail(STATE,request.path_params["sid"]))
+        return JSONResponse(dict(stories=longform.listing(STATE),options=longform.options()))
+    except prefs.Invalid as exc:
+        return JSONResponse({"error":str(exc)},404)
+
+
+def story_file(request):
+    try:
+        path=longform.asset(STATE,request.path_params["sid"],request.path_params["name"])
+    except prefs.Invalid:
+        return Response(status_code=404)
+    kind={".jpg":"image/jpeg",".wav":"audio/wav",".mp4":"video/mp4",".srt":"text/plain"}[path.suffix]
+    name=None
+    if "download" in request.query_params:
+        name=longform.load(STATE,request.path_params["sid"])["title"]+path.suffix
+    return FileResponse(path,media_type=kind,filename=name)
+
+
+def change_story(sid,op,data):
+    """One edit from the Stories page. Answers with the updated story, so the page never shows an older state."""
+    if op=="create" and sid=="new":
+        return longform.detail(STATE,longform.create(STATE,data)["id"])
+    if op=="delete":
+        longform.delete(STATE,sid)
+        t.event("Story deleted",story=sid)
+        return {}
+    if op=="run":
+        longform.request(STATE,sid,data)
+    elif op=="stop":
+        longform.stop(STATE,sid,data.get("task"))
+    elif op in ("save","scene","insert","remove","move","split","join","cast-add","cast-save","cast-remove","approve"):
+        with longform.editing(STATE,sid) as story:
+            target=data.pop("id",None)
+            if op=="save":
+                longform.save(story,data)
+            elif op=="scene":
+                longform.edit_scene(story,target,data)
+            elif op=="approve":
+                longform.approve(story,data.get("part"),data.get("scenes"))
+            elif op.startswith("cast-"):
+                longform.edit_cast(story,op,target,data)
+            else:
+                longform.arrange(story,op,target,data)
+    else:
+        raise prefs.Invalid("Unknown action.")
+    return longform.detail(STATE,sid)
+
+
+async def story_edit(request):
+    data=await body(request,400000)   # Notes and pasted scripts are long.
+    if isinstance(data,Response):
+        return data
+    try:
+        return JSONResponse(await run_in_threadpool(change_story,request.path_params["sid"],request.path_params["op"],data))
+    except prefs.Invalid as exc:
+        return JSONResponse({"error":str(exc)},400)
+    except OSError as exc:
+        t.failure("Could not save the story",exc)
+        return JSONResponse({"error":"Could not save. Check space and permissions of the state folder."},503)
+
+
 def icon(request):
     return Response(status_code=204)
 
@@ -828,7 +901,7 @@ def asset(request):
     name = request.path_params.get("name","index.html")
     if name in ("cover-coast.webp","cover-city.webp","cover-lake.webp","cover-skyline.webp","cover-chip.webp"):
         return FileResponse(ASSETS/name,media_type="image/webp")
-    if name not in ("index.html","app.js","series.js","overview.js","settings.js","style.css"):
+    if name not in ("index.html","app.js","series.js","overview.js","settings.js","stories.js","style.css","stories.css"):
         return Response(status_code=404)
     return FileResponse(ASSETS/name)
 
@@ -837,6 +910,8 @@ app = Starlette(lifespan=startup,routes=[
     Route("/favicon.ico", icon), Route("/",asset), Route("/api/state",snapshot), Route("/api/logs",logs),
     Route("/diagnostics",diagnostics), Route("/preview/{key}/{n:int}",preview), Route("/video/{key}/{n:int}",video),
     Route("/export/{key}/{n:int}",video), Route("/download/{token}",download), Route("/youtube/callback",callback),
+    Route("/api/stories",stories), Route("/api/stories/{sid}",stories), Route("/story/{sid}/{name}",story_file),
+    Route("/api/stories/{sid}/{op}",story_edit,methods=["POST"]),
     Route("/api/settings/{op}",edit,methods=["POST"]),
     Route("/api/clip/{key}/{n:int}/{op}",edit,methods=["POST"]),
     Route("/api/{name}/{value}",action,methods=["POST"]), Route("/{name}",asset)])
@@ -856,7 +931,7 @@ async def access(request,call_next):
     except Exception as exc:
         t.failure("Dashboard request failed",exc)
         return Response(status_code=500)
-    cache = "private, max-age=120" if request.url.path.startswith("/preview/") and response.status_code == 200 else "no-store"
+    cache = "private, max-age=120" if request.url.path.startswith(("/preview/","/story/")) and response.status_code == 200 else "no-store"
     response.headers.update({"Referrer-Policy":"no-referrer","Cache-Control":cache,"X-Content-Type-Options":"nosniff",
                              "Content-Security-Policy":"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"})
     return response

@@ -8,6 +8,8 @@ const paths={
  overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  queue:'M8 5h13M8 12h13M8 19h13M3 5h.3M3 12h.3M3 19h.3',
  shorts:'M4 3h16v18H4z M10 8l6 4-6 4z M4 7h3M4 12h3M4 17h3',
+ stories:'M4 4h16v13H4z M4 14l5-5 4 4 2-2 5 5 M15.5 8h.2 M8 21h8',
+ plus:'M12 5v14M5 12h14',
  logs:'M3 12h4l3-9 4 18 3-9h4',
  system:'M3 3h18v7H3z M3 14h18v7H3z M7 6.5h.2M7 17.5h.2',
  cpu:'M5 5h14v14H5z M9 9h6v6H9z M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3',
@@ -24,7 +26,7 @@ const paths={
 function icon(name,size=18){
  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
 }
-const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to manage episodes, restart a show or redo individual Shorts.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],youtube:['YouTube','Manage your channels, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
+const pages={overview:['Overview','Local processing, clips and uploads.'],queue:['Media queue','Open a series to manage episodes, restart a show or redo individual Shorts.'],shorts:['Shorts library','Preview finished clips and their YouTube metadata.'],stories:['Stories','Long narrated videos, from idea to finished file.'],youtube:['YouTube','Manage your channels, publishing mode and video defaults.'],logs:['Activity logs','Inspect recent events on this server. Times are local to this browser.'],system:['System','Monitor the server and configure how new episodes are processed.']};
 let state,events=[],page,frozen=false,loading=false,failed=false,again=false;
 const fmt=(n)=>Number(n).toLocaleString();
 const time=ts=>new Date(ts*1000).toLocaleTimeString('en-GB');
@@ -451,6 +453,7 @@ function draw(){
    if(page==='youtube')refreshMode();
    return;
  }
+ if(page==='stories'){drawStories();return}
  const body=page==='overview'?overview():
  page==='queue'?(folderId?'':'<section class="panel runPanel">'+sourceControls()+'</section>')+queueTable():page==='logs'?journal(false):page==='system'?system():library();
  if(body!==$('content')._body){
@@ -481,7 +484,7 @@ function route(){
  $('mediaType').value='';
  $('mediaType').hidden=!!folderId||!['queue','shorts'].includes(page);
  $('visibility').hidden=$('order').hidden=page!=='shorts';
- $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='youtube'?'<label>Manage</label>':'')+'<a '+(page===k?'class="on" aria-current="page" ':'')+'href="#'+k+'">'+icon(k==='queue'?'folder':k==='logs'?'queue':k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
+ $('nav').innerHTML=Object.entries(pages).map(([k,[name]])=>(k==='overview'?'<label>Workspace</label>':k==='youtube'?'<label>Manage</label>':'')+'<a '+(page===k?'class="on" aria-current="page" ':'')+'href="#'+k+'">'+icon(k==='queue'?'folder':k==='logs'?'queue':k,19)+'<span class="full">'+name+'</span><span class="short">'+({overview:'Overview',queue:'Queue',shorts:'Shorts',stories:'Stories',youtube:'YouTube',logs:'Logs',system:'System'})[k]+'</span>'+'</a>').join('');
  $('heading').textContent=pages[page][0];
  document.title=pages[page][0]+' · Afterframe Solo';
  $('subtitle').textContent=pages[page][1];
@@ -489,6 +492,7 @@ function route(){
  $('query').placeholder=folderId?'Search this series…':page==='logs'?'Search messages, job IDs, errors…':'Search movies and shows…';
  for(const id of ['service','level','freeze'])$(id).hidden=page!=='logs';
  $('modal').close();
+ if(page==='stories')openStories(new URLSearchParams(query));
  draw();
  window.scrollTo(0,0);
 }

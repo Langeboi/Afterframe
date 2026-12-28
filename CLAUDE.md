@@ -18,6 +18,7 @@ The upstream repository is [Langeboi/Afterframe](https://github.com/Langeboi/Aft
 | Solo control | `controller.py` dispatches work. `media.py`, `preferences.py`, `resources.py`, `telemetry.py` and `status.py` handle libraries, settings, hardware, logs and status. |
 | Dashboard | `dashboard.py` serves the Starlette API and static `web/` HTML, JS and CSS. |
 | TV and movies | `controller.produce` runs the per-source stages (inspect, audio, transcript, render, publish) as separate functions. Then `speech.py`, `subtitles.py`, `worker.py`, `story_arc.py`, `short_metadata.py`, `render.py`, `close.py`, `screening.py` and `caption_sync.py`. |
+| Long videos | `longform.py` (story file, edits, tasks), `longform_writer.py`, `longform_run.py`, `longform_video.py`, `web/stories.js` and the separate `studio/` container for picture and voice models. |
 | Publishing | `autopilot.py`, `delivery.py` and `youtube.py`. Check the Solo README for OAuth and channel separation. |
 
 ## Local verification

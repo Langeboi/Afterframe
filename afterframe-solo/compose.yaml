@@ -13,6 +13,7 @@ x-shared: &shared
     EXCHANGE: /work
     STATE: /state
     OLLAMA_URL: http://ollama:11434
+    STUDIO_URL: http://studio:8791
     HF_HOME: /models
     DASHBOARD_PASSWORD_FILE: /auth/password
     SUBTITLE_LANGUAGE: "${SUBTITLE_LANGUAGE:-auto}"

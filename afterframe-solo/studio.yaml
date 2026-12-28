@@ -1,0 +1,22 @@
+# Picture and voice models for the Stories page. Only the controller talks to it, over the internal network.
+services:
+  studio:
+    image: afterframe-studio:local
+    build:
+      context: ./studio
+      args:
+        TORCH_INDEX: "https://download.pytorch.org/whl/${STUDIO_CUDA:-cu130}"
+    pull_policy: never
+    restart: unless-stopped
+    user: "${APP_UID:?Set APP_UID}:${APP_GID:?Set APP_GID}"
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - ${ROOT:?Set an absolute data directory}/models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

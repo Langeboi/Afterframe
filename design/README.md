@@ -29,3 +29,9 @@ Follow each title from the queue through production, review and publishing.
 [![Four columns of cards showing queued, active, review-ready and published videos](Afterframe-Board.png)](Afterframe-Board.png)
 
 [PDF comparison](Afterframe-Concepts.pdf) · [Interactive HTML for offline viewing](Afterframe.html)
+
+## Stories page
+
+Screenshots of the page for long narrated videos, made with stand-in models. The drawings are placeholders, not the real picture style.
+
+[Script](Stories-script.jpg) · [Narration](Stories-voice.jpg) · [Pictures](Stories-pictures.jpg) · [Video](Stories-video.jpg) · [Phone](Stories-phone.jpg)

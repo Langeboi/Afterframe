@@ -52,6 +52,7 @@ class Deployment(unittest.TestCase):
                 calls.append(args[1:])
                 if fail and "reset_queue.py" in args:
                     raise subprocess.CalledProcessError(1,args)
+                return subprocess.CompletedProcess(args,0)
             with patch.object(deploy,"HERE",self.repo),patch.object(deploy.os,"chdir"), \
                     patch.object(deploy.Path,"is_file",return_value=True), \
                     patch.object(deploy,"compose_command",return_value=["compose"]), \
@@ -63,9 +64,25 @@ class Deployment(unittest.TestCase):
                         deploy.main()
                 else:
                     deploy.main()
-            self.assertEqual(calls[3],["stop","dashboard","controller"])
-            self.assertEqual(calls[4],["run","--rm","--no-deps","controller","python","reset_queue.py","--delete-shorts"])
-            self.assertEqual(calls[5:],[] if fail else [["up","-d","--no-build"],["ps"]])
+            self.assertEqual(calls[3],["build","studio"])
+            self.assertEqual(calls[4],["stop","dashboard","controller"])
+            self.assertEqual(calls[5],["run","--rm","--no-deps","controller","python","reset_queue.py","--delete-shorts"])
+            self.assertEqual(calls[6:],[] if fail else [["up","-d","--no-build"],["ps"]])
+
+    def test_shorts_start_when_the_studio_cannot_be_built(self):
+        from unittest.mock import patch
+        calls=[]
+        def run(args,**kwargs):
+            calls.append(args[1:])
+            return subprocess.CompletedProcess(args,int(args[1:]==["build","studio"]))
+        with patch.object(deploy,"HERE",self.repo),patch.object(deploy.os,"chdir"), \
+                patch.object(deploy.Path,"is_file",return_value=True), \
+                patch.object(deploy,"compose_command",return_value=["compose"]), \
+                patch.object(deploy,"settings",return_value=()),patch.object(deploy,"prepare"), \
+                patch.object(subprocess,"run",side_effect=run),patch.object(sys,"stderr"), \
+                patch.object(sys,"argv",["deploy.py","up"]):
+            deploy.main()
+        self.assertEqual(calls[-2:],[["up","-d","--no-build","--scale","studio=0"],["ps"]])
 
     def test_password_runs_in_dashboard_only(self):
         from unittest.mock import patch
@@ -162,11 +179,14 @@ echo '{"services":{"controller":{"user":"0:0"}}}'
         result = subprocess.check_output([*deploy.compose_command(),"config","--format","json"],
                                          cwd=self.repo,env=self.env)
         services = json.loads(result)["services"]
-        for name in ("ollama", "controller"):
+        for name in ("ollama", "controller", "studio"):
             devices = services[name]["deploy"]["resources"]["reservations"]["devices"]
             self.assertEqual(devices[0]["driver"], "nvidia")
         self.assertEqual(services["controller"]["build"]["args"]["ENABLE_CUDA"], "1")
         self.assertNotIn("ports", services["ollama"])
+        # The studio has no password, so it must stay inside the network and see nothing but the models.
+        self.assertNotIn("ports", services["studio"])
+        self.assertEqual([v["target"] for v in services["studio"]["volumes"]], ["/models"])
         self.assertEqual(services["dashboard"]["ports"][0]["host_ip"], "127.0.0.1")
         for name in ("controller","dashboard"):
             s = services[name]

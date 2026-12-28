@@ -1,6 +1,7 @@
 """Single-host Afterframe Solo processor."""
 import caption_sync
 import feedback
+import longform_run
 import resources
 import worker
 import media
@@ -103,7 +104,7 @@ def thumbnail(source, key, index, seconds):
 def media_allowed():
     if (EXCHANGE/"processing.pause").exists():
         return False
-    return True
+    return not longform_run.due(STATE)
 
 
 def encode_clip(source, destination, c, series, index):
@@ -554,7 +555,15 @@ if __name__ == "__main__":
     seen = {}
     while True:
         try:
-            tick(seen)
+            # Long videos and Shorts take turns here. Neither can leave the other stopped.
+            longform_run.work(STATE,OUT)
+        except Exception as exc:
+            t.failure("Long video work failed", exc)
+        try:
+            longform_run.shorts_done(STATE,tick(seen))
         except Exception as exc:
             t.failure("Controller scan failed", exc)
-        time.sleep(10)
+        for _ in range(10):
+            time.sleep(1)
+            if longform_run.due(STATE):
+                break
