@@ -57,6 +57,6 @@ One Solo controller handles the entire queue. Eligible TV and movie files can st
 
 ## Updates and recovery
 
-Wait for the current job to finish and back up /srv/afterframe-solo, including credentials. Run `docker compose up -d --build` to rebuild from main. Set AF_REF in .env to a full commit SHA to pin the application version. If you cloned the repository, `git pull --ff-only` also refreshes this Compose file. If you used a ZIP, replace the Compose and setup files when they change and retain server.local.
+Wait for the current job to finish and back up /srv/afterframe-solo, including credentials. Run `docker compose up -d --build` to rebuild from main. This also builds the `studio` container for the Stories page, which takes about 20 GB. Leave it out with `docker compose build controller && docker compose up -d --no-build --scale studio=0`. Set AF_REF in .env to a full commit SHA to pin the application version. If you cloned the repository, `git pull --ff-only` also refreshes this Compose file. If you used a ZIP, replace the Compose and setup files when they change and retain server.local.
 
 After repairing a disconnected share, check both with `findmnt -T /mnt/afterframe/tv` and `findmnt -T /mnt/afterframe/movies`, then run `docker compose up -d --force-recreate` to refresh bind mounts. Use `docker compose down` to stop the stack and retain the Ollama volume. This does not unmount the shares or remove the host configuration.

@@ -69,3 +69,10 @@ Tests: `SMOKE=1 python3 -m unittest` in afterframe-solo (236 tests, including th
     - Updating deletes nothing on the server. Unfinished clips leave the queue. Finished clip Shorts can still be played, downloaded and deleted, but not uploaded, like the old Pulse Shorts (`youtube.destination` returns `retired` for both).
     - A running auto-upload session keeps its schedule for TV and movies.
     - The Solo README lists the leftover files that can be deleted by hand.
+45. **Stories: long narrated videos.** A new page takes a topic or a pasted script to a finished 1080p video, with every line, recording and picture open for review and small edits. See [Stories](afterframe-solo/README.md#stories-long-narrated-videos).
+    - `longform.py` holds the story file (`STATE/stories/<id>/story.json`), all edits and the task list. `longform_writer.py` asks Ollama for facts, chapters, lines, characters and picture descriptions in small questions. `longform_run.py` does the tasks in the controller. `longform_video.py` joins scenes and reuses the ones that did not change.
+    - Every recording and picture stores a digest of what it was made from, so an edit only affects its own pieces. Pictures marked as good stay.
+    - `studio/` is a new container with ComfyUI and the voices. It has no published port, sees only the models folder and ends its models when they are not needed.
+    - `controller.media_allowed` gives way while a story task waits, and `longform_run.Turns` gives Shorts a turn every hour. No container is stopped. A task that takes the controller down three times is set aside, and a damaged task list never holds up Shorts.
+    - `deploy.py` also builds the studio. If that fails, everything else starts without it.
+    - Tests: `test_longform.py`, with stand-ins for the models.

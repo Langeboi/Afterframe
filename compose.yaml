@@ -5,3 +5,4 @@ include:
       - ./afterframe-solo/compose.yaml
       - ./afterframe-solo/shares.yaml
       - ./afterframe-solo/nvidia.yaml
+      - ./afterframe-solo/studio.yaml

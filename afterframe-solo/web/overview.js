@@ -60,6 +60,8 @@ function liveWork(job,upcoming){
  const h=state.nodes.controller;
  const wrap=(extra,body)=>'<section class="panel currentWork">'+head('Now processing',extra)+body+'</section>';
  if(!job){
+    const work=storyNow();
+    if(work)return wrap(link('stories','Stories'),'<div class="storyWork">'+work+'</div>');
     const [label,detail]=!h.online?['Waiting for server','Check the controller heartbeat in System.']:
       state.paused.processing?['Processing paused','Resume processing to continue the queue.']:
       upcoming.length?['Waiting to start','The controller checks for work between jobs.']:

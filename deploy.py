@@ -135,6 +135,11 @@ def main():
     subprocess.run(["nvidia-smi", "-L"], check=True)
     subprocess.run([*compose, "build", "controller"], check=True)
     subprocess.run([*compose, "run", "--rm", "--no-deps", "controller", "python", "preflight.py"], check=True)
+    # The Stories page needs its own large image. Shorts must start without it.
+    studio = subprocess.run([*compose, "build", "studio"]).returncode == 0
+    if not studio:
+        print("The picture and voice service for Stories could not be built. Shorts work as usual. "
+              "Run python3 deploy.py up to try again.", file=sys.stderr)
     if args.action == "reset":
         subprocess.run([*compose, "stop", "dashboard", "controller"], check=True)
         try:
@@ -144,7 +149,7 @@ def main():
             print("Reset did not finish. Services left stopped to protect the queue. "
                   "Resolve the error and rerun reset --delete-shorts.", file=sys.stderr)
             raise
-    subprocess.run([*compose, "up", "-d", "--no-build"], check=True)
+    subprocess.run([*compose, "up", "-d", "--no-build", *([] if studio else ["--scale", "studio=0"])], check=True)
     subprocess.run([*compose, "ps"], check=True)
 
 

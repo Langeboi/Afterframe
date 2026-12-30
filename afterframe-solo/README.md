@@ -121,6 +121,33 @@ Story Shorts are **off by default** and experimental: on real episodes they coul
 
 **Episode frame analysis** defaults to Automatic. It uses an already installed Ollama vision model from the supported list, in order of preference `moondream:latest`, `qwen2.5vl:3b`, `gemma3:4b`. When none is installed it uses dialogue alone. Select **Moondream** and enable **Download missing local models** for an automatic download on the next eligible episode. The controller samples one frame every eight seconds and releases the vision model before Qwen scoring. This adds about 338 image requests per 45-minute episode. Frame descriptions can miss brief actions or confuse similar subjects. They inform selection only and never become subtitles. The optional pass reads the source again and uses local temporary storage for the joined story intermediate.
 
+## Stories: long narrated videos
+
+**Stories** in the dashboard makes narrated videos of up to 25 minutes, drawn in one style. Everything runs on this server.
+
+1. **Brief.** Enter a topic, or paste your own script when you create the story. Add notes if you have them. The language model collects facts (from your notes, and from Wikipedia unless you turn that off), plans chapters and writes one line for every picture. The topic is sent to Wikipedia as a search when the lookup is on.
+2. **Script.** Edit, rewrite, split, join, move or remove single lines. Lines with a name or number that is not in the facts are marked for you to check.
+3. **Characters.** The line-up shows every character side by side, and all scenes copy from it. Objects that are easy to get wrong, such as a tulip bulb, get a reference picture of their own. The standard style is stick figures with the hair and clothes of the story's own period.
+4. **Narration.** Choose from nine voices, compare them on one of your own lines, listen, correct a pronunciation and record single lines again.
+5. **Pictures.** Edit a description, draw again, ask for a change to a finished picture, compare picture models on the same scene and pick a version.
+6. **Video.** **Test run** makes a few scenes into a short video. **Full run** makes what is missing or changed and then the whole video, which is also saved in the `Long videos` folder beside your finished Shorts. Subtitles, a description and chapter times are ready to copy. Afterframe does not upload long videos.
+
+An edit only marks what it affects. A picture marked **Looks good** is never replaced by a run.
+
+**Shorts and stories share the graphics card.** The controller switches between them at safe points and no container is stopped, so Shorts continue after a story has finished, failed, been stopped or been interrupted by a restart. During a long run one TV or movie title is made every hour, unless you choose **Finish the story first** under Video. Test runs and small changes go ahead of both.
+
+The picture and voice models run in the separate `studio` container. Its image takes about 20 GB and the models are downloaded into `ROOT/models` the first time they are used:
+
+| Model | Download | Notes |
+| --- | --- | --- |
+| Qwen-Image Edit 2511 (standard for scenes) | 29 GB | 20 billion parameters. Most of it runs from system RAM on a 6 GB card, so keep about 24 GB of RAM. Apache 2.0 |
+| Ming-Image 0.2 (standard for line-ups) | 24 GB | MIT |
+| FLUX.2 klein 4B | 12 GB | For less memory or time. Apache 2.0 |
+| Qwen3-TTS 1.7B | 4 to 5 GB for each of three kinds of voice | Uses the processor when the card is too small. Apache 2.0 |
+| Kokoro | 0.4 GB | Two simple voices that need no graphics card. Apache 2.0 |
+
+The studio needs NVIDIA driver 580 or newer. Set `STUDIO_CUDA=cu126` in `.env` for an older one. On a server without the studio, scripts can still be written and edited, and recordings and pictures report that the service is missing. The hand lettering on pictures is Patrick Hand (SIL Open Font License, in `PatrickHand-LICENSE.txt`).
+
 ## Editing and progress
 
 Open a title in **Media queue**. The dashboard refreshes every five seconds. The percentage estimates completed work. It is not a prediction of time remaining. Speech progress follows the transcript position, ranking follows dialogue windows and encoding follows FFmpeg output time. A reused subtitle track skips full transcription. Rendering starts at 50%, divided evenly among the selected Shorts. The second percentage is for the current Short. The last steps include caption checks and saving. Only completed output reaches 100%. A paused job can show saved Shorts. A failed job retains its last stage and progress when available.
