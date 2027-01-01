@@ -122,7 +122,7 @@ function connectionPanel(){
  const oauth=new URLSearchParams(location.hash.split('?')[1]).get('oauth');
  const feedback=oauth==='failed'?'<p class="bad">Connection failed. Tick both permissions, and pick a different channel for each destination. Activity logs have the details.</p>':
    oauth==='connected'?'<p class="good">Channel connected.</p>':'';
- return setupSteps()+feedback+'<section class="panel" id="publishMode"></section>'+clientPanel()+
+ return setupSteps()+feedback+'<section class="panel" id="publishMode"></section><section class="panel" id="uploadOrder"></section>'+clientPanel()+
  channelCard('media',state.settings.connection,'TV & movies')+
  extraCard('media2',state.settings.secondConnection,'TV & movies · second channel',state.settings.connection.channel.id)+
  extraCard('media3',state.settings.thirdConnection,'TV & movies · third channel',state.settings.secondConnection?.channel.id)+
@@ -346,6 +346,7 @@ function showEditor(j,c,buttons){
  };
 }
 function refreshMode(){
+ drawUploadOrder();
  const panel=$('publishMode');
  if(!panel)return;
  const a=state.settings.autopilot;
@@ -366,6 +367,46 @@ function refreshMode(){
      '<label class="field">'+esc(channelName(k))+'<input type="number" data-limit="'+esc(k)+'" min="1" max="100" value="'+Number(c.perDay)+'"></label>').join('')+
    '<button type="button" data-account="limits">Split limits</button></div><small>All channels share one Google project, which allows 100 uploads a day in total.</small>':''):'')+'<output id="modeStatus" role="status"></output></div>';
  if(panel._mode!==html){panel.innerHTML=html;panel._mode=html}
+}
+// Which series uploads first. The list shows titles in the order auto-upload sends them.
+function drawUploadOrder(){
+ const panel=$('uploadOrder');
+ if(!panel)return;
+ const {titles,custom}=state.uploadOrder||{titles:[],custom:false};
+ panel.hidden=!titles.length&&!custom;
+ const button=(move,i,label,off)=>'<button type="button" class="icon" data-upload-move="'+move+'" data-title="'+titles[i].id+'" aria-label="'+label+' '+esc(titles[i].label)+'" title="'+label+'" '+(off?'disabled':'')+'>'+icon(move,17)+'</button>';
+ const last=titles.length-1;
+ const rows=titles.map((t,i)=>'<li><span class="place">'+(i+1)+'</span><span class="rowLabel"><b>'+esc(t.label)+'</b><small>'+t.count+(t.count===1?' Short':' Shorts')+' waiting</small></span>'+
+   button('top',i,'Upload first',!i)+button('up',i,'Move up',!i)+button('down',i,'Move down',i===last)+'</li>').join('');
+ const html=head('Upload order',custom?'<button type="button" class="link" data-upload-move="auto">Back to automatic</button>':'<small>Automatic</small>')+
+   '<div class="fields"><p>'+(custom?'The top title uploads all its waiting Shorts before the next one starts. New titles join at the bottom.':
+     'Shorts you added by hand go first, then newly finished ones. Move a title to choose the order yourself.')+
+   (titles.length&&!state.settings.autopilot.enabled?' Nothing uploads until Auto-upload is on.':'')+'</p></div>'+
+   (rows?'<ol class="uploadOrder">'+rows+'</ol>':'<div class="fields"><small>No Shorts are waiting to upload.</small></div>')+'<output id="orderStatus" role="status"></output>';
+ if(panel._order!==html){panel.innerHTML=html;panel._order=html}
+}
+async function moveUpload(button){
+ const {uploadMove:move,title}=button.dataset,list=state.uploadOrder.titles.map(t=>t.id);
+ const from=list.indexOf(title);
+ if(move!=='auto'){
+   if(from<0)return;
+   list.splice(from,1);
+   list.splice(move==='top'?0:Math.max(0,from+(move==='up'?-1:1)),0,title);
+ }
+ $('uploadOrder').querySelectorAll('button').forEach(b=>{b.disabled=true});
+ let error='';
+ try{
+   await post('settings/upload-order',{titles:move==='auto'?[]:list});
+   await update(true);
+ }catch(err){error=err.message}
+ const panel=$('uploadOrder');
+ if(!panel)return;
+ panel._order=null;
+ drawUploadOrder();
+ if(error)notice($('orderStatus'),error,true);
+ // Keep the keyboard on the title that moved.
+ const again=[...panel.querySelectorAll('[data-title="'+title+'"]')];
+ (again.find(b=>b.dataset.uploadMove===move&&!b.disabled)||again.find(b=>!b.disabled))?.focus();
 }
 function channelName(k){
  const names={media:state.settings.connection,media2:state.settings.secondConnection,media3:state.settings.thirdConnection};

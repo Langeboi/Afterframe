@@ -209,7 +209,8 @@ def snapshot(request):
     entries=media.jobs(catalog["items"],history)
     keys.update({key:Path(row["relative"]).name for key,row in entries.items() if KEY.fullmatch(key)})
     config=autopilot.configuration(STATE)
-    picked=set(autopilot.queue(STATE))
+    queued=autopilot.queue(STATE)
+    picked=set(queued)
     rules=media.exclusions(STATE)
     lane=media.priority(STATE)
     selected=lane["keys"]
@@ -271,7 +272,7 @@ def snapshot(request):
                 upcoming.append(k)
                 if len(upcoming)==5:
                     break
-    return JSONResponse(dict(nodes=nodes, jobs=jobs, upcoming=upcoming, seriesElapsed=totals, removed=removed, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
+    return JSONResponse(dict(nodes=nodes, jobs=jobs, upcoming=upcoming, uploadOrder=dict(titles=autopilot.waiting_titles(STATE,jobs,queued),custom=bool(autopilot.title_order(STATE))), seriesElapsed=totals, removed=removed, sources=catalog["roots"], scanned=catalog["scanned"], paused={k:v.exists() for k,v in PAUSES.items()},
                              pending=any((STATE/"uploads").glob("*.pending")),
                              mode="autopilot" if current["autopilot"]["enabled"] else "manual", settings=current, now=time.time()))
 
@@ -787,6 +788,17 @@ async def edit(request):
             return JSONResponse(await run_in_threadpool(prepare_download,data))
         except prefs.Invalid as exc:
             return JSONResponse({"error":str(exc)},400)
+    if request.path_params=={"op":"upload-order"}:
+        # Only changes what goes out next, so it also works during a transfer.
+        try:
+            if set(data)!={"titles"}:
+                raise prefs.Invalid("Choose the order of the series in the upload queue.")
+            await run_in_threadpool(autopilot.set_title_order,STATE,data["titles"])
+        except prefs.Invalid as exc:
+            return JSONResponse({"error":str(exc)},400)
+        except OSError:
+            return JSONResponse({"error":"Could not save the upload order. Check storage permissions."},503)
+        return JSONResponse({"saved":True})
     return await run_in_threadpool(mutate,request.path_params,data)
 
 
