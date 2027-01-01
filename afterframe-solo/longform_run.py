@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 from common import EXCHANGE
 import faces
 import longform as lf
+import longform_drama as drama
 import longform_video as video
 import longform_writer as writer
 import resources
@@ -282,7 +283,7 @@ class Run:
 
     # Steps
     def script(self):
-        writer.script(self.state, self.sid, self.note, self.between)
+        (drama.script if self.drama() else writer.script)(self.state, self.sid, self.note, self.between)
 
     def describe(self, scenes=None):
         writer.describe(self.state, self.sid, self.note, self.between, scenes)
@@ -508,6 +509,9 @@ class Run:
     def voice(self, scenes=None):
         story = self.story()
         todo = [s["id"] for s in story["scenes"] if (not scenes or s["id"] in scenes) and lf.voice_state(story, s) != "ready"]
+        # Voices that share a model follow each other. Loading a model for every other line would take longer than speaking.
+        kind = {s["id"]: lf.voice_of(story, s)["engine"] for s in story["scenes"]}
+        todo.sort(key=lambda x: kind[x])
 
         def work(sid, attempt):
             story = self.story()
@@ -516,10 +520,11 @@ class Run:
                 return   # Removed while the run was going.
             made, settings = lf.voice_digest(story, item), story["settings"]
             before = time.monotonic()
-            data, info = studio.make("speak", dict(voice=lf.VOICES[settings["voice"]][1], text=item["say"] or item["line"], tone=settings["tone"]), self.note, self.check)
+            data, info = studio.make("speak", dict(voice=lf.voice_of(story, item), text=item["say"] or item["line"], tone=settings["tone"]), self.note, self.check)
             name = f"voice-{sid}-{secrets.token_hex(4)}.wav"
             (self.folder/name).write_bytes(data)
-            lf.measured(self.state, "voice:"+settings["voice"], (time.monotonic()-before)/max(1, info["seconds"]))
+            if not lf.speaking(story, item):
+                lf.measured(self.state, "voice:"+settings["voice"], (time.monotonic()-before)/max(1, info["seconds"]))
             with lf.editing(self.state, self.sid) as story:
                 item = next((s for s in story["scenes"] if s["id"] == sid), None)
                 old = item and item["audio"]
@@ -633,6 +638,8 @@ class Run:
             writer.release(writer.model(self.story()))
         if kind == "script":
             self.script()
+        elif kind == "plot":
+            drama.plot(self.state, self.sid, self.note, self.between)
         elif kind == "rewrite":
             writer.rewrite(self.state, self.sid, scenes[0], task["note"], self.note)
         elif kind == "shots":

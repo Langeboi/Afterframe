@@ -260,14 +260,14 @@ class Drama(test_longform.Base):
             lf.save(story, dict(settings=dict(minutes=5)))
 
     def test_cast_and_shots_for_a_pasted_script(self):
-        story = lf.create(self.state, dict(title="Two", topic="Two", script="Clara waits.\n\nJonas is late.", kind="drama"))
+        story = lf.create(self.state, dict(title="Two", topic="Two", script="Clara waits.\n\nClara: He is late.", kind="drama"))
         self.sid, styles = story["id"], []
 
         def ask(name, prompt, schema, tokens=0, warmth=0, style=""):
             styles.append(style)
             fields = set(schema["required"])
             if fields == {"world", "people", "places", "objects"}:
-                return dict(world="A town.", people=[dict(name="Clara", face="a woman of 30", clothes="a coat"), dict(name="Nobody", face="", clothes="x")],
+                return dict(world="A town.", people=[dict(name="Clara", face="a woman of 30", clothes="a coat", voice="A calm woman."), dict(name="Nobody", face="", clothes="x", voice="")],
                             places=[dict(name="the kitchen", looks="white tiles")], objects=[])
             return test_longform.fake_ask(name, prompt, schema) if fields != {"pictures"} else dict(
                 pictures=[dict(number=n, shot="Clara sits in the kitchen.", who=["Clara"], label="") for n in (1, 2)])
@@ -276,6 +276,8 @@ class Drama(test_longform.Base):
         self.assertEqual([(c["kind"], c["face"]) for c in story["cast"]], [("person", "a woman of 30"), ("place", "")])
         self.assertEqual(story["scenes"][0]["who"], [c["id"] for c in story["cast"]])
         self.assertEqual(set(styles), {writer.DRAMA_STYLE})
+        self.assertEqual([(s["line"], s["by"]) for s in story["scenes"]], [("Clara waits.", ""), ("He is late.", story["cast"][0]["id"])])
+        self.assertEqual(lf.voice_of(story, story["scenes"][1])["description"], "A calm woman.")
 
 
 class References(test_longform.TestCase):

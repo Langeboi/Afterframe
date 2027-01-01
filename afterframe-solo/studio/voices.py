@@ -50,7 +50,7 @@ def qwen(kind):
 
 
 def unload():
-    for key in ("name", "model", "prompt", "prompt_for"):
+    for key in ("name", "model", "prompts"):
         loaded.pop(key, None)
     gc.collect()
     try:
@@ -94,9 +94,10 @@ def speak(request):
     elif voice["engine"] == "design":
         path = reference(voice)
         model = qwen("Base")
-        if loaded.get("prompt_for") != path:
-            loaded.update(prompt_for=path, prompt=model.create_voice_clone_prompt(ref_audio=str(path), ref_text=SAMPLE))
-        sounds, rate = model.generate_voice_clone(text=text, language="English", voice_clone_prompt=loaded["prompt"])
+        prompts = loaded.setdefault("prompts", {})   # In a dialogue the voices alternate.
+        if path not in prompts:
+            prompts[path] = model.create_voice_clone_prompt(ref_audio=str(path), ref_text=SAMPLE)
+        sounds, rate = model.generate_voice_clone(text=text, language="English", voice_clone_prompt=prompts[path])
         sound = sounds[0]
     else:
         sounds, rate = qwen("CustomVoice").generate_custom_voice(text=text, language="English", speaker=voice["speaker"], instruct=request.get("tone", ""))

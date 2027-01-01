@@ -80,4 +80,8 @@ Tests: `SMOKE=1 python3 -m unittest` in afterframe-solo (236 tests, including th
     - `faces.py` finds faces with the bundled YuNet and compares them with SFace, which is downloaded once to `ROOT/models`. Without it the pictures are still made and marked as not checked.
     - `longform_run.draw_scene` gives each person a reference picture of their own, mends faces that do not match, draws again up to three times and keeps the best.
     - Z-Image Turbo draws portraits and places. References keep their own shape instead of being cropped to the scene.
-    - Existing stories keep their look and are not marked as changed. Writing a drama from a topic and a voice per character are not part of this change.
+    - Existing stories keep their look and are not marked as changed.
+47. **Dramas from an idea.** A plot to read, change and approve, a script written from it scene by scene, a voice for every character, and videos up to 60 minutes.
+    - `longform_drama.py` plans and writes. `schedule` puts clues before their twist, and `knowledge` keeps later secrets out of earlier scenes.
+    - `longform.voice_of` picks the voice of a line. Recordings are grouped by voice model, so models are not loaded back and forth.
+    - Stories from earlier versions keep their recordings, pictures and voice. A story can have 900 scenes.

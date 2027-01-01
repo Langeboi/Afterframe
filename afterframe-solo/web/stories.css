@@ -65,6 +65,11 @@ audio{height:36px;max-width:100%}
 .faceMarks{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
 .faceMarks:empty{display:none}
 .faceMarks .pill{white-space:normal}
+#storyBody.tab-brief>.scene{grid-column:1/-1}
+.plotList{gap:20px}
+.plotList>.fields+.fields{border-top:1px solid var(--line);padding-top:18px}
+.speaker{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--quiet)}
+.speaker select{width:auto;padding:5px 26px 5px 9px;font-size:12px}
 .faceStrip{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:7px;margin-top:8px}
 .faceStrip button{display:grid;gap:3px;padding:0;border:0;background:none}
 .faceStrip img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}
