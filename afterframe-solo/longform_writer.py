@@ -20,6 +20,10 @@ STYLE = ("You write narration for documentary videos that tell true stories from
          "Be vivid and a little wry. Never use headings, bullet points, stage directions, emojis or phrases like 'in this video'.")
 
 
+DRAMA_STYLE = ("You work on realistic films about invented adults: romances, dramas, betrayals and family secrets. You write plain spoken English and describe only what a camera can see. "
+               "Never use names or looks of real people. Keep every scene suitable for a general audience: no nudity, no sexual content, no gore.")
+
+
 used = set()   # Models that may still be in memory.
 
 
@@ -76,9 +80,9 @@ def release(name):
         pass
 
 
-def ask(name, prompt, schema, tokens=1500, warmth=.6):
+def ask(name, prompt, schema, tokens=1500, warmth=.6, style=STYLE):
     used.add(name)
-    payload = without_thinking({"model": name, "format": schema, "stream": False, "prompt": prompt, "system": STYLE,
+    payload = without_thinking({"model": name, "format": schema, "stream": False, "prompt": prompt, "system": style,
                                 "options": {"temperature": warmth, "num_ctx": 8192, "num_predict": tokens, "num_thread": resources.PROFILE.get("threads", 2)}})
     if os.getenv("CPU_ONLY") == "1":
         payload["options"]["num_gpu"] = 0
@@ -250,6 +254,8 @@ def whole(story, limit=9000):
 def cast(state, sid, name, note):
     note("Choosing the characters")
     story = lf.load(state, sid)
+    if story["settings"]["kind"] == "drama":
+        return drama_cast(state, sid, name, story)
     answer = ask(name, f"This is the narration of an illustrated video:\n{whole(story)}\n\nPrepare the drawings.\n"
                        "world: two sentences about the place and period: buildings, streets, furniture, light, transport and tools that are right for the year.\n"
                        "people: the 2 to 5 characters who appear most often. When the story has few named people, add typical ones, such as a merchant or a clerk. For each, a short name as used in the text, "
@@ -266,7 +272,43 @@ def cast(state, sid, name, note):
                 label, looks = tidy(m["name"], 40), tidy(m["looks"], 600)
                 label = re.sub(r"^(the|a|an) ", "", label, flags=re.I)
                 if label and looks and label.casefold() not in [c["name"].casefold() for c in story["cast"]]:
-                    story["cast"].append(dict(id=lf.next_id(story, "c"), kind=kind, name=label, looks=looks, picture=None))
+                    story["cast"].append(lf.member(story, kind, label, looks))
+
+
+def drama_cast(state, sid, name, story):
+    answer = ask(name, f"This is the script of a realistic film with invented people:\n{whole(story)}\n\nPrepare the casting and the locations.\n"
+                       "world: two sentences about the town, the season and the time in which it happens.\n"
+                       "people: the 2 to 6 people who are seen, all of them adults. For each, the name used in the script, face and clothes.\n"
+                       "face: a man or a woman and the age, then hair colour, length and style, eye colour, skin, the shape of the face and the nose, and one or two small marks such as freckles or a scar. "
+                       "Give everyone a clearly different age, hair colour and face shape, also within a family.\n"
+                       "clothes: one outfit with colours and materials that the person wears in the whole film. No two people share a main colour.\n"
+                       "places: the 1 to 4 locations that return. For each, a short name and looks: size, walls, furniture, windows, lamps, and what is left and right.\n"
+                       "objects: 0 to 2 objects that matter in the plot and return, such as a letter or a ring, with a short name and looks.",
+                 text_schema(world="text", people=rows(name="text", face="text", clothes="text"), places=rows(name="text", looks="text"), objects=rows(name="text", looks="text")), 2400, .5, DRAMA_STYLE)
+    with lf.editing(state, sid) as story:
+        if not story["settings"]["world"]:
+            story["settings"]["world"] = tidy(answer["world"], 900)
+        found = [("person", m["name"], m["clothes"], m["face"]) for m in answer["people"][:6]]
+        found += [("place", m["name"], m["looks"], "") for m in answer["places"][:4]]+[("thing", m["name"], m["looks"], "") for m in answer["objects"][:2]]
+        for kind, label, looks, face in found:
+            label, looks = re.sub(r"^(a|an) ", "", tidy(label, 40), flags=re.I), tidy(looks, 600)
+            if label and looks and (face or kind != "person") and label.casefold() not in [c["name"].casefold() for c in story["cast"]]:
+                story["cast"].append(lf.member(story, kind, label, looks, tidy(face, 600)))
+
+
+DIRECTING = ("You direct a realistic film that is told in still photographs.",
+             "- One frozen moment that shows the line. Start with the size of the shot: wide, medium, two-shot, close-up or extreme close-up. Then say who is where, what the hands do, where the eyes look, and the expression.\n"
+             "- Prefer close-ups and medium shots with one person. At most 2 faces in a picture. When someone speaks to another person, show one of them, or an over-the-shoulder view.\n"
+             "- Every third or fourth picture shows no face: a place, hands, an object that matters, or someone from behind. Say 'seen from behind' when the face is hidden.\n"
+             "- Use the exact names from the list, also for the place. Change the size and the angle from picture to picture, but keep the place and the light while a scene goes on.\n"
+             "- No text, letters, numbers, screens with words, mirrors, split pictures or symbols. Do not describe clothes, hair, faces or the style of the photograph.\n",
+             "who: the names from the list that are visible, including the place.\nlabel: empty.")
+DRAWING = ("You direct an illustrated documentary.",
+           "- One frozen moment that shows the line. Say where it is, who stands or sits where, what they do with their hands, and their expression.\n"
+           "- At most 3 characters, called by their exact names from the list. A hand holds at most one thing, and it is a simple grip.\n"
+           "- Name real objects that everyone can recognise. Fill the background with details from the period.\n- Change the place, the distance and the angle from picture to picture.\n"
+           "- No text, letters, numbers, charts, split pictures or symbols. Do not describe clothes, hair or drawing style.\n",
+           "who: the names from the list that are visible.\nlabel: usually empty. Only when the line introduces a new place or year, 1 to 4 words such as 'HAARLEM, 1637'.")
 
 
 def shots(state, sid, name, note, check, scenes=None):
@@ -280,16 +322,14 @@ def shots(state, sid, name, note, check, scenes=None):
             continue
         first = story["scenes"].index(batch[0])
         names = {c["name"].casefold(): c["id"] for c in story["cast"]}
-        listed = "\n".join(f"- {c['name']} ({'character' if c['kind'] == 'person' else 'object'})" for c in story["cast"]) or "(none)"
+        listed = "\n".join(f"- {c['name']} ({dict(person='character', place='place', thing='object')[c['kind']]})" for c in story["cast"]) or "(none)"
         earlier = "\n".join("- "+s["shot"][:160] for s in story["scenes"][max(0, first-3):first] if s["shot"])
-        answer = ask(name, f"You direct an illustrated documentary. World: {story['settings']['world']}\n\nCharacters and objects:\n{listed}\n\n"+(f"The previous pictures:\n{earlier}\n\n" if earlier else "")+
+        drama = story["settings"]["kind"] == "drama"
+        role, rules, fields = DIRECTING if drama else DRAWING
+        answer = ask(name, f"{role} World: {story['settings']['world']}\n\nCharacters and objects:\n{listed}\n\n"+(f"The previous pictures:\n{earlier}\n\n" if earlier else "")+
                            "Describe one picture for each numbered line:\n"+"\n".join(f"{n}. {s['line']}" for n, s in enumerate(batch, 1))+
-                           "\n\nRules for shot, in 45 to 80 words:\n- One frozen moment that shows the line. Say where it is, who stands or sits where, what they do with their hands, and their expression.\n"
-                           "- At most 3 characters, called by their exact names from the list. A hand holds at most one thing, and it is a simple grip.\n"
-                           "- Name real objects that everyone can recognise. Fill the background with details from the period.\n- Change the place, the distance and the angle from picture to picture.\n"
-                           "- No text, letters, numbers, charts, split pictures or symbols. Do not describe clothes, hair or drawing style.\n"
-                           "who: the names from the list that are visible.\nlabel: usually empty. Only when the line introduces a new place or year, 1 to 4 words such as 'HAARLEM, 1637'.",
-                     text_schema(pictures=rows(number="number", shot="text", who="list", label="text")), 2600)
+                           f"\n\nRules for shot, in 45 to 80 words:\n{rules}{fields}",
+                     text_schema(pictures=rows(number="number", shot="text", who="list", label="text")), 2600, .6, DRAMA_STYLE if drama else STYLE)
         with lf.editing(state, sid) as story:
             for got in answer["pictures"]:
                 item = next((s for s in story["scenes"] if 1 <= got["number"] <= len(batch) and s["id"] == batch[got["number"]-1]["id"]), None)
@@ -336,7 +376,8 @@ def publish(state, sid, name, note):
     note("Writing the title and description")
     story = lf.load(state, sid)
     answer = ask(name, f"Narration of a video:\n{whole(story, 6000)}\n\nWrite a YouTube title of at most 80 characters that is specific, true and makes people curious, without capitals for emphasis. "
-                       "Then a description of 60 to 110 words that says what the story is about without giving away the ending.", text_schema(title="text", description="text"), 500)
+                       "Then a description of 60 to 110 words that says what the story is about without giving away the ending.", text_schema(title="text", description="text"), 500, .6,
+                 DRAMA_STYLE if story["settings"]["kind"] == "drama" else STYLE)
     with lf.editing(state, sid) as story:
         story["publish"] = dict(title=tidy(answer["title"], 100), description=tidy(answer["description"], 1500))
 
@@ -349,7 +390,7 @@ def rewrite(state, sid, scene, instruction, note):
     n = story["scenes"].index(item)
     around = "\n".join(("> " if s is item else "  ")+s["line"] for s in story["scenes"][max(0, n-3):n+4])
     answer = ask(name, f"Part of a narration. The line to change starts with >.\n{around}\n\nFacts:\n{story['facts'][:3000] or '(none)'}\n\nRewrite only that line. Instruction: {instruction}\n"
-                       "Keep it 8 to 25 words, unless the instruction says otherwise. It must fit between its neighbours.", text_schema(line="text"), 300)
+                       "Keep it 8 to 25 words, unless the instruction says otherwise. It must fit between its neighbours.", text_schema(line="text"), 300, .6, DRAMA_STYLE if story["settings"]["kind"] == "drama" else STYLE)
     line = tidy(answer["line"], 600)
     if not line:
         raise ValueError("The language model returned an empty line.")
