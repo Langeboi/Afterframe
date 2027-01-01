@@ -105,3 +105,9 @@ audio{height:36px;max-width:100%}
  .samples>div{grid-template-columns:minmax(0,1fr) 74px}
  .samples audio{grid-row:2;grid-column:1/-1;width:100%}
 }
+
+.told{display:grid;gap:12px;margin:0;padding:0;list-style:none}
+.told .line{margin-top:5px;flex-wrap:wrap}
+.tapPicture{position:relative;cursor:crosshair}
+.tapPicture i{position:absolute;width:54px;height:54px;margin:-27px;border:3px solid #fff;border-radius:50%;box-shadow:0 0 0 2px #000a}
+.told button{padding:6px 11px;font-size:12px}

@@ -171,7 +171,8 @@ def compose(name, story, plan, n, card, lines, left, telling, speakers):
                         "".join(f"Show this in passing, without pointing at it: {c}\n" for c in card["clues"])+"".join(f"In this scene it comes out: {x}\n" for x in card["reveals"])+
                         (f"Ending of the film: {plan['ending']}\n" if n+2 >= len(plan["cards"]) else "")+place+"\n"+voice+TELLING[telling]+
                         ("\n\nThe script so far ends with:\n"+"\n".join(f"{names.get(by, 'Narrator')}: {x}" for by, x in recent[-9:])+"\nContinue from there. Repeat nothing." if recent else "")+
-                        f"\n\nWrite about {left} words as {max(3, round(left/14))} lines. Each line has 5 to 22 words and one speaker, and gets its own picture, so there is something to see in it. "
+                        f"\n\nWrite about {left} words as {max(3, round(left/14))} lines. Each line has 5 to 22 words and one speaker. "
+                        +("The film lingers: "+writer.PACE+". " if story["settings"]["hold"] else "Every line gets its own picture, so there is something to see in it. ")+
                         "People talk past each other and do not explain their feelings. Use concrete things instead of big words. No stage directions, no names in front of a line.",
                         text_schema(lines=rows(speaker="text", line="text")), int(left*3.5)+600, .75, writer.DRAMA_STYLE)
     known = {re.sub(r"\W", "", x).casefold() for x in [s["line"] for s in story["scenes"]]+[x for _, x in lines]}

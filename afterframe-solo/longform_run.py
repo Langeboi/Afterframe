@@ -30,6 +30,8 @@ PIECE_LIMIT = {"draw": 45*60, "speak": 30*60}
 POSITIONS = ("First", "Second", "Third", "Fourth", "Fifth", "Sixth")
 FACE_TRIES = 3               # New drawings of a scene before the best one is kept for review.
 PORTRAIT = (960, 1216)
+CAREFUL = 90                 # Faces at least this tall, in pixels, are finished with their marks. Smaller ones cannot show them.
+SPOT = .42                   # The part of a picture, by its height, that is redrawn when one spot is repaired.
 NUMBERS = ("no", "One", "Two", "Three", "Four", "Five", "Six")
 
 
@@ -94,7 +96,7 @@ class Studio:
         """Run one drawing or recording. Returns (bytes, details)."""
         job = json.loads(self.patient(check, "POST", "/"+kind, body))["id"]
         started = None
-        limit = PIECE_LIMIT[kind]*(6 if str(body.get("model", "")).endswith("-full") else 1)
+        limit = PIECE_LIMIT[kind]*(6 if str(body.get("model", "")).endswith(("-full", "-fine")) else 1)
         try:
             while True:
                 check()
@@ -128,6 +130,16 @@ class Unavailable(RuntimeError):
 
 
 studio = Studio()
+
+
+def first_scenes(story):
+    """Enough for a test: six lines, and more when they share fewer than three pictures."""
+    chosen = []
+    for n, group in enumerate(lf.groups(story)):
+        if n >= 3 and len(chosen) >= TEST_SCENES:
+            break
+        chosen += [s["id"] for s in group]
+    return chosen if any(s["hold"] for s in story["scenes"]) else chosen[:TEST_SCENES]
 
 
 def upper(text):
@@ -168,9 +180,14 @@ def scene_prompt(story, item, sheet, thing):
     return " ".join(parts)
 
 
+def marked(member):
+    """Small marks get a sentence of their own. In the middle of a long description they are lost."""
+    return f"Always clearly visible on {member['name']}: {member['marks'].rstrip('. ')}. " if member["marks"] else ""
+
+
 def portrait_prompt(story, member):
     return (f"Casting portrait of one person, from the chest up, facing the camera with a neutral, relaxed face and both eyes open. {member['name']} is {member['face'].rstrip('. ')}, "
-            f"an invented person, wearing {member['looks'].rstrip('. ')}. Hair away from the face, even soft daylight, plain light grey background, the whole head in the picture. {story['settings']['look']}")
+            f"an invented person, wearing {member['looks'].rstrip('. ')}. {marked(member)}Hair away from the face, even soft daylight, plain light grey background, the whole head in the picture. {story['settings']['look']}")
 
 
 def place_prompt(story, member):
@@ -187,13 +204,21 @@ def drama_prompt(story, item, models):
         at = number.get(c["id"])
         if c["kind"] == "person":
             parts.append(f"{c['name']} is {f'the person in Picture {at}, ' if at else ''}{c['face'].rstrip('. ')}, wearing {c['looks'].rstrip('. ')}."
-                         +(f" Keep the face of {c['name']} exactly as in Picture {at}: the same features, age, skin and hairline." if at else ""))
+                         +(f" Keep the face of {c['name']} exactly as in Picture {at}: the same features, age, skin and hairline." if at else "")
+                         +(" "+marked(c).strip() if c["marks"] else ""))
         elif c["kind"] == "place":
             parts.append(f"{upper(c['name'])} is {c['looks'].rstrip('. ')}"+(f". It is the same place as in Picture {at}, seen from the angle that this shot needs." if at else "."))
         else:
             parts.append(f"The {c['name']} is {c['looks'].rstrip('. ')}"+(f", exactly like the object in Picture {at}." if at else "."))
-    if any(c["kind"] == "person" for c in cast):
-        parts.append(f"Everyone is {settings['figure'].rstrip('. ')}.")
+    people = [c["name"] for c in cast if c["kind"] == "person"]
+    if len(people) > 1:
+        # A portrait looks into the camera. Without this the model copies that too, and nobody seems to notice anybody.
+        parts.append(f"{' and '.join(people)} are together in one moment and react to each other. Their heads, bodies and eyes are turned exactly as described at the start, and otherwise to each other. "
+                     "Copy only who they are from their pictures, not the direction of the head, the eyes or the pose.")
+    elif people:
+        parts.append("Copy only who the person is, not the direction of the head, the eyes or the pose.")
+    if people:
+        parts.append(f"Everyone is {settings['figure'].rstrip('. ')}. Hands are relaxed and natural, and anything held is the right way up with the fingers closed around it.")
     parts.append(settings["look"])
     if settings["world"]:
         parts.append("Setting: "+settings["world"])
@@ -202,7 +227,7 @@ def drama_prompt(story, item, models):
 
 def mend_prompt(member):
     return (f"Edit Picture 1. Make the person in the middle of Picture 1 clearly the same person as in Picture 2: {member['face'].rstrip('. ')}. Take the facial features, age, skin and hairline from Picture 2. "
-            "Keep the direction of the head, the eyes, the expression, the light, the colours, the focus and everything else exactly as in Picture 1. Natural skin.")
+            f"{marked(member)}Keep the direction of the head, the eyes, the expression, the light, the colours, the focus and everything else exactly as in Picture 1. Natural skin.")
 
 
 def shrink(source, width):
@@ -414,6 +439,13 @@ class Run:
                 mended = self.mend(story, item, record, model, limit)
                 if mended:
                     steps.append(mended)
+            elif record["faces"]:
+                # The faces are right. Draw those with a scar or the like once more, large, so the mark does not vanish.
+                done = self.mend(story, item, record, model, limit, marks=True)
+                if done and rank(done)[0] and rank(done)[2] >= rank(record)[2]-.05:
+                    best, spare = [record, done], spare+(best or [])
+                    break
+                spare += [done] if done else []
             result = steps if len(steps) == 1 or rank(steps[1]) > rank(steps[0]) else steps[:1]
             spare += [x for x in steps if x not in result]
             if best is None or rank(result[-1]) > rank(best[-1]):
@@ -433,15 +465,17 @@ class Run:
             record["extra"] = True
         return best
 
-    def mend(self, story, item, record, model, limit):
+    def mend(self, story, item, record, model, limit, marks=False):
         """Redraw only the heads that do not match, one at a time and each from the original picture, because edits of edits drift."""
         file, done = record["file"], []
         for face in record["faces"]:
-            if face["score"] is None or lf.passed(face, limit):
+            if face["score"] is None:
+                continue
+            member = lf.find(story["cast"], face["id"], "Character")
+            if not (member["marks"] and face["box"][3] >= CAREFUL) if marks else lf.passed(face, limit):
                 continue
             self.check()
-            self.note("Mending a face")
-            member = lf.find(story["cast"], face["id"], "Character")
+            self.note("Finishing a face" if marks else "Mending a face")
             source = base64.b64encode(faces.cut(self.folder/record["file"], face["box"])).decode()
             data, _ = studio.make("draw", dict(model=model, prompt=mend_prompt(member), width=faces.PATCH, height=faces.PATCH, seed=random.randrange(2**40),
                                                images=[source, shrink(self.folder/lf.portrait(member)["file"], 1216)]), self.note, self.check)
@@ -465,7 +499,7 @@ class Run:
 
     def recheck(self, scenes=None):
         """Score the chosen pictures again, for example after another portrait was picked."""
-        todo = [s["id"] for s in self.story()["scenes"] if s["takes"] and (not scenes or s["id"] in scenes)]
+        todo = [s["id"] for s in lf.leads(self.story(), scenes) if s["takes"]]
         faces.reader()
 
         def work(sid, attempt):
@@ -555,15 +589,15 @@ class Run:
         """want: scene to number of versions, for pictures asked for by hand."""
         story = self.story()
         if want:
-            todo = [(s["id"], n) for s in story["scenes"] for n in range(lf.drawn(s), want.get(s["id"], 0))]
+            todo = [(s["id"], n) for s in lf.leads(story) for n in range(lf.drawn(s), want.get(s["id"], 0))]
         else:
-            todo = [(s["id"], n) for s in story["scenes"] if (not scenes or s["id"] in scenes) and lf.needs_picture(story, s) for n in range(story["settings"]["takes"])]
+            todo = [(s["id"], n) for s in lf.leads(story, scenes) if lf.needs_picture(story, s) for n in range(story["settings"]["takes"])]
 
         def work(piece, attempt):
             story = self.story()
             item = next((s for s in story["scenes"] if s["id"] == piece[0]), None)
-            if item is None:
-                return
+            if item is None or item["hold"]:
+                return   # Removed, or it shares another picture by now.
             if not item["shot"]:
                 raise lf.Invalid(f"Scene {story['scenes'].index(item)+1} has no picture description yet.")
             made = lf.picture_digest(story, item)
@@ -600,12 +634,30 @@ class Run:
             # The version on screen when it was asked for, not one that this task has just made.
             source = item["takes"][min(self.task["from"], len(item["takes"])-1)]
             prompt = f"Edit Picture 1. {upper(note)}. Keep everything else in Picture 1 exactly the same: the characters, their clothes, the place, the light and the {'faces' if story['settings']['kind'] == 'drama' else 'drawing style'}."
-            record = self.draw(self.task.get("model") or story["settings"]["picture"], prompt, [shrink(self.folder/source["file"], 1664)], "picture-"+sid)
+            model = self.task.get("model") or story["settings"]["picture"]
+            record = self.repair(story, sid, source, model, note) if self.task.get("spot") else self.draw(model, prompt, [shrink(self.folder/source["file"], 1664)], "picture-"+sid)
             if story["settings"]["kind"] == "drama":
                 record["faces"] = self.compare(story, item, record["file"])
                 self.snapshots(record)
             self.keep(sid, [dict(record, change=note)], source["digest"])
         self.pieces("Changing the picture", list(range(have, self.task["want"][sid])), work)
+
+    def repair(self, story, sid, source, model, note):
+        """Redraw one spot, enlarged, and set it back. A hand gets as many pixels as a whole picture otherwise, and the rest stays as it is."""
+        with Image.open(self.folder/source["file"]) as im:
+            width, height = im.size
+        size, (x, y) = height*SPOT/2.4, self.task["spot"]
+        box = [x*width-size/2, y*height-size*.45, size, size]
+        prompt = (f"Edit Picture 1, a detail of a larger picture. {upper(note)}. Keep everything else in Picture 1 exactly the same: the position, the size, the light, the colours, the focus and the edges of the picture. "
+                  "Hands have five natural fingers.")
+        before = time.monotonic()
+        data, _ = studio.make("draw", dict(model=model, prompt=prompt, width=faces.PATCH, height=faces.PATCH, seed=random.randrange(2**40),
+                                           images=[base64.b64encode(faces.cut(self.folder/source["file"], box)).decode()]), self.note, self.check)
+        name = f"picture-{sid}-{secrets.token_hex(4)}.jpg"
+        faces.paste(self.folder/source["file"], box, data, self.folder/name)
+        with Image.open(self.folder/name) as im:
+            ImageOps.contain(im, (640, 360)).save(self.folder/name.replace(".jpg", "-small.jpg"), quality=84)
+        return dict(file=name, seed=source["seed"], model=model, seconds=round(time.monotonic()-before, 1), made=time.time())
 
     def join(self, kind, scenes=None):
         # Pieces that failed are listed instead of leaving silent holes in the video.
@@ -618,11 +670,11 @@ class Run:
         story = self.story()
         if not story["scenes"] or story["draft"]:
             self.script()
-        elif any(not s["shot"] for s in story["scenes"] if not scenes or s["id"] in scenes):
+        elif any(not s["shot"] for s in lf.leads(story, scenes)):
             self.describe()
         story = self.story()
         if kind == "test" and not scenes:
-            scenes = [s["id"] for s in story["scenes"][:TEST_SCENES]]
+            scenes = first_scenes(story)
         writer.release(writer.model(story))
         # Speech first: it is quick, and every scene knows its length from then on.
         self.voice(scenes)
@@ -644,6 +696,8 @@ class Run:
             writer.rewrite(self.state, self.sid, scenes[0], task["note"], self.note)
         elif kind == "shots":
             self.describe(scenes)
+        elif kind == "share":
+            writer.share(self.state, self.sid, self.note, self.between)
         elif kind == "facts":
             writer.recheck(self.state, self.sid, self.note, self.between)
         elif kind == "cast":

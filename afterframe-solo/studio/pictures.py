@@ -134,7 +134,7 @@ def ming(prompt, seed, references, width, height, full):
     return finish(g)
 
 
-def qwen(prompt, seed, references, width, height, full):
+def qwen(prompt, seed, references, width, height, full, steps=40):
     g = {
         "unet": node("UNETLoader", unet_name=QWEN, weight_dtype="default"),
         "shift": node("ModelSamplingAuraFlow", model=["unet", 0], shift=3.1),
@@ -149,7 +149,7 @@ def qwen(prompt, seed, references, width, height, full):
     g["text"] = node("TextEncodeQwenImageEditPlus", clip=["clip", 0], vae=["vae", 0], prompt=prompt, **images)
     g["empty"] = node("TextEncodeQwenImageEditPlus", clip=["clip", 0], vae=["vae", 0], prompt="", **images)
     g["sample"] = node("KSampler", model=["model" if full else "quick", 0], positive=["text", 0], negative=["empty", 0],
-                       latent_image=["latent", 0], seed=seed, steps=40 if full else 4, cfg=4.0 if full else 1.0,
+                       latent_image=["latent", 0], seed=seed, steps=steps if full else 4, cfg=4.0 if full else 1.0,
                        sampler_name="euler", scheduler="simple", denoise=1.0)
     return finish(g)
 
@@ -230,7 +230,7 @@ class Painter:
         self.proc = None
 
     def draw(self, job, spec):
-        family, full = spec["model"].partition("-")[0], spec["model"].endswith("-full")
+        family, full = spec["model"].partition("-")[0], spec["model"].endswith(("-full", "-fine"))
         for repo, name, folder in FILES[family]:
             link = BASE/"models"/folder/Path(name).name
             source = downloads.fetch(job, repo, name)
@@ -244,7 +244,7 @@ class Painter:
                 data = padded(data, spec["width"], spec["height"])
             (BASE/"input"/f"{job.id}-{n}.png").write_bytes(data)
             references.append((f"{job.id}-{n}.png", measure(data)))
-        graph = GRAPHS[family](spec["prompt"], spec["seed"], references, spec["width"], spec["height"], full)
+        graph = GRAPHS[family](spec["prompt"], spec["seed"], references, spec["width"], spec["height"], full, *([20] if spec["model"].endswith("-fine") else []))
         job.say("Drawing")
         ticket = call("/prompt", {"prompt": graph})["prompt_id"]
         try:

@@ -17,10 +17,13 @@ function setting(name,label,options){
  const value=story.settings[name],attrs='data-setting="'+name+'" ';
  if(options)return '<label class="field">'+label+'<select '+attrs+'>'+Object.entries(options).map(([k,v])=>'<option value="'+esc(k)+'"'+(k===value?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>';
  const range=storyOptions.ranges[name];
- if(range)return '<label class="field">'+label+'<input type="number" '+attrs+'min="'+range[0]+'" max="'+range[1]+'" step="'+(['minutes','takes'].includes(name)?1:.05)+'" value="'+value+'"></label>';
+ if(range)return '<label class="field">'+label+'<input type="number" '+attrs+'min="'+range[0]+'" max="'+range[1]+'" step="'+(['minutes','takes','hold'].includes(name)?1:.05)+'" value="'+value+'"></label>';
  return '<label class="field">'+label+'<textarea '+attrs+'rows="'+areaRows(value,60)+'">'+esc(value)+'</textarea></label>';
 }
 const scenePictures=()=>Object.fromEntries(storyOptions.scenePictures.map(k=>[k,storyOptions.pictures[k].name]));
+const heads=()=>story.scenes.filter(s=>!s.hold);
+// The lines that are told over the picture of this scene.
+function sharing(s){const i=story.scenes.indexOf(s);let end=i+1;while(story.scenes[end]?.hold)end++;return story.scenes.slice(i,end)}
 const isDrama=()=>story.settings.kind==='drama';
 const names=group=>Object.fromEntries(Object.entries(group).map(([k,v])=>[k,v.name||v]));
 
@@ -93,13 +96,13 @@ function openStories(query){
 // List
 function storyCard(s){
  const c=s.counts;
- const line=!c.scenes?'No script yet':plural(c.scenes,'scene')+' · '+lengthLabel(c.seconds)+' · '+c.picture+' of '+c.scenes+' pictures';
+ const line=!c.scenes?'No script yet':plural(c.scenes,'scene')+' · '+lengthLabel(c.seconds)+' · '+c.picture+' of '+c.pictures+' pictures';
  return '<a class="clip" href="#stories?id='+s.id+'"><div class="cover">'+(s.cover?'<img loading="lazy" src="/story/'+s.id+'/'+s.cover.replace('.jpg','-small.jpg')+'" alt="">':'<div class="storyBlank">'+icon('stories',34)+'</div>')+
   '</div><div class="caption"><b>'+esc(s.title)+'</b><small>'+line+'</small>'+(s.problem?pill('Needs a look','bad'):s.videos.includes('full')?pill('Video ready','good'):'')+'</div></a>';
 }
 function storyList(){
  const work=storyNow();
- return '<div class="between storyIntro"><p>Narrated videos with a picture for every line: illustrated true stories, or realistic dramas with the same faces throughout. Check every piece, then make the video.</p>'+act('new',icon('plus',16)+'New story','','primary')+'</div>'+
+ return '<div class="between storyIntro"><p>Narrated videos told in pictures: illustrated true stories, or realistic dramas with the same faces throughout. Check every piece, then make the video.</p>'+act('new',icon('plus',16)+'New story','','primary')+'</div>'+
    (work?'<section class="panel storyWork">'+work+'</section>':'')+
    (stories?.length?'<div class="cards">'+stories.map(storyCard).join('')+'</div>':empty('stories','No stories yet','Start with a topic, such as the tulip crash of 1637, or paste a finished script.'));
 }
@@ -107,7 +110,7 @@ function newStory(){
  dialog('New story','<form id="newStory" class="fields plain">'+field('kind','Kind of story','illustrated',storyOptions.kinds)+
    '<div id="dramaNote" hidden><p>Describe an idea and Afterframe plans the plot for you to approve. Or open the ready example.</p><button type="button" id="tableNine">Create the example “Table Nine”</button></div>'+field('topic','What is the story about?','','textarea','maxlength="600" placeholder="The tulip crash in Holland, 1637. How a flower came to cost more than a house"')+
    pair(field('minutes','Length in minutes',12,'number','min="1" max="'+storyOptions.ranges.minutes[1]+'"'),field('from','Voice, models and look from',stories[0]?.id||'',{'':'Standard settings',...Object.fromEntries(stories.map(s=>[s.id,s.title]))}))+
-   '<details><summary>Paste your own script instead</summary>'+field('script','Script','','textarea','placeholder="# First chapter&#10;Your narration…"')+'<small>Every sentence or two becomes a scene with its own picture. Start a line with # to name a chapter. In a drama, start a line with “Clara:” when Clara says it.</small></details>'+
+   '<details><summary>Paste your own script instead</summary>'+field('script','Script','','textarea','placeholder="# First chapter&#10;Your narration…"')+'<small>Every sentence or two becomes a scene. In a drama, a few scenes in a row share one picture. Start a line with # to name a chapter. In a drama, start a line with “Clara:” when Clara says it.</small></details>'+
    '<output></output><div class="line"><button class="primary">Create story</button></div></form>');
  $('newStory').kind.onchange=ev=>{
     const drama=ev.target.value==='drama',f=$('newStory');
@@ -147,7 +150,7 @@ function stepCount(tab){
  if(tab==='script')return n?plural(n,'line'):'';
  if(tab==='look')return story.sheetState==='ready'?'Ready':story.sheetState==='changed'?'Changed':story.cast.length?'Not drawn':'';
  if(tab==='voice')return n?c.voice+'/'+n:'';
- if(tab==='pictures')return n?c.picture+'/'+n:'';
+ if(tab==='pictures')return n?c.picture+'/'+c.pictures:'';
  if(tab==='video')return story.videos.full?(story.videos.full.changed?'Changed':'Ready'):story.videos.test?'Test ready':'';
  return '';
 }
@@ -169,8 +172,8 @@ function storyHead(){
 function inView(view){
  const part=REVIEW[storyTab];
  if(view==='faces'&&(part!=='picture'||!isDrama()))view='all';
- return story.scenes.filter(s=>view==='all'||(view==='faces'?['check','hidden','unchecked'].includes(s.faceState):view==='review'?!s.ok[part]&&(part==='line'||(part==='voice'?s.audio:s.takes.length)):
-   part==='line'?s.doubt||!s.shot:s[part+'State']!=='ready'));
+ return (part==='picture'?heads():story.scenes).filter(s=>view==='all'||(view==='faces'?['check','hidden','unchecked'].includes(s.faceState):view==='review'?!s.ok[part]&&(part==='line'||(part==='voice'?s.audio:s.takes.length)):
+   part==='line'?s.doubt||!s.hold&&!s.shot:s[part+'State']!=='ready'));
 }
 const good=(s,part)=>act('good',(s.ok[part]?icon('check',14):'')+'Looks good','data-part="'+part+'" aria-pressed="'+s.ok[part]+'"','goodMark');
 const stateMark=(s,what)=>s==='ready'?'':pill(s==='changed'?what+' is from before your edit':'No '+what.toLowerCase()+' yet',s==='changed'?'wait':'');
@@ -216,7 +219,7 @@ function briefTab(){
 }
 function scriptTab(){
  if(!story.scenes.length)return [['none',empty('stories','No script yet','Write one from the Brief tab.')]];
- const undescribed=story.scenes.filter(s=>!s.shot).length;
+ const undescribed=heads().filter(s=>!s.shot).length;
  const rows=[['tools','<div class="between storyTools"><small>'+plural(story.scenes.length,'line')+' · '+lengthLabel(story.counts.seconds)+' in total · '+story.counts.ok.line+' marked as good. Edits are saved when you leave a field.</small><div class="line">'+
    (undescribed?act('describe','Describe '+plural(undescribed,'picture')):'')+(isDrama()?story.plot?act('facts','Check against the plot again'):'':story.facts?act('facts','Check facts again'):'')+(story.before?act('restore','Bring back the earlier script'):'')+'</div></div>']];
  for(const s of inView(storyView)){
@@ -233,7 +236,7 @@ function scriptTab(){
 const memberName=id=>story.cast.find(c=>c.id===id)?.name||'';
 // Every face of one character in story order, so a slow change shows.
 function faceStrip(c){
- const seen=story.scenes.flatMap((s,i)=>(s.takes[s.pick]?.faces||[]).filter(f=>f.id===c.id&&f.file).map(f=>({...f,scene:i+1})));
+ const seen=story.scenes.flatMap((s,i)=>((s.hold?null:s.takes[s.pick])?.faces||[]).filter(f=>f.id===c.id&&f.file).map(f=>({...f,scene:i+1})));
  return seen.length?'<div><b>In the story</b><div class="faceStrip">'+seen.map(f=>'<button data-do="face" data-scene="'+f.scene+'" title="Scene '+f.scene+'"><img loading="lazy" src="'+storyFile(f.file)+'" alt="'+esc(c.name)+' in scene '+f.scene+'"><small>'+f.scene+' · '+f.score.toFixed(2)+'</small></button>').join('')+'</div></div>':'';
 }
 function castCard(c){
@@ -242,7 +245,7 @@ function castCard(c){
  return '<section class="panel castCard"><div class="fields">'+(c.kind!=='person'||face?picture?'<button class="shot'+(face?' tall':'')+'" data-do="view" data-file="'+picture.file+'"><img src="'+storyFile(picture.file,true)+'" alt="'+esc(c.name)+'"></button>':'':'')+
   (face&&c.portraits.length>1?'<div class="takes">'+c.portraits.map((x,i)=>'<button data-do="portrait" data-n="'+i+'" aria-pressed="'+(i===c.portrait)+'" aria-label="Use portrait '+(i+1)+'"><img loading="lazy" src="'+storyFile(x.file,true)+'" alt=""></button>').join('')+'</div>':'')+
   '<label class="field">Name<input data-cast="name" maxlength="40" value="'+esc(c.name)+'"></label>'+
-  (face?'<label class="field">Age, hair and face. Stays the same in every picture<textarea data-cast="face" maxlength="600" rows="'+areaRows(c.face,40)+'">'+esc(c.face)+'</textarea></label>':'')+
+  (face?'<label class="field">Age, hair and face. Stays the same in every picture<textarea data-cast="face" maxlength="600" rows="'+areaRows(c.face,40)+'">'+esc(c.face)+'</textarea></label><label class="field">Lasting marks, drawn with extra care in every picture<input data-cast="marks" maxlength="200" placeholder="a pale scar that cuts through the left eyebrow" value="'+esc(c.marks)+'"></label>':'')+
   '<label class="field">'+(face?'Clothes':c.kind==='person'?'Hair and clothes':'What it is and how it looks')+'<textarea data-cast="looks" maxlength="600" rows="'+areaRows(c.looks,40)+'">'+esc(c.looks)+'</textarea></label>'+
   (face?'<label class="field">Voice<select data-cast="voice"><option value="own">Own voice, as described below</option>'+Object.entries(storyOptions.voices).map(([k,v])=>'<option value="'+k+'"'+(k===c.voice?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>'+
     (c.voice==='own'?'<label class="field">How the voice sounds<textarea data-cast="speech" maxlength="500" rows="'+areaRows(c.speech,40)+'" placeholder="A woman in her thirties with a warm, low voice and a light British accent">'+esc(c.speech)+'</textarea></label>':''):'')+
@@ -307,18 +310,24 @@ function voiceTab(){
    '<div class="line sceneActions">'+act('record',s.audio?'Record again':'Record','data-scene="1"')+good(s,'voice')+'</div></div></div>','scene']);
  return rows;
 }
+function cameraChoices(s,x){
+ const list=[['','the whole picture'],['left','the left'],['middle','the middle'],['right','the right'],...story.cast.filter(c=>c.kind==='person'&&(s.who.includes(c.id)||c.id===x.focus)).map(c=>[c.id,c.name]),['spot',x.focus.startsWith('at:')?'the spot you chose':'a spot you tap…']];
+ const now=x.focus.startsWith('at:')?'spot':x.focus;
+ return list.map(([k,v])=>'<option value="'+k+'"'+(k===now?' selected':'')+'>'+esc(v)+'</option>').join('');
+}
 function picturesTab(){
  if(!story.scenes.length)return [['none',empty('stories','No script yet','The pictures follow the script.')]];
- const c=story.counts,rows=[['tools','<section class="panel"><div class="fields">'+pair(setting('picture','Picture model',scenePictures()),setting('takes','Versions of each picture'))+
-   '<div class="line">'+act('drawAll',c.draw?'Draw '+plural(c.draw,'picture'):'All pictures are drawn',c.draw?'':'disabled','primary')+'</div>'+
+ const c=story.counts,rows=[['tools','<section class="panel"><div class="fields">'+pair(setting('picture','Picture model',scenePictures()),setting('takes','Versions of each picture'))+setting('hold','Seconds that each picture stays. 0 gives every line its own')+
+   '<div class="line">'+act('share','Share the lines out again')+act('drawAll',c.draw?'Draw '+plural(c.draw,'picture'):'All pictures are drawn',c.draw?'':'disabled','primary')+'</div>'+
    '<small>'+esc(storyOptions.pictures[story.settings.picture].about)+(c.kept?' '+plural(c.kept,'picture')+' marked as good will stay, although the description changed since.':'')+'</small></div></section>']];
  for(const s of inView(storyView)){
-    const take=s.takes[s.pick];
+    const take=s.takes[s.pick],lines=sharing(s);
     rows.push([s.id,'<div class="sceneRow">'+number(s)+'<div class="sceneMain pictureRow"><div>'+(take?'<button class="shot" data-do="look"><img loading="lazy" src="'+storyFile(take.file,true)+'" alt="Picture of scene '+(story.scenes.indexOf(s)+1)+'">'+(s.takes.length>1?'<span class="duration">'+(s.pick+1)+' of '+s.takes.length+'</span>':'')+'</button>':'<div class="shot none">'+icon('stories',28)+'</div>')+'<div class="faceMarks">'+stateMark(s.pictureState,'Picture')+faceMark(s)+'</div></div>'+
-     '<div class="pictureText"><p class="spoken">'+esc(s.line)+'</p>'+area('shot','What the picture shows',s.shot,'maxlength="1500"',areaRows(s.shot,62))+
+     '<div class="pictureText"><ol class="told">'+lines.map((x,n)=>'<li><p class="spoken">'+(x.by&&story.settings.telling!=='narrator'?'<b>'+esc(memberName(x.by))+':</b> ':'')+esc(x.line)+'</p><div class="line"><label class="speaker">Camera on <select data-focus="'+x.id+'">'+cameraChoices(s,x)+'</select></label>'+
+       (n?act('ownPicture','Own picture from here','data-id="'+x.id+'"'):story.scenes[0]===s?'':act('joinPicture','Use the picture above','data-id="'+x.id+'"'))+'</div></li>').join('')+'</ol>'+area('shot','What the picture shows',s.shot,'maxlength="1500"',areaRows(s.shot,62))+
      (story.cast.length?'<div class="who">'+story.cast.map(m=>'<label class="check"><input type="checkbox" data-who="'+m.id+'"'+(s.who.includes(m.id)?' checked':'')+'>'+esc(m.name)+'</label>').join('')+'</div>':'')+
      '<label class="field">Text label on the picture<input data-field="label" maxlength="60" placeholder="Usually empty" value="'+esc(s.label)+'"></label>'+
-     '<div class="line sceneActions">'+act('redraw',take?'Draw again':'Draw')+(take?act('look','Change or compare…'):'')+good(s,'picture')+'</div></div></div></div>','scene']);
+     '<div class="line sceneActions">'+act('describeOne',s.shot?'Describe again':'Describe')+act('redraw',take?'Draw again':'Draw')+(take?act('look','Change or compare…'):'')+good(s,'picture')+'</div></div></div></div>','scene']);
  }
  return rows;
 }
@@ -331,9 +340,9 @@ function videoCard(kind,label){
    '<div class="line"><a class="button" href="'+storyFile(kind+'.mp4')+'?download=1">'+icon('download',15)+'Video</a><a class="button" href="'+storyFile(kind+'.srt')+'?download=1">'+icon('download',15)+'Subtitles</a></div></div></section>';
 }
 function videoTab(){
- const c=story.counts,ready=c.scenes&&story.scenes.every(s=>s.audio&&s.takes.length),p=story.publish;
+ const c=story.counts,ready=c.scenes&&story.scenes.every(s=>s.audio)&&heads().every(s=>s.takes.length),p=story.publish;
  return [['full',videoCard('full','Full video')],['test',videoCard('test','Latest test')],
-  ['make','<section class="panel">'+head('Make the video')+'<div class="fields">'+pair(setting('motion','Movement',{off:'Still pictures',slow:'Slow zoom'}),setting('music','Music',{off:'None',ambient:'Calm',tension:'Tense'}))+
+  ['make','<section class="panel">'+head('Make the video')+'<div class="fields">'+pair(setting('motion','Movement',{off:'Still pictures',slow:'Slow camera'}),setting('music','Music',{off:'None',ambient:'Calm',tension:'Tense'}))+
    setting('share','While a full run draws',{turns:'Make one TV or movie title every hour',first:'Finish the story first'})+
    '<div class="line">'+act('join','Join what is there',ready&&!story.tasks.length?'':'disabled')+'</div><small>Joining uses the recordings and pictures as they are, also those marked as changed. A full run brings everything up to date first.</small></div></section>'],
   ['publish','<section class="panel">'+head('Text for YouTube')+'<div class="fields">'+'<label class="field">Title<input data-field="publish-title" maxlength="100" value="'+esc(p.title)+'"></label>'+area('publish-description','Description',p.description,'maxlength="4800"',7)+
@@ -358,23 +367,25 @@ function drawStories(){
  patchRows($('storyBody'),{brief:briefTab,script:scriptTab,look:lookTab,voice:voiceTab,pictures:picturesTab,video:videoTab}[storyTab]());
 }
 
+// Six lines, or more when they share fewer than three pictures.
+function testEnd(){const at=heads().map(s=>story.scenes.indexOf(s)),n=story.scenes.length;return at.length===n?Math.min(6,n):at.find((x,i)=>i>=3&&x>=6)??n}
 function runDialog(kind){
  const n=story.scenes.length,c=story.counts;
  const known=n&&!story.draft;
  dialog(kind==='test'?'Test run':'Full run','<form id="runForm" class="fields plain">'+
-   (kind==='test'?'<p>Makes a short video from a few scenes. What it makes is kept and used in the full video.</p>'+(known?pair(field('first','From scene',1,'number','min="1" max="'+n+'"'),field('last','To scene',Math.min(6,n),'number','min="1" max="'+n+'"')):''):
+   (kind==='test'?'<p>Makes a short video from a few scenes. What it makes is kept and used in the full video.</p>'+(known?pair(field('first','From scene',1,'number','min="1" max="'+n+'"'),field('last','To scene',testEnd(),'number','min="1" max="'+n+'"')):''):
      '<p>Makes everything that is missing or changed, then the whole video. You can stop at any time and continue later. Pictures marked as good are left alone.</p>')+
    (known?'':'<p>The script is written first.</p>')+'<div id="estimate"></div><output></output><div class="line"><button class="primary">Start</button></div></form>');
  const f=$('runForm');
  const chosen=()=>kind==='test'&&known?story.scenes.slice(Math.max(0,Math.min(f.first.value,f.last.value)-1),Math.max(f.first.value,f.last.value)):story.scenes;
  const show=()=>{
     if(!known){$('estimate').innerHTML='';return}
-    const list=chosen(),draws=list.filter(s=>s.pictureState==='missing'||s.pictureState==='changed'&&!s.ok.picture).length*story.settings.takes;
+    const list=chosen(),ids=new Set(list.map(s=>s.id)),draws=heads().filter(s=>sharing(s).some(x=>ids.has(x.id))).filter(s=>s.pictureState==='missing'||s.pictureState==='changed'&&!s.ok.picture).length*story.settings.takes;
     const voices=list.filter(s=>s.voiceState!=='ready');
     const speech=voices.reduce((t,s)=>t+s.seconds,0)*(story.speed.voice||0),drawing=draws*(story.speed.picture||0);
     const sure=(!draws||story.speed.picture)&&(!voices.length||story.speed.voice);
     $('estimate').innerHTML='<ul><li>'+plural(voices.length,'recording')+'</li>'+(['missing','changed'].includes(story.sheetState)?(isDrama()?'<li>The missing or changed portraits, places and objects</li>':'<li>A new character line-up. The pictures with characters are drawn from it</li>'):'')+'<li>'+plural(draws,'picture')+'</li><li>A video of '+lengthLabel(list.reduce((t,s)=>t+s.seconds,0))+'</li></ul>'+
-      '<small>'+(sure?'Takes '+waitLabel(speech+drawing+list.length*2)+' at the speed measured on this server.'+(isDrama()?' Pictures whose faces do not match at first take two to six times as long.':''):'There is no time estimate until this model has been used once here. The first use also downloads it.')+(c.kept&&kind==='full'?' '+plural(c.kept,'changed picture')+' marked as good will stay.':'')+'</small>';
+      '<small>'+(sure?'Takes '+waitLabel(speech+drawing+list.length*2)+' at the speed measured on this server.'+(isDrama()?' Lasting marks and faces that do not match at first take extra drawings, up to six times as long.':''):'There is no time estimate until this model has been used once here. The first use also downloads it.')+(c.kept&&kind==='full'?' '+plural(c.kept,'changed picture')+' marked as good will stay.':'')+'</small>';
  };
  f.oninput=show;
  show();
@@ -406,18 +417,20 @@ function confirmStory(title,text,button,done){
 function pictureDialog(s){
  const take=s.takes[s.pick],i=story.scenes.indexOf(s);
  if(!take)return;
- dialog('Scene '+(i+1),'<div class="fields plain"><a href="'+storyFile(take.file)+'" target="_blank"><img class="full" src="'+storyFile(take.file)+'" alt=""></a>'+
+ dialog('Scene '+(i+1),'<div class="fields plain"><div class="tapPicture"><img class="full" src="'+storyFile(take.file)+'" alt=""></div><a class="link" href="'+storyFile(take.file)+'" target="_blank">Open in full size</a>'+
    '<small>'+esc(storyOptions.pictures[take.model]?.name||take.model)+' · '+secondsLabel(take.seconds)+(take.change?' · Changed: '+esc(take.change):'')+(take.mended?' · Face mended: '+esc(take.mended.map(memberName).join(', ')):take.extra?' · Before the face was mended':'')+(take.tries>1?' · Best of '+take.tries+' drawings':'')+'</small>'+
    (s.takes.length>1?'<div class="takes">'+s.takes.map((x,n)=>'<button data-pick-take="'+n+'" aria-pressed="'+(n===s.pick)+'" aria-label="Use version '+(n+1)+'"><img src="'+storyFile(x.file,true)+'" alt=""></button>').join('')+'</div>':'')+
-   '<form id="changeForm" class="fields plain">'+field('note','Change something in this picture','','textarea','maxlength="600" placeholder="Give the merchant a red hat. Remove the lamp on the table"')+
+   '<form id="changeForm" class="fields plain">'+field('note','Change something in this picture','','textarea','maxlength="600" placeholder="'+(isDrama()?'The hand holds the menu upright by its edge':'Give the merchant a red hat. Remove the lamp on the table')+'"')+'<small id="spotNote">To repair a hand, a handle or another small thing, tap it in the picture first. Then only that spot is drawn again, enlarged.</small>'+
    pair(field('model','With this model',story.settings.picture,scenePictures()),field('count','Versions',1,'number','min="1" max="4"'))+
    '<output></output><div class="line"><button class="primary">Change this picture</button><button type="button" id="drawNew">Draw a new one instead</button></div>'+
    '<small>Both keep the versions you have. Pick another model to compare them on the same scene.</small></form></div>');
  $('modal').classList.add('wide');
  const f=$('changeForm');
+ let spot=null;
+ tapPicture(at=>{spot=at;$('spotNote').textContent=at?'Only the marked spot changes. Tap the mark to remove it.':'The change can touch the whole picture.'});
  const go=async kind=>{
     try{
-       await sendStory('run',{kind,scenes:[s.id],count:Number(f.count.value),model:f.model.value,...(kind==='change'?{note:f.note.value}:{})});
+       await sendStory('run',{kind,scenes:[s.id],count:Number(f.count.value),model:f.model.value,...(kind==='change'?{note:f.note.value,...(spot?{spot}:{})}:{})});
        $('modal').close();drawStories();update();
     }catch(err){f.querySelector('output').textContent=err.message}
  };
@@ -426,6 +439,26 @@ function pictureDialog(s){
  for(const b of $('detail').querySelectorAll('[data-pick-take]'))b.onclick=async()=>{
     if(await tryStory('scene',{id:s.id,pick:Number(b.dataset.pickTake)}))pictureDialog(story.scenes.find(x=>x.id===s.id));
  };
+}
+// Lets someone point at a place in the picture of a dialog.
+function tapPicture(done){
+ const box=$('detail').querySelector('.tapPicture');
+ box.onclick=ev=>{
+    const old=box.querySelector('i'),area=box.getBoundingClientRect();
+    old?.remove();
+    if(ev.target===old)return done(null);
+    const at=[(ev.clientX-area.left)/area.width,(ev.clientY-area.top)/area.height].map(v=>Math.round(Math.min(1,Math.max(0,v))*1000)/1000);
+    const mark=document.createElement('i');
+    mark.style.left=at[0]*100+'%';mark.style.top=at[1]*100+'%';
+    box.append(mark);done(at);
+ };
+}
+function spotDialog(s,id){
+ const take=s.takes[s.pick],line=story.scenes.find(x=>x.id===id);
+ if(!take)return dialog('Draw the picture first','<p>Then you can tap the spot that the camera should move to.</p>');
+ dialog('Where should the camera go?','<div class="fields plain"><p>“'+esc(line.line)+'”</p><div class="tapPicture"><img class="full" src="'+storyFile(take.file)+'" alt=""></div><small>Tap the picture. It is saved at once.</small></div>');
+ $('modal').classList.add('wide');
+ tapPicture(async at=>{if(at&&await tryStory('scene',{id,focus:'at:'+at.join(',')}))$('modal').close()});
 }
 function listen(from){
  const list=story.scenes.filter(s=>s.audio),box=$('storyBody');
@@ -453,6 +486,7 @@ const storyActions={
  restart:()=>confirmStory('Start the script over?','The lines written so far are replaced.','Start over',async()=>{await sendStory('save',{draft:null});await sendStory('run',{kind:'script'})}),
  restore:()=>tryStory('save',{restore:true}),
  describe:()=>tryStory('run',{kind:'shots'}),
+ describeOne:(b,s)=>tryStory('run',{kind:'shots',scenes:[s.id]}),
  facts:()=>tryStory('run',{kind:'facts'}),
  undoubt:(b,s)=>tryStory('scene',{id:s.id,doubt:''}),
  rewrite:(b,s)=>askDialog('Rewrite this line','What should be different?','Rewrite',note=>sendStory('run',{kind:'rewrite',scenes:[s.id],note}),'<p>'+esc(s.line)+'</p>'),
@@ -488,6 +522,9 @@ const storyActions={
  listen:()=>listen(0),
  voices:()=>tryStory('run',{kind:'voices',scenes:[story.scenes[0].id]}),
  useVoice:b=>tryStory('save',{settings:{voice:b.dataset.voice}}),
+ share:()=>confirmStory('Share the lines out again?','Lines are spread over pictures that each stay about '+(story.settings.hold?story.settings.hold+' seconds':'one line')+'. Pictures whose lines change get a new description and are drawn again. The script and the recordings stay. You can go back with “Bring back the earlier script”.','Share out',()=>sendStory('run',{kind:'share'})),
+ ownPicture:b=>tryStory('scene',{id:b.dataset.id,hold:false}),
+ joinPicture:b=>tryStory('scene',{id:b.dataset.id,hold:true}),
  drawAll:()=>tryStory('run',{kind:'picture'}),
  redraw:(b,s)=>tryStory('run',{kind:'picture',scenes:[s.id]}),
  look:(b,s)=>pictureDialog(s),
@@ -511,7 +548,7 @@ document.addEventListener('click',async ev=>{
  for(let i=0;storyBusy&&i<50;i++)await new Promise(r=>setTimeout(r,60));
  const scene=story?.scenes.find(s=>s.id===row?.dataset.row);
  await storyActions[b.dataset.do](b,scene,row);
- if(['test','full','script','plot','record','drawAll','redraw','cast','object','recheck','stop'].includes(b.dataset.do))update();
+ if(['test','full','script','plot','record','drawAll','share','redraw','cast','object','recheck','stop'].includes(b.dataset.do))update();
 });
 document.addEventListener('input',ev=>{
  if(page==='stories'&&ev.target.closest('#storyBody')&&!ev.target.matches('[type=checkbox],select'))ev.target.dataset.unsaved='1';
@@ -521,7 +558,11 @@ document.addEventListener('change',async ev=>{
  if(!row)return;
  let op='save',data;
  const numeric=el.type==='number',value=numeric?(el.value===''?null:Number(el.value)):el.value;
- if(d.setting)data={settings:{[d.setting]:value}};
+ if(d.focus){
+    if(value==='spot'){const s=story.scenes.find(x=>x.id===row.dataset.row);el.blur();drawStories();spotDialog(s,d.focus);return}
+    op='scene';data={id:d.focus,focus:value};
+ }
+ else if(d.setting)data={settings:{[d.setting]:value}};
  else if(d.cast){op='cast-save';data={id:row.dataset.row};for(const x of row.querySelectorAll('[data-cast]'))data[x.dataset.cast]=x.value}
  else if(d.plot){
     const plot=structuredClone(story.plot),path=d.plot.split('.'),last=path.pop(),into=path.reduce((o,k)=>o[k],plot);

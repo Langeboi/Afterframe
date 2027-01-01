@@ -87,3 +87,6 @@ Tests: `SMOKE=1 python3 -m unittest` in afterframe-solo (236 tests, including th
     - Stories from earlier versions keep their recordings, pictures and voice. A story can have 900 scenes.
 48. **Choose which series uploads first.** **YouTube → Upload order** lists the titles with waiting Shorts and moves them up, down or to the top.
     - `POST /api/settings/upload-order` saves title ids in `upload-order.json`. `autopilot.candidates` sorts by it, and without it the order is unchanged.
+49. **Fewer pictures, each made with more care.** In dramas several lines share one picture of about 20 seconds, and the camera moves between its parts. People look at each other, lasting marks such as a scar are finished in every picture, and one tapped spot can be repaired.
+    - A scene with `hold` uses the picture of the scene before it. `longform.groups`, `leads` and `share` decide who shares. `focus` says where the camera goes, and `longform_video.moves` joins the views.
+    - Existing stories keep a picture for every line until **Share the lines out again** is used. **Table Nine** was rewritten with 8 pictures for 26 lines. Create a new copy to get it.
