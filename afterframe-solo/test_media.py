@@ -314,13 +314,14 @@ class Media(unittest.TestCase):
         def analyze(folder,*args):
             self.assertTrue((folder/"words.json").exists())
             write(folder/"plan.json",clips[:1])
-        with patch.object(c,"probe",return_value=data),patch.object(worker,"analyze",side_effect=analyze) as rank, \
+        # The restart starts while auto-upload is on, so its new selection publishes.
+        with patch.object(c.autopilot,"admission",return_value="running"),patch.object(c,"probe",return_value=data),patch.object(worker,"analyze",side_effect=analyze) as rank, \
              patch.object(c,"render",side_effect=encode),patch.object(c,"thumbnail"), \
              patch.object(c.caption_sync,"review",return_value=(clips[0]["words"],dict(status="checked"))):
             c.process(path,fresh,item)
         rank.assert_called_once()
         self.assertEqual(read(c.EXCHANGE/fresh/"plan.json"),clips[:1])
-        self.assertIsNone(read(c.OUT/fresh/"episode.json")["session"])
+        self.assertEqual(read(c.OUT/fresh/"episode.json")["session"],"running")
         self.assertTrue((c.OUT/new/"episode.json").exists())
         self.assertFalse(list(media.queue(c.INBOX,c.STATE,{},c.EXCHANGE)))
 

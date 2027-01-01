@@ -217,7 +217,32 @@ def admission(state,source,inbox=None):
 
 
 def redo_holds(history):
-    return {(r.get("parent",r["source"]),r.get("clip")) for r in history.values()}
+    """(job, clip) pairs replaced by a later redo. Clip None holds every Short of that job."""
+    holds=set()
+    versions={}
+    for key,r in history.items():
+        earlier=versions.setdefault(r["source"],[r["source"]])
+        if r.get("clip"):
+            holds.add((r.get("parent",r["source"]),r["clip"]))
+        else:
+            # A restart replaces the original and every redo requested before it.
+            holds.update((old,None) for old in earlier)
+        earlier.append(key)
+    return holds
+
+
+def redo_admission(state,source,inbox,redo):
+    """Redone work publishes like a new episode. A redone Short whose scene already went to YouTube stays manual."""
+    history=media.revisions(state)
+    ledger=state/"uploads"
+    step=redo
+    while step.get("clip"):
+        sent=f"{step['parent']}-{step['clip']}"
+        if (ledger/f"{sent}.sent").exists() or (ledger/f"{sent}.pending").exists():
+            return None
+        # The replaced Short can be a redo itself. Its job holds a single Short, so its own entry names the scene.
+        step=history.get(step["parent"],{})
+    return admission(state,source,inbox)
 
 
 def queue(state):

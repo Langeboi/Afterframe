@@ -25,12 +25,17 @@ function confirmRedo(button){
  const detail=scope==='short'?'Keep this scene and its original headline. Rebuild the picture, captions and audio using the current editing settings.':
    (scope==='series'?'Select new scenes across '+fmt(total)+' available episodes, starting with the earliest. Skipped episodes stay skipped.':
     'Select new scenes from the source and build a fresh set of Shorts.');
+ const sent=scope==='short'&&['Uploaded','Check Studio'].includes(job.clips.find(c=>c.index===clip)?.status);
+ const publishing=!state.settings.autopilot.enabled?'Auto-upload is off. Shorts made while it is off wait for you to upload or queue them.':
+   sent?'This scene was already sent to YouTube, so the new version is not uploaded automatically. You can still add it to the upload queue.':
+   'Auto-upload is on. The new '+(scope==='short'?'version joins':'Shorts join')+' the upload queue when finished.';
  if($('draftForm')&&$('draftForm').querySelector('#bundle')?.getAttribute('href')===null&&
     !confirm('Leave the unsaved draft changes behind?'))return;
  dialog(label+'?','<div class="redoConfirm"><b>'+esc(title)+'</b><p>'+esc(detail)+'</p>'+
    '<div class="line">'+pill(s.style)+pill(s.captions?'Captions · '+s.captionLead+' ms':'Captions off')+
    pill(s.profanity?'Bleeps on':'Bleeps off')+'</div>'+
-   '<p>New versions use additional storage. Originals, saved drafts and YouTube uploads stay intact. These versions and the selected originals are held for manual publishing.</p>'+
+   '<p>New versions use additional storage. Originals, saved drafts and YouTube uploads stay intact. The versions being replaced are no longer uploaded automatically.</p>'+
+   '<p>'+esc(publishing)+'</p>'+
    '<p>Runs first after current work and any processing pause.</p></div>'+
    '<div class="line"><button data-close="1">Cancel</button><button class="primary" id="confirmRedo">'+esc(label)+'</button></div><output id="redoError" role="status"></output>');
  $('confirmRedo').onclick=async ev=>{

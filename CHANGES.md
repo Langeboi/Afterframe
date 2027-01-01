@@ -90,3 +90,6 @@ Tests: `SMOKE=1 python3 -m unittest` in afterframe-solo (236 tests, including th
 49. **Fewer pictures, each made with more care.** In dramas several lines share one picture of about 20 seconds, and the camera moves between its parts. People look at each other, lasting marks such as a scar are finished in every picture, and one tapped spot can be repaired.
     - A scene with `hold` uses the picture of the scene before it. `longform.groups`, `leads` and `share` decide who shares. `focus` says where the camera goes, and `longform_video.moves` joins the views.
     - Existing stories keep a picture for every line until **Share the lines out again** is used. **Table Nine** was rewritten with 8 pictures for 26 lines. Create a new copy to get it.
+50. **Redone episodes upload automatically.** Restarted series, episodes and movies, and redone Shorts, join auto-upload when they start processing while it is on. They used to be held for manual publishing.
+    - `autopilot.redo_admission` gives a redo the running session. A redone Short stays manual if its scene was already sent to YouTube.
+    - `autopilot.redo_holds` also holds earlier redos when an episode is restarted again, so only the newest version goes out.
