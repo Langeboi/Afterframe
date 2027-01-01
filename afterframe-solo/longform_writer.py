@@ -276,24 +276,36 @@ def cast(state, sid, name, note):
 
 
 def drama_cast(state, sid, name, story):
-    answer = ask(name, f"This is the script of a realistic film with invented people:\n{whole(story)}\n\nPrepare the casting and the locations.\n"
+    import longform_drama
+    plan = story["plot"]
+    answer = ask(name, (f"This is the plan of a realistic film with invented people:\n{longform_drama.outline(plan)}\n\nPlaces in the plan: {', '.join(dict.fromkeys(c['place'] for c in plan['cards']))[:900]}\n\n" if plan else
+                        f"This is the script of a realistic film with invented people:\n{whole(story)}\n\n")+"Prepare the casting and the locations.\n"
                        "world: two sentences about the town, the season and the time in which it happens.\n"
                        "people: the 2 to 6 people who are seen, all of them adults. For each, the name used in the script, face and clothes.\n"
                        "face: a man or a woman and the age, then hair colour, length and style, eye colour, skin, the shape of the face and the nose, and one or two small marks such as freckles or a scar. "
                        "Give everyone a clearly different age, hair colour and face shape, also within a family.\n"
                        "clothes: one outfit with colours and materials that the person wears in the whole film. No two people share a main colour.\n"
+                       "voice: how the person sounds, in 15 to 30 words: a man or a woman, the age, high or low, warm or sharp, fast or slow, the accent and the temper. No two voices alike.\n"
                        "places: the 1 to 4 locations that return. For each, a short name and looks: size, walls, furniture, windows, lamps, and what is left and right.\n"
                        "objects: 0 to 2 objects that matter in the plot and return, such as a letter or a ring, with a short name and looks.",
-                 text_schema(world="text", people=rows(name="text", face="text", clothes="text"), places=rows(name="text", looks="text"), objects=rows(name="text", looks="text")), 2400, .5, DRAMA_STYLE)
+                 text_schema(world="text", people=rows(name="text", face="text", clothes="text", voice="text"), places=rows(name="text", looks="text"), objects=rows(name="text", looks="text")), 3000, .5, DRAMA_STYLE)
     with lf.editing(state, sid) as story:
         if not story["settings"]["world"]:
             story["settings"]["world"] = tidy(answer["world"], 900)
-        found = [("person", m["name"], m["clothes"], m["face"]) for m in answer["people"][:6]]
-        found += [("place", m["name"], m["looks"], "") for m in answer["places"][:4]]+[("thing", m["name"], m["looks"], "") for m in answer["objects"][:2]]
-        for kind, label, looks, face in found:
+        found = [("person", m["name"], m["clothes"], m["face"], m["voice"]) for m in answer["people"][:6]]
+        found += [("place", m["name"], m["looks"], "", "") for m in answer["places"][:4]]+[("thing", m["name"], m["looks"], "", "") for m in answer["objects"][:2]]
+        for kind, label, looks, face, voice in found:
             label, looks = re.sub(r"^(a|an) ", "", tidy(label, 40), flags=re.I), tidy(looks, 600)
             if label and looks and (face or kind != "person") and label.casefold() not in [c["name"].casefold() for c in story["cast"]]:
-                story["cast"].append(lf.member(story, kind, label, looks, tidy(face, 600)))
+                story["cast"].append(lf.member(story, kind, label, looks, tidy(face, 600), tidy(voice, 500)))
+        people = {c["name"].casefold(): c["id"] for c in story["cast"] if c["kind"] == "person"}
+        if plan and not story["narrator"]:
+            story["narrator"] = people.get(plan["narrator"].casefold(), "")
+        # In a pasted script, "Clara: Who are you?" is a line that Clara speaks.
+        for item in story["scenes"]:
+            said = re.match(r"([^:]{1,40}):\s+(?=\S)", item["line"])
+            if said and said[1].strip().casefold() in people:
+                item.update(line=item["line"][said.end():], by=people[said[1].strip().casefold()])
 
 
 DIRECTING = ("You direct a realistic film that is told in still photographs.",
@@ -327,7 +339,7 @@ def shots(state, sid, name, note, check, scenes=None):
         drama = story["settings"]["kind"] == "drama"
         role, rules, fields = DIRECTING if drama else DRAWING
         answer = ask(name, f"{role} World: {story['settings']['world']}\n\nCharacters and objects:\n{listed}\n\n"+(f"The previous pictures:\n{earlier}\n\n" if earlier else "")+
-                           "Describe one picture for each numbered line:\n"+"\n".join(f"{n}. {s['line']}" for n, s in enumerate(batch, 1))+
+                           "Describe one picture for each numbered line:\n"+"\n".join(f"{n}. {spoken(story, s)}{s['line']}" for n, s in enumerate(batch, 1))+
                            f"\n\nRules for shot, in 45 to 80 words:\n{rules}{fields}",
                      text_schema(pictures=rows(number="number", shot="text", who="list", label="text")), 2600, .6, DRAMA_STYLE if drama else STYLE)
         with lf.editing(state, sid) as story:
@@ -347,19 +359,30 @@ def shots(state, sid, name, note, check, scenes=None):
             todo += [s["id"] for s in lf.load(state, sid)["scenes"] if not s["shot"] and s["id"] in todo[start:start+6] and todo.count(s["id"]) < 2]
 
 
+def spoken(story, item):
+    who = next((c["name"] for c in story["cast"] if c["id"] == item["by"]), "")
+    return f"({who} says) " if who else ""
+
+
 def doubts(state, sid, name, note, check):
-    """Point out lines whose names or numbers are not in the facts. A hint for the reviewer, never a correction."""
+    """Point out lines whose names or numbers are not in the facts, or that break the plot. A hint for the reviewer, never a correction."""
+    import longform_drama
     story = lf.load(state, sid)
-    if not story["facts"]:
+    drama = story["settings"]["kind"] == "drama"
+    if not (story["plot"] if drama else story["facts"]):
         return
     for start in range(0, len(story["scenes"]), 12):
         check()
-        note(f"Checking facts · {start} of {len(story['scenes'])}")
+        note("Checking the script against the plot" if drama else "Checking facts", start, len(story["scenes"]))
         batch = story["scenes"][start:start+12]
-        found = ask(name, f"Facts:\n{story['facts']}\n\nLines:\n"+"\n".join(f"{n}. {s['line']}" for n, s in enumerate(batch, 1))+
-                          "\n\nWhich lines state a specific name, date, number, quote or event that contradicts the facts or is not supported by them? General remarks and mood are fine. "
-                          "For each such line, give its number and the reason in at most 15 words. Give an empty list when all are fine.",
-                    text_schema(doubts=rows(number="number", reason="text")), 700, .1)["doubts"]
+        lines = "\n".join(f"{n}. {spoken(story, s)}{s['line']}" for n, s in enumerate(batch, 1))
+        if drama:
+            question = (f"{longform_drama.outline(story['plot'])}\n\nLines from the scene \"{batch[0]['chapter']}\" and after it:\n{lines}\n\nWhich lines contradict the plan: a wrong name, age, relation, place or event, "
+                        "or a person who says something that they cannot know? Lies that fit what a person hides are fine. Mood and small details are fine. ")
+        else:
+            question = (f"Facts:\n{story['facts']}\n\nLines:\n{lines}\n\nWhich lines state a specific name, date, number, quote or event that contradicts the facts or is not supported by them? General remarks and mood are fine. ")
+        found = ask(name, question+"For each such line, give its number and the reason in at most 15 words. Give an empty list when all are fine.",
+                    text_schema(doubts=rows(number="number", reason="text")), 700, .1, DRAMA_STYLE if drama else STYLE)["doubts"]
         with lf.editing(state, sid) as story:
             for item, old in ((s, b) for b in batch for s in story["scenes"] if s["id"] == b["id"] and s["line"] == b["line"]):
                 reason = next((tidy(d["reason"], 160) for d in found if d["number"] == batch.index(old)+1), "")
@@ -389,7 +412,7 @@ def rewrite(state, sid, scene, instruction, note):
     item = lf.find(story["scenes"], scene)
     n = story["scenes"].index(item)
     around = "\n".join(("> " if s is item else "  ")+s["line"] for s in story["scenes"][max(0, n-3):n+4])
-    answer = ask(name, f"Part of a narration. The line to change starts with >.\n{around}\n\nFacts:\n{story['facts'][:3000] or '(none)'}\n\nRewrite only that line. Instruction: {instruction}\n"
+    answer = ask(name, f"Part of a narration. The line to change starts with >.\n{around}\n\n{'The film: '+story['plot']['logline'] if story['plot'] else 'Facts:'+chr(10)+(story['facts'][:3000] or '(none)')}\n\nRewrite only that line. Instruction: {instruction}\n"
                        "Keep it 8 to 25 words, unless the instruction says otherwise. It must fit between its neighbours.", text_schema(line="text"), 300, .6, DRAMA_STYLE if story["settings"]["kind"] == "drama" else STYLE)
     line = tidy(answer["line"], 600)
     if not line:

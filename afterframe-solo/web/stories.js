@@ -105,11 +105,16 @@ function storyList(){
 }
 function newStory(){
  dialog('New story','<form id="newStory" class="fields plain">'+field('kind','Kind of story','illustrated',storyOptions.kinds)+
-   '<div id="dramaNote" hidden><p>For now a drama starts from your own script below, or from the ready example. Afterframe then suggests the cast, the places and a picture for every line.</p><button type="button" id="tableNine">Create the example “Table Nine”</button></div>'+field('topic','What is the story about?','','textarea','maxlength="600" placeholder="The tulip crash in Holland, 1637. How a flower came to cost more than a house"')+
-   pair(field('minutes','Length in minutes',12,'number','min="1" max="25"'),field('from','Voice, models and look from',stories[0]?.id||'',{'':'Standard settings',...Object.fromEntries(stories.map(s=>[s.id,s.title]))}))+
-   '<details><summary>Paste your own script instead</summary>'+field('script','Script','','textarea','placeholder="# First chapter&#10;Your narration…"')+'<small>Every sentence or two becomes a scene with its own picture. Start a line with # to name a chapter.</small></details>'+
+   '<div id="dramaNote" hidden><p>Describe an idea and Afterframe plans the plot for you to approve. Or open the ready example.</p><button type="button" id="tableNine">Create the example “Table Nine”</button></div>'+field('topic','What is the story about?','','textarea','maxlength="600" placeholder="The tulip crash in Holland, 1637. How a flower came to cost more than a house"')+
+   pair(field('minutes','Length in minutes',12,'number','min="1" max="'+storyOptions.ranges.minutes[1]+'"'),field('from','Voice, models and look from',stories[0]?.id||'',{'':'Standard settings',...Object.fromEntries(stories.map(s=>[s.id,s.title]))}))+
+   '<details><summary>Paste your own script instead</summary>'+field('script','Script','','textarea','placeholder="# First chapter&#10;Your narration…"')+'<small>Every sentence or two becomes a scene with its own picture. Start a line with # to name a chapter. In a drama, start a line with “Clara:” when Clara says it.</small></details>'+
    '<output></output><div class="line"><button class="primary">Create story</button></div></form>');
- $('newStory').kind.onchange=ev=>{$('dramaNote').hidden=ev.target.value!=='drama'};
+ $('newStory').kind.onchange=ev=>{
+    const drama=ev.target.value==='drama',f=$('newStory');
+    $('dramaNote').hidden=!drama;
+    f.minutes.value=storyOptions.presets[ev.target.value].minutes||storyOptions.defaults.minutes;
+    f.topic.placeholder=drama?'A wedding planner finds out that the groom is the man who left her, and that her sister knew':'The tulip crash in Holland, 1637. How a flower came to cost more than a house';
+ };
  $('tableNine').onclick=async ev=>{
     ev.target.disabled=true;
     try{const made=await sendStory('create',{sample:'table-nine'},'new');$('modal').close();location.hash='stories?id='+made.id+'&tab=look'}
@@ -118,7 +123,6 @@ function newStory(){
  $('newStory').onsubmit=async ev=>{
     ev.preventDefault();
     const f=ev.target,button=f.querySelector('.primary');
-    if(f.kind.value==='drama'&&!f.script.value.trim()){f.querySelector('details').open=true;f.script.focus();f.querySelector('output').textContent='Paste a script, or create the example.';return}
     button.disabled=true;
     try{
        const made=await sendStory('create',{kind:f.kind.value,topic:f.topic.value,script:f.script.value,minutes:Number(f.minutes.value),from:f.from.value},'new');
@@ -172,12 +176,35 @@ const good=(s,part)=>act('good',(s.ok[part]?icon('check',14):'')+'Looks good','d
 const stateMark=(s,what)=>s==='ready'?'':pill(s==='changed'?what+' is from before your edit':'No '+what.toLowerCase()+' yet',s==='changed'?'wait':'');
 const number=s=>'<span class="sceneNumber">'+(story.scenes.indexOf(s)+1)+'</span>';
 
+const plotText=(path,label,value,limit,rows)=>'<label class="field">'+label+'<textarea data-plot="'+path+'" maxlength="'+limit+'" rows="'+(rows||areaRows(value))+'">'+esc(value)+'</textarea></label>';
+const plotLine=(path,label,value,limit)=>'<label class="field">'+label+'<input data-plot="'+path+'" maxlength="'+limit+'" value="'+esc(value)+'"></label>';
+// The plan of a drama. Every field is saved on its own, and the script is written from what stands here.
+function plotRows(){
+ const p=story.plot,has=story.scenes.length,cards=p?.cards.length;
+ const write=story.draft?act('script','Continue writing','','primary')+act('restart','Start the script over'):act('script',has?'Write a new script':'Write the script','',has?'':'primary');
+ const rows=[['idea','<section class="panel">'+head('Idea')+'<div class="fields"><label class="field">Title<input data-field="title" maxlength="100" value="'+esc(story.title)+'"></label>'+area('topic','What the story is about',story.topic,'maxlength="600"')+
+   area('notes','Wishes for the plot, such as people, twists or an ending it must have',story.notes,'maxlength="60000"',3)+
+   pair(setting('minutes','Length in minutes'),setting('writer','Written by',storyOptions.writers))+setting('telling','Who tells it',storyOptions.telling)+
+   '<div class="line">'+act('plot',p?'Plan another plot':'Plan the plot','',p?'':'primary')+(story.before?act('restore','Bring back the earlier script'):'')+'</div>'+
+   '<small>The plot comes first: what is true, who hides what, and in which scene each clue and twist belongs. Read it, change it and approve it. The script is written from it.</small></div></section>']];
+ if(!p)return rows;
+ rows.push(['plot','<section class="panel">'+head('Plot',p.ok?pill('Approved','good'):pill('Waiting for you','wait'))+'<div class="fields">'+plotText('logline','In short',p.logline,400)+plotText('truth','What really happened',p.truth,1500)+plotText('ending','Ending',p.ending,900)+
+   '<div class="line">'+(p.ok?write+act('approvePlot','Take back approval','data-ok=""'):act('approvePlot','Approve the plot','data-ok="1"','primary'))+'</div><small>'+plural(cards,'scene')+' of about '+waitLabel(story.settings.minutes*60/cards).replace('about ','')+' each. The plot gives away every twist.</small></div></section>']);
+ rows.push(['plotPeople','<section class="panel">'+head('People and secrets')+'<div class="fields plotList">'+p.people.map((x,i)=>'<div class="fields">'+pair(plotLine('people.'+i+'.name','Name',x.name,40),plotLine('people.'+i+'.role','Who it is',x.role,160))+plotText('people.'+i+'.wants','Wants',x.wants,300)+plotText('people.'+i+'.hides','Hides',x.hides,300)+'</div>').join('')+'</div></section>']);
+ rows.push(['plotTwists','<section class="panel">'+head('Twists')+'<div class="fields plotList">'+p.twists.map((x,i)=>'<div class="fields">'+plotText('twists.'+i+'.reveal','Twist '+(i+1),x.reveal,400)+plotText('twists.'+i+'.clues','Clues, one on each line',x.clues.join('\n'),800,Math.max(2,x.clues.length+1))+'</div>').join('')+
+   '<small>Where a clue or twist appears is set in the scenes below.</small></div></section>']);
+ p.cards.forEach((c,i)=>rows.push(['card-'+i,'<div class="sceneRow"><span class="sceneNumber">'+(i+1)+'</span><div class="sceneMain">'+pair(plotLine('cards.'+i+'.title','Scene',c.title,80),plotLine('cards.'+i+'.place','Place',c.place,80))+
+   plotText('cards.'+i+'.happens','What happens',c.happens,700)+plotLine('cards.'+i+'.people','Who is there, with commas between',c.people.join(', '),240)+
+   (c.clues.length?plotText('cards.'+i+'.clues','Clues to show in passing, one on each line',c.clues.join('\n'),900,c.clues.length+1):'')+(c.reveals.length?plotText('cards.'+i+'.reveals','What comes out',c.reveals.join('\n'),900,c.reveals.length+1):'')+
+   '<div class="line sceneActions">'+act('cardAdd','Add scene after','data-n="'+i+'"')+(cards>1?act('cardRemove','Remove','data-n="'+i+'"'):'')+'</div></div></div>','scene']));
+ return rows;
+}
+const speakers=(chosen,none)=>'<option value="">'+none+'</option>'+story.cast.filter(c=>c.kind==='person').map(c=>'<option value="'+c.id+'"'+(c.id===chosen?' selected':'')+'>'+esc(c.name)+'</option>').join('');
+const speakerField=s=>isDrama()&&story.settings.telling!=='narrator'&&story.cast.some(c=>c.kind==='person')?'<label class="speaker">Said by <select data-field="by">'+speakers(s.by,'the narrator')+'</select></label>':'';
 function briefTab(){
  const drafted=story.draft,has=story.scenes.length;
  const write=drafted?act('script','Continue writing','','primary')+act('restart','Start the script over'):act('script',has?'Write a new script':'Write the script','',has?'':'primary');
- if(isDrama())return [['idea','<section class="panel">'+head('Idea')+'<div class="fields"><label class="field">Title<input data-field="title" maxlength="100" value="'+esc(story.title)+'"></label>'+area('topic','What the story is about',story.topic,'maxlength="600"')+
-   setting('writer','Cast and pictures suggested by',storyOptions.writers)+'<small>This is a realistic drama. Start with Characters: draw the portraits and choose the ones you like. Then draw the pictures or start a test run.</small></div></section>'],
-  ['notes','<section class="panel">'+head('Notes')+'<div class="fields">'+area('notes','Your own notes',story.notes,'maxlength="60000"',4)+'</div></section>']];
+ if(isDrama())return plotRows();
  return [['idea','<section class="panel">'+head('Idea')+'<div class="fields">'+'<label class="field">Title<input data-field="title" maxlength="100" value="'+esc(story.title)+'"></label>'+area('topic','What the story is about',story.topic,'maxlength="600"')+
    pair(setting('minutes','Length in minutes'),setting('writer','Written by',storyOptions.writers))+
    setting('lookup','Facts from Wikipedia',{on:'Look up the topic. It is sent to Wikipedia as a search',off:'Use only my notes'})+
@@ -191,13 +218,13 @@ function scriptTab(){
  if(!story.scenes.length)return [['none',empty('stories','No script yet','Write one from the Brief tab.')]];
  const undescribed=story.scenes.filter(s=>!s.shot).length;
  const rows=[['tools','<div class="between storyTools"><small>'+plural(story.scenes.length,'line')+' · '+lengthLabel(story.counts.seconds)+' in total · '+story.counts.ok.line+' marked as good. Edits are saved when you leave a field.</small><div class="line">'+
-   (undescribed?act('describe','Describe '+plural(undescribed,'picture')):'')+(story.facts?act('facts','Check facts again'):'')+(story.before?act('restore','Bring back the earlier script'):'')+'</div></div>']];
+   (undescribed?act('describe','Describe '+plural(undescribed,'picture')):'')+(isDrama()?story.plot?act('facts','Check against the plot again'):'':story.facts?act('facts','Check facts again'):'')+(story.before?act('restore','Bring back the earlier script'):'')+'</div></div>']];
  for(const s of inView(storyView)){
     const i=story.scenes.indexOf(s),opens=!i||story.scenes[i-1].chapter!==s.chapter;
     rows.push([s.id,(opens?'<input class="chapterName" data-field="chapter" aria-label="Chapter name" placeholder="Chapter name" maxlength="80" value="'+esc(s.chapter)+'">':'')+
      '<div class="sceneRow">'+number(s)+'<div class="sceneMain"><textarea data-field="line" aria-label="Line '+(i+1)+'" maxlength="600" rows="'+areaRows(s.line,95)+'">'+esc(s.line)+'</textarea>'+
      (s.doubt?'<div class="doubt"><span>Check this. '+esc(s.doubt)+'</span>'+act('undoubt','It is right')+'</div>':'')+
-     '<div class="line sceneActions"><small>'+s.seconds.toFixed(1)+' s</small>'+act('rewrite','Rewrite…')+act('insert','Add line after')+act('split','Split at cursor')+
+     '<div class="line sceneActions"><small>'+s.seconds.toFixed(1)+' s</small>'+speakerField(s)+act('rewrite','Rewrite…')+act('insert','Add line after')+act('split','Split at cursor')+
        (i+1<story.scenes.length?act('join','Join with next'):'')+(i?act('move','Up','data-by="-1"'):'')+(i+1<story.scenes.length?act('move','Down','data-by="1"'):'')+act('remove','Remove')+good(s,'line')+'</div></div></div>','scene']);
  }
  if(rows.length===1)rows.push(['none',empty('check','Nothing here','Every line is covered.')]);
@@ -217,6 +244,8 @@ function castCard(c){
   '<label class="field">Name<input data-cast="name" maxlength="40" value="'+esc(c.name)+'"></label>'+
   (face?'<label class="field">Age, hair and face. Stays the same in every picture<textarea data-cast="face" maxlength="600" rows="'+areaRows(c.face,40)+'">'+esc(c.face)+'</textarea></label>':'')+
   '<label class="field">'+(face?'Clothes':c.kind==='person'?'Hair and clothes':'What it is and how it looks')+'<textarea data-cast="looks" maxlength="600" rows="'+areaRows(c.looks,40)+'">'+esc(c.looks)+'</textarea></label>'+
+  (face?'<label class="field">Voice<select data-cast="voice"><option value="own">Own voice, as described below</option>'+Object.entries(storyOptions.voices).map(([k,v])=>'<option value="'+k+'"'+(k===c.voice?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select></label>'+
+    (c.voice==='own'?'<label class="field">How the voice sounds<textarea data-cast="speech" maxlength="500" rows="'+areaRows(c.speech,40)+'" placeholder="A woman in her thirties with a warm, low voice and a light British accent">'+esc(c.speech)+'</textarea></label>':''):'')+
   (twins.length?'<div class="doubt"><span>Looks a lot like '+esc(twins.join(' and '))+'. Give one of them another age, hair colour or face shape, or the pictures may mix them up.</span></div>':'')+
   '<div class="line">'+(c.kind!=='person'||face?(c.state==='ready'?'':stateMark(c.state,face?'Portrait':'Picture'))+act('object',picture?(face?'Draw another portrait':'Draw again'):'Draw'):'')+act('uncast','Remove')+'</div>'+(face?faceStrip(c):'')+'</div></section>';
 }
@@ -266,11 +295,12 @@ function faceMark(s){
 function voiceTab(){
  if(!story.scenes.length)return [['none',empty('stories','No script yet','The narration follows the script.')]];
  const missing=story.scenes.filter(s=>s.voiceState!=='ready').length,samples=story.samples;
- const rows=[['voice','<section class="panel">'+head('Voice')+'<div class="fields">'+pair(setting('voice','Voice',storyOptions.voices),pair(setting('speed','Speed'),setting('pause','Pause after a line')))+setting('tone','How Ryan and Aiden should speak')+
+ const rows=[['voice','<section class="panel">'+head('Voice')+'<div class="fields">'+(isDrama()?'<label class="field">Who narrates<select data-field="narrator">'+speakers(story.narrator,'Someone outside the story, with the voice below')+'</select></label>'+setting('telling','Who tells it',storyOptions.telling):'')+
+   pair(setting('voice',isDrama()?'Voice of an outside narrator':'Voice',storyOptions.voices),pair(setting('speed','Speed'),setting('pause','Pause after a line')))+setting('tone','How Ryan and Aiden should speak')+
    '<div class="line">'+act('record',missing?'Record '+plural(missing,'line'):'All lines are recorded',missing?'':'disabled','primary')+act('listen',icon('play',14)+'Listen to all')+act('voices','Compare all voices')+'</div>'+
    (Object.keys(samples).length?'<div class="samples">'+Object.entries(samples).map(([k,x])=>'<div><b>'+esc(storyOptions.voices[k])+'</b><audio controls preload="none" src="'+storyFile(x.file)+'"></audio>'+act('useVoice',k===story.settings.voice?'In use':'Use','data-voice="'+k+'" '+(k===story.settings.voice?'disabled':''))+'</div>').join('')+'</div>':'')+
    '<small>Another voice marks every line for recording again. Speed and pauses change without recording.</small></div></section>']];
- for(const s of inView(storyView))rows.push([s.id,'<div class="sceneRow">'+number(s)+'<div class="sceneMain"><p class="spoken">'+esc(s.line)+'</p>'+
+ for(const s of inView(storyView))rows.push([s.id,'<div class="sceneRow">'+number(s)+'<div class="sceneMain"><p class="spoken">'+(s.by&&story.settings.telling!=='narrator'?'<b>'+esc(memberName(s.by))+':</b> ':'')+esc(s.line)+'</p>'+
    '<div class="line">'+(s.audio?'<audio controls preload="none" src="'+storyFile(s.audio.file)+'"></audio><small>'+s.audio.seconds.toFixed(1)+' s</small>':'')+stateMark(s.voiceState,'Recording')+'</div>'+
    '<div class="voiceFields"><label class="field">Say it like this instead<input data-field="say" maxlength="600" placeholder="For names the voice gets wrong, such as Haar-lem" value="'+esc(s.say)+'"></label>'+
    '<label class="field">Pause after<input data-field="pause" type="number" min="0" max="10" step="0.05" placeholder="'+story.settings.pause+'" value="'+(s.pause??'')+'"></label></div>'+
@@ -432,6 +462,10 @@ const storyActions={
  move:(b,s)=>tryStory('move',{id:s.id,by:Number(b.dataset.by)}),
  remove:(b,s)=>confirmStory('Remove this scene?','“'+s.line+'” is removed together with its recording and pictures.','Remove',()=>sendStory('remove',{id:s.id})),
  cast:()=>tryStory('run',{kind:'cast'}),
+ plot:()=>story.plot?confirmStory('Plan another plot?','It replaces this plot and your changes to it. The script stays until you write a new one.','Plan another plot',()=>sendStory('run',{kind:'plot'})):tryStory('run',{kind:'plot'}),
+ approvePlot:b=>tryStory('save',{plot:{...story.plot,ok:!!b.dataset.ok}}),
+ cardAdd:b=>{const cards=[...story.plot.cards];cards.splice(Number(b.dataset.n)+1,0,{title:'New scene',place:cards[b.dataset.n].place,happens:'',people:[],clues:[],reveals:[]});return tryStory('save',{plot:{...story.plot,cards}})},
+ cardRemove:b=>{const n=Number(b.dataset.n),c=story.plot.cards[n];return confirmStory('Remove this scene?','“'+c.title+'” is taken out of the plot.'+(c.clues.length||c.reveals.length?' It holds clues or a twist that no other scene has.':''),'Remove',()=>sendStory('save',{plot:{...story.plot,cards:story.plot.cards.filter((x,i)=>i!==n)}}))},
  sheet:b=>tryStory('save',{sheet:Number(b.dataset.n)}),
  portrait:(b,s,row)=>{const c=story.cast.find(x=>x.id===row.dataset.row);return tryStory('cast-save',{id:c.id,name:c.name,looks:c.looks,face:c.face,portrait:Number(b.dataset.n)})},
  face:b=>{const s=story.scenes[Number(b.dataset.scene)-1];if(s)pictureDialog(s)},
@@ -477,7 +511,7 @@ document.addEventListener('click',async ev=>{
  for(let i=0;storyBusy&&i<50;i++)await new Promise(r=>setTimeout(r,60));
  const scene=story?.scenes.find(s=>s.id===row?.dataset.row);
  await storyActions[b.dataset.do](b,scene,row);
- if(['test','full','script','record','drawAll','redraw','cast','object','recheck','stop'].includes(b.dataset.do))update();
+ if(['test','full','script','plot','record','drawAll','redraw','cast','object','recheck','stop'].includes(b.dataset.do))update();
 });
 document.addEventListener('input',ev=>{
  if(page==='stories'&&ev.target.closest('#storyBody')&&!ev.target.matches('[type=checkbox],select'))ev.target.dataset.unsaved='1';
@@ -488,10 +522,15 @@ document.addEventListener('change',async ev=>{
  let op='save',data;
  const numeric=el.type==='number',value=numeric?(el.value===''?null:Number(el.value)):el.value;
  if(d.setting)data={settings:{[d.setting]:value}};
- else if(d.cast){op='cast-save';data={id:row.dataset.row,name:row.querySelector('[data-cast=name]').value,looks:row.querySelector('[data-cast=looks]').value,...(row.querySelector('[data-cast=face]')?{face:row.querySelector('[data-cast=face]').value}:{})}}
+ else if(d.cast){op='cast-save';data={id:row.dataset.row};for(const x of row.querySelectorAll('[data-cast]'))data[x.dataset.cast]=x.value}
+ else if(d.plot){
+    const plot=structuredClone(story.plot),path=d.plot.split('.'),last=path.pop(),into=path.reduce((o,k)=>o[k],plot);
+    into[last]=Array.isArray(into[last])?value.split(last==='people'?',':'\n').map(x=>x.trim()).filter(Boolean):value;
+    data={plot};
+ }
  else if(d.who){op='scene';data={id:row.dataset.row,who:[...row.querySelectorAll('[data-who]:checked')].map(x=>x.dataset.who)}}
  else if(d.field?.startsWith('publish-'))data={publish:{title:row.querySelector('[data-field=publish-title]').value,description:row.querySelector('[data-field=publish-description]').value}};
- else if(d.field&&['title','topic','notes','facts'].includes(d.field))data={[d.field]:value};
+ else if(d.field&&['title','topic','notes','facts','narrator'].includes(d.field))data={[d.field]:value};
  else if(d.field==='chapter'){await renameChapter(row.dataset.row,value,el);return}
  else if(d.field){op='scene';data={id:row.dataset.row,[d.field]:value}}
  else return;

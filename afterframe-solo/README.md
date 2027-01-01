@@ -123,7 +123,7 @@ Story Shorts are **off by default** and experimental: on real episodes they coul
 
 ## Stories: long narrated videos
 
-**Stories** in the dashboard makes narrated videos of up to 25 minutes, drawn in one style. Everything runs on this server.
+**Stories** in the dashboard makes narrated videos of up to 60 minutes: illustrated true stories, or realistic dramas. Everything runs on this server.
 
 1. **Brief.** Enter a topic, or paste your own script when you create the story. Add notes if you have them. The language model collects facts (from your notes, and from Wikipedia unless you turn that off), plans chapters and writes one line for every picture. The topic is sent to Wikipedia as a search when the lookup is on.
 2. **Script.** Edit, rewrite, split, join, move or remove single lines. Lines with a name or number that is not in the facts are marked for you to check.
@@ -136,8 +136,11 @@ An edit only marks what it affects. A picture marked **Looks good** is never rep
 
 ### Realistic dramas
 
-**New story → Realistic drama** tells invented stories in photographs, with the same faces in every picture. Use invented adults only, never the name or looks of a real person. For now a drama starts from your own script or from the ready example **Table Nine**. Afterframe then suggests the cast, the places and a picture for every line.
+**New story → Realistic drama** tells invented stories in photographs, with the same faces in every picture. Use invented adults only, never the name or looks of a real person. Start from an idea, from your own script or from the ready example **Table Nine**.
 
+- **Plot.** Under **Brief**, Afterframe plans what really happened, what everyone wants and hides, the twists, and a card for every scene. The program itself decides in which scene each clue is planted and each twist comes out, so a clue always comes first (`longform_drama.py`). Change what you like and approve it. Nothing is written before that.
+- **Script.** It is written scene by scene from the approved plot. For every scene the model is told what the audience knows by then and what must stay secret. Lines that seem to contradict the plot are marked for you.
+- **Voices.** Choose one narrator, only the characters, or a narrator with characters who speak their own lines. A character can narrate. Each voice is made from a description, kept as one recording and copied from then on, or picked from the list. In a pasted script, `Clara: Who are you?` is spoken by Clara.
 - **Portraits.** Every character gets a portrait of their own and every returning place a picture. Draw a few, choose one, and every scene copies from them. Only a new description of the face makes a portrait outdated. New clothes or another look do not.
 - **Face check.** After each drawing, Afterframe finds the faces and compares them with the portraits (`faces.py`). A face that does not match is redrawn from its portrait and set back into the picture. If that is not enough, the whole picture is drawn again, up to three times, and the best one is kept for you to judge. The version from before a face was mended stays beside it.
 - **Review.** **Characters** shows every face of a character side by side in story order and points out characters that look too much alike. **Pictures → Check faces** lists pictures with a weak match or a hidden face. The number is a likeness, not a percentage: the maker of the model puts the limit for the same person at 0.36 for real photographs. Afterframe asks for 0.42, or 0.52 when you choose **Strict**, and a little less for a face seen from the side. Drawn faces may need other limits, so trust your eyes first.
