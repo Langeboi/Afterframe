@@ -42,17 +42,28 @@ def run(args):
     subprocess.run(FF+[str(a) for a in args], check=True, stderr=subprocess.PIPE, timeout=1800)
 
 
-def encode(still, frames, zoom, target):
+def encode(still, frames, zoom, target, move=None, label=None):
     """One still for an exact number of frames, always with a key frame first so scenes can be joined without encoding again."""
     def attempt(encoder):
         device, codec = resources.encoder_args(encoder, resources.PROFILE.get("gpu_index", 0))
         filters = []
-        if zoom:
+        if move:
+            # Slow at both ends, so the camera settles on what it came for. The views of neighbouring lines meet exactly.
+            (z0, x0, y0), (z1, x1, y1) = move
+            ease = f"(on/{frames})*(on/{frames})*(3-2*on/{frames})"
+            z, x, y = (f"({a:.5f}+({b-a:.5f})*{ease})" for a, b in ((z0, z1), (x0, x1), (y0, y1)))
+            filters.append(f"scale=5760:-2:flags=bicubic,zoompan=z='{z}':x='iw*{x}-iw/zoom/2':y='ih*{y}-ih/zoom/2':d=1:s=1920x1080:fps={FPS}")
+        elif zoom:
             # Zooming on a larger canvas hides the whole-pixel steps of zoompan.
             path = f"1+0.05*on/{frames}" if zoom > 0 else f"1.05-0.05*on/{frames}"
             filters.append(f"scale=5760:-2:flags=bicubic,zoompan=z='{path}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1920x1080:fps={FPS}")
-        filters.append("format=nv12,hwupload" if device else "format=yuv420p")
-        run([*device, "-loop", 1, "-framerate", FPS, "-i", still, "-vf", ",".join(filters), "-frames:v", frames, *codec,
+        end = "format=nv12,hwupload" if device else "format=yuv420p"
+        if label:
+            # The camera moves under the label.
+            graph = ["-loop", 1, "-framerate", FPS, "-i", label, "-filter_complex", f"[0:v]{','.join(filters)}[p];[p][1:v]overlay=0:0,{end}"]
+        else:
+            graph = ["-vf", ",".join([*filters, end])]
+        run([*device, "-loop", 1, "-framerate", FPS, "-i", still, *graph, "-frames:v", frames, *codec,
              "-g", FPS*4, "-bf", 0, "-an", "-video_track_timescale", 15360, target])
     encoder = resources.PROFILE.get("encoder", "x264")
     try:
@@ -61,6 +72,58 @@ def encode(still, frames, zoom, target):
         if encoder == "x264":
             raise
         attempt("x264")
+
+
+CLOSE = 1.45     # The pictures are 1664 pixels wide, so a closer view would look soft.
+AREAS = {"left": (.34, .5), "middle": (.5, .52), "right": (.66, .5)}
+
+
+def view(focus, take, size):
+    """Where the camera looks: how close, and the centre as shares of the picture."""
+    if focus in AREAS:
+        return CLOSE, *AREAS[focus]
+    spot = lf.SPOT.fullmatch(focus)
+    if spot:
+        return CLOSE, float(spot[1]), float(spot[2])
+    box = next((f["box"] for f in take.get("faces") or () if f["id"] == focus and f["score"] is not None), None)
+    if not box:
+        return 1, .5, .5     # The whole picture, also when a face was not found.
+    x, y, w, h = box
+    return min(CLOSE, max(1.15, .4*size[1]/h)), (x+w/2)/size[0], (y+h*.8)/size[1]
+
+
+def inside(seen):
+    zoom, x, y = seen
+    edge = .5/zoom
+    return zoom, min(1-edge, max(edge, x)), min(1-edge, max(edge, y))
+
+
+def moves(story, scenes, folder):
+    """For every line the view at its start and at its end, or a plain zoom for a picture that belongs to one line."""
+    still = story["settings"]["motion"] == "off"
+    result = {}
+    for group in lf.groups(story):
+        take, before = lf.chosen(group[0]), None
+        for item in group:
+            if item["id"] not in scenes:
+                before = None
+                continue
+            if len(group) == 1 and not item["focus"]:
+                result[item["id"]] = None
+                continue
+            if before is None:
+                with Image.open(folder/take["file"]) as im:
+                    size = im.size
+            there = inside(view(item["focus"], take, size))
+            if still:
+                result[item["id"]] = there, there
+            else:
+                start = before or (1, .5, .5)
+                if before and abs(there[0]-before[0]) < .12 and max(abs(a-b) for a, b in zip(there[1:], before[1:])) < .08 or there == start:
+                    there = inside((min(1.55, start[0]*1.05), *there[1:]))     # Already there, so it only comes a little closer.
+                result[item["id"]] = start, there
+            before = result[item["id"]][1]
+    return result
 
 
 def recording(path, speed, frames):
@@ -104,9 +167,11 @@ def build(state, out, sid, kind, chosen, note, check):
     story = lf.load(state, sid)
     scenes = [s for s in story["scenes"] if not chosen or s["id"] in chosen]
     for n, item in enumerate(story["scenes"], 1):
-        if item in scenes and (not item["audio"] or not item["takes"]):
+        if item in scenes and (not item["audio"] or not lf.lead(story, item)["takes"]):
             raise ValueError(f"Scene {n} has no {'recording' if not item['audio'] else 'picture'} yet.")
     settings = story["settings"]
+    own = {s["id"]: g[0] for g in lf.groups(story) for s in g}
+    camera = moves(story, {s["id"] for s in scenes}, folder)
     cuts = folder/"cuts"
     cuts.mkdir(exist_ok=True)
     work = folder/"video.tmp"
@@ -120,12 +185,18 @@ def build(state, out, sid, kind, chosen, note, check):
                 note("Joining scenes", n-1, len(scenes))
                 spoken = item["audio"]["seconds"]/settings["speed"]
                 frames = max(FPS//2, math.ceil((spoken+lf.pause_after(story, item))*FPS))
-                take = lf.chosen(item)
+                take, move = lf.chosen(own[item["id"]]), camera[item["id"]]
                 zoom = 0 if settings["motion"] == "off" else 1 if n % 2 else -1
-                cut = cuts/f"{lf.digest(take['file'], item['label'], frames, zoom, resources.PROFILE.get('encoder', 'x264'))}.mp4"
+                cut = cuts/f"{lf.digest(take['file'], item['label'], frames, zoom if not move else move, resources.PROFILE.get('encoder', 'x264'))}.mp4"
                 if not cut.exists():
-                    frame(folder/take["file"], item["label"], work/"still.png")
-                    encode(work/"still.png", frames, zoom, work/"cut.mp4")
+                    frame(folder/take["file"], item["label"] if not move else "", work/"still.png")
+                    label = None
+                    if move and item["label"]:
+                        label = work/"label.png"
+                        clear = Image.new("RGBA", SIZE)
+                        add_label(clear, item["label"])
+                        clear.save(label)
+                    encode(work/"still.png", frames, zoom, work/"cut.mp4", move, label)
                     (work/"cut.mp4").replace(cut)
                 used.add(cut.name)
                 listed.append(f"file '{cut}'\n")

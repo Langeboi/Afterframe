@@ -56,7 +56,7 @@ class SkinReader:
         return np.exp([[-np.linalg.norm(colour-skin)/12 for skin, _ in LOOKS.values()]])
 
 
-class Drama(test_longform.Base):
+class Base(test_longform.Base):
     def setUp(self):
         super().setUp()
         reader = patch.object(faces, "reader", SkinReader)
@@ -110,6 +110,8 @@ class Drama(test_longform.Base):
     def files(self):
         return {p.name for p in (self.state/"stories"/self.sid).glob("picture-*.jpg")}
 
+
+class Drama(Base):
     def test_portraits_come_first_and_every_scene_copies_them(self):
         self.drama([("Clara",), ("Clara", "Jonas", "the kitchen"), ("the kitchen",)])
         story = self.do("full")
@@ -224,8 +226,11 @@ class Drama(test_longform.Base):
         story = lf.create(self.state, dict(sample="table-nine"))
         names = {c["id"]: c for c in story["cast"]}
         self.assertEqual([c["kind"] for c in story["cast"]], ["person"]*5+["place"]*2)
-        self.assertTrue(all(s["shot"] and s["who"] for s in story["scenes"]))
+        self.assertTrue(all(s["shot"] and s["who"] for s in lf.leads(story)))
+        self.assertEqual(len(lf.leads(story)), 8)
         for s in story["scenes"]:
+            self.assertTrue(s["focus"] in lf.AREAS or s["focus"] in lf.lead(story, s)["who"], s["line"])
+        for s in lf.leads(story):
             self.assertLessEqual(sum(names[x]["kind"] == "person" for x in s["who"]), 2)
             for c in names.values():
                 if c["kind"] == "person":
@@ -267,7 +272,7 @@ class Drama(test_longform.Base):
             styles.append(style)
             fields = set(schema["required"])
             if fields == {"world", "people", "places", "objects"}:
-                return dict(world="A town.", people=[dict(name="Clara", face="a woman of 30", clothes="a coat", voice="A calm woman."), dict(name="Nobody", face="", clothes="x", voice="")],
+                return dict(world="A town.", people=[dict(name="Clara", face="a woman of 30", clothes="a coat", voice="A calm woman.", marks="a scar"), dict(name="Nobody", face="", clothes="x", voice="", marks="")],
                             places=[dict(name="the kitchen", looks="white tiles")], objects=[])
             return test_longform.fake_ask(name, prompt, schema) if fields != {"pictures"} else dict(
                 pictures=[dict(number=n, shot="Clara sits in the kitchen.", who=["Clara"], label="") for n in (1, 2)])

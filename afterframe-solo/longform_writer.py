@@ -24,6 +24,7 @@ DRAMA_STYLE = ("You work on realistic films about invented adults: romances, dra
                "Never use names or looks of real people. Keep every scene suitable for a general audience: no nudity, no sexual content, no gore.")
 
 
+PACE = "three or four lines in a row share one picture, so they stay with one moment and mention things and gestures that can be seen in it"
 used = set()   # Models that may still be in memory.
 
 
@@ -204,7 +205,7 @@ def script(state, sid, note, check):
             answer = ask(name, f"Story: {topic}\n\nAll chapters:\n{outline}\n\nFacts you may use. Do not invent names, numbers or quotes:\n{story['facts'] or '(use only what you are sure of)'}\n\n"
                                f"Write chapter {n+1}, \"{chapter['title']}\". Cover these beats in order:\n"+"\n".join("- "+b for b in chapter["beats"])+
                                f"\n{place}\n"+("The narration so far ended with:\n"+"\n".join((recent+lines)[-5:])+"\nContinue from there without repeating it.\n" if recent or lines else "")+
-                               f"\nWrite about {left} words as {max(3, round(left/15))} lines. Each line is one or two complete sentences with 8 to 22 words, and has something new to look at, because every line gets its own picture.",
+                               f"\nWrite about {left} words as {max(3, round(left/15))} lines. Each line is one or two complete sentences with 8 to 22 words, and {PACE if story['settings']['hold'] else 'has something new to look at, because every line gets its own picture'}.",
                          text_schema(lines="list"), int(left*3)+500)
             known = {re.sub(r"\W", "", x).casefold() for x in [s["line"] for s in story["scenes"]]+lines}
             fresh = []
@@ -233,9 +234,13 @@ def describe(state, sid, note, check, scenes=None):
     story = lf.load(state, sid)
     name = model(story)
     ready(name, note)
-    if not story["cast"] and not any(s["shot"] for s in story["scenes"]):
+    fresh = not any(s["shot"] for s in story["scenes"])
+    if not story["cast"] and fresh:
         check()
         cast(state, sid, name, note)
+    if fresh and not any(s["hold"] for s in story["scenes"]):
+        with lf.editing(state, sid) as story:
+            lf.share(story)
     shots(state, sid, name, note, check, scenes)
     if scenes is None:
         doubts(state, sid, name, note, check)
@@ -282,22 +287,23 @@ def drama_cast(state, sid, name, story):
                         f"This is the script of a realistic film with invented people:\n{whole(story)}\n\n")+"Prepare the casting and the locations.\n"
                        "world: two sentences about the town, the season and the time in which it happens.\n"
                        "people: the 2 to 6 people who are seen, all of them adults. For each, the name used in the script, face and clothes.\n"
-                       "face: a man or a woman and the age, then hair colour, length and style, eye colour, skin, the shape of the face and the nose, and one or two small marks such as freckles or a scar. "
+                       "face: a man or a woman and the age, then hair colour, length and style, eye colour, skin, the shape of the face and the nose. "
                        "Give everyone a clearly different age, hair colour and face shape, also within a family.\n"
+                       "marks: for one or two of the people one small lasting mark that everybody would notice, with its exact place, such as 'a small scar through the left eyebrow'. Empty for the others.\n"
                        "clothes: one outfit with colours and materials that the person wears in the whole film. No two people share a main colour.\n"
                        "voice: how the person sounds, in 15 to 30 words: a man or a woman, the age, high or low, warm or sharp, fast or slow, the accent and the temper. No two voices alike.\n"
                        "places: the 1 to 4 locations that return. For each, a short name and looks: size, walls, furniture, windows, lamps, and what is left and right.\n"
                        "objects: 0 to 2 objects that matter in the plot and return, such as a letter or a ring, with a short name and looks.",
-                 text_schema(world="text", people=rows(name="text", face="text", clothes="text", voice="text"), places=rows(name="text", looks="text"), objects=rows(name="text", looks="text")), 3000, .5, DRAMA_STYLE)
+                 text_schema(world="text", people=rows(name="text", face="text", marks="text", clothes="text", voice="text"), places=rows(name="text", looks="text"), objects=rows(name="text", looks="text")), 3000, .5, DRAMA_STYLE)
     with lf.editing(state, sid) as story:
         if not story["settings"]["world"]:
             story["settings"]["world"] = tidy(answer["world"], 900)
-        found = [("person", m["name"], m["clothes"], m["face"], m["voice"]) for m in answer["people"][:6]]
-        found += [("place", m["name"], m["looks"], "", "") for m in answer["places"][:4]]+[("thing", m["name"], m["looks"], "", "") for m in answer["objects"][:2]]
-        for kind, label, looks, face, voice in found:
+        found = [("person", m["name"], m["clothes"], m["face"], m["voice"], m["marks"]) for m in answer["people"][:6]]
+        found += [("place", m["name"], m["looks"], "", "", "") for m in answer["places"][:4]]+[("thing", m["name"], m["looks"], "", "", "") for m in answer["objects"][:2]]
+        for kind, label, looks, face, voice, marks in found:
             label, looks = re.sub(r"^(a|an) ", "", tidy(label, 40), flags=re.I), tidy(looks, 600)
             if label and looks and (face or kind != "person") and label.casefold() not in [c["name"].casefold() for c in story["cast"]]:
-                story["cast"].append(lf.member(story, kind, label, looks, tidy(face, 600), tidy(voice, 500)))
+                story["cast"].append(lf.member(story, kind, label, looks, tidy(face, 600), tidy(voice, 500), "" if tidy(marks, 200).strip(". ").casefold() in ("none", "no", "empty", "n/a") else tidy(marks, 200)))
         people = {c["name"].casefold(): c["id"] for c in story["cast"] if c["kind"] == "person"}
         if plan and not story["narrator"]:
             story["narrator"] = people.get(plan["narrator"].casefold(), "")
@@ -308,10 +314,17 @@ def drama_cast(state, sid, name, story):
                 item.update(line=item["line"][said.end():], by=people[said[1].strip().casefold()])
 
 
+HANDS = ("- Hands are where pictures go wrong. Leave them empty, resting, folded or out of the picture unless the line needs them. Things lie on a table rather than in a hand. A hand holds one simple thing at most, "
+         "and then say exactly how and which way it faces, such as 'holds a closed menu upright against the chest with both hands, the cover towards us'.\n"
+         "- Nobody touches door handles, keys, phones, instruments or cutlery. A door is already open, and a person stands in it.\n")
+TOGETHER = ("- People in one picture are in the same moment and know it. Say for each of them where the eyes look, by name: 'Clara looks at Jonas, and Jonas looks up at her'. Turn their bodies and heads towards each other, "
+            "in three-quarter view so that both faces can be seen. Someone who looks away does it for a reason that you name, such as shame, and the other one notices and watches.\n"
+            "- When only one of two people shows the face, the shoulder or the back of the other is in front, and the eyes are on that person.\n")
 DIRECTING = ("You direct a realistic film that is told in still photographs.",
              "- One frozen moment that shows the line. Start with the size of the shot: wide, medium, two-shot, close-up or extreme close-up. Then say who is where, what the hands do, where the eyes look, and the expression.\n"
              "- Prefer close-ups and medium shots with one person. At most 2 faces in a picture. When someone speaks to another person, show one of them, or an over-the-shoulder view.\n"
              "- Every third or fourth picture shows no face: a place, hands, an object that matters, or someone from behind. Say 'seen from behind' when the face is hidden.\n"
+             +TOGETHER+HANDS+
              "- Use the exact names from the list, also for the place. Change the size and the angle from picture to picture, but keep the place and the light while a scene goes on.\n"
              "- No text, letters, numbers, screens with words, mirrors, split pictures or symbols. Do not describe clothes, hair, faces or the style of the photograph.\n",
              "who: the names from the list that are visible, including the place.\nlabel: empty.")
@@ -323,25 +336,54 @@ DRAWING = ("You direct an illustrated documentary.",
            "who: the names from the list that are visible.\nlabel: usually empty. Only when the line introduces a new place or year, 1 to 4 words such as 'HAARLEM, 1637'.")
 
 
+SHARED = ("- One frozen moment, 70 to 110 words, rich enough to stay on screen while all its lines are spoken. The camera moves slowly from one part of it to another.\n"
+          "- Choose a moment that holds the heart of these lines: people in the middle of doing something, with the tension visible in their hands, eyes and distance. Put things from the lines into the same picture, "
+          "such as an object on the table, an empty chair or a person behind a window. Nothing impossible at one time and in one place.\n"
+          "- Say what is on the left, in the middle and on the right, and what is in front and behind. Give each part something worth looking at.\n")
+SHARED_DRAMA = ("- Use a medium or medium-wide shot. At most 2 people show their face, both large, clearly lit and with some space between them. When nobody is there, fill the place with traces of what happened.\n"
+                +TOGETHER+HANDS+
+                "- Use the exact names from the list, also for the place. Change the angle and the distance from picture to picture, but keep the place and the light while a scene goes on.\n"
+                "- No text, letters, numbers, screens with words, mirrors, split pictures or symbols. Do not describe clothes, hair, faces or the style of the photograph.\n")
+SHARED_DRAWN = DRAWING[1].split("\n", 1)[1]
+LOOKS = ("\nlooks: for every line of the picture in the same order, where the camera should be at the end of that line: whole, left, middle, right, or the name of a person whose face is visible. "
+         "Follow the line: the speaker, the listener, or the thing that is mentioned. Change it from line to line, and use whole once or twice.")
+
+
+def looking(story, value, who):
+    """A place in the picture from the model's words. Anything unknown shows the whole picture."""
+    value = str(value).strip().casefold()
+    return next((c["id"] for c in story["cast"] if c["kind"] == "person" and c["id"] in who and c["name"].casefold() == value), value if value in lf.AREAS else "")
+
+
 def shots(state, sid, name, note, check, scenes=None):
-    todo = [s["id"] for s in lf.load(state, sid)["scenes"] if (s["id"] in scenes if scenes else not s["shot"])]
-    for start in range(0, len(todo), 6):
+    story = lf.load(state, sid)
+    todo = [s["id"] for s in lf.leads(story, scenes) if scenes or not s["shot"]]
+    shared = any(s["hold"] for s in story["scenes"])
+    size = 3 if shared else 6
+    for start in range(0, len(todo), size):
         check()
         note(f"Describing the pictures · {start} of {len(todo)}")
         story = lf.load(state, sid)
-        batch = [s for s in story["scenes"] if s["id"] in todo[start:start+6]]
+        batch = [s for s in story["scenes"] if s["id"] in todo[start:start+size]]
         if not batch:
             continue
         first = story["scenes"].index(batch[0])
         names = {c["name"].casefold(): c["id"] for c in story["cast"]}
         listed = "\n".join(f"- {c['name']} ({dict(person='character', place='place', thing='object')[c['kind']]})" for c in story["cast"]) or "(none)"
-        earlier = "\n".join("- "+s["shot"][:160] for s in story["scenes"][max(0, first-3):first] if s["shot"])
+        earlier = "\n".join("- "+s["shot"][:160] for s in lf.leads(dict(story, scenes=story["scenes"][:first]))[-3:] if s["shot"])
         drama = story["settings"]["kind"] == "drama"
         role, rules, fields = DIRECTING if drama else DRAWING
+        told = {g[0]["id"]: g for g in lf.groups(story)}
+        if shared:
+            rules = SHARED+(SHARED_DRAMA if drama else SHARED_DRAWN)
+            listing = "\n".join(f"{n}. "+" / ".join(f"{spoken(story, x)}{x['line']}" for x in told[s["id"]]) for n, s in enumerate(batch, 1))
+        else:
+            listing = "\n".join(f"{n}. {spoken(story, s)}{s['line']}" for n, s in enumerate(batch, 1))
+        kinds = dict(number="number", shot="text", who="list", label="text", **(dict(looks="list") if shared else {}))
         answer = ask(name, f"{role} World: {story['settings']['world']}\n\nCharacters and objects:\n{listed}\n\n"+(f"The previous pictures:\n{earlier}\n\n" if earlier else "")+
-                           "Describe one picture for each numbered line:\n"+"\n".join(f"{n}. {spoken(story, s)}{s['line']}" for n, s in enumerate(batch, 1))+
-                           f"\n\nRules for shot, in 45 to 80 words:\n{rules}{fields}",
-                     text_schema(pictures=rows(number="number", shot="text", who="list", label="text")), 2600, .6, DRAMA_STYLE if drama else STYLE)
+                           ("Describe one picture for each number. All lines after a number are told over that one picture, and a slash separates them:\n" if shared else "Describe one picture for each numbered line:\n")+listing+
+                           f"\n\nRules for shot{'' if shared else ', in 45 to 80 words'}:\n{rules}{fields}{LOOKS if shared else ''}",
+                     text_schema(pictures=rows(**kinds)), 2600, .6, DRAMA_STYLE if drama else STYLE)
         with lf.editing(state, sid) as story:
             for got in answer["pictures"]:
                 item = next((s for s in story["scenes"] if 1 <= got["number"] <= len(batch) and s["id"] == batch[got["number"]-1]["id"]), None)
@@ -352,16 +394,36 @@ def shots(state, sid, name, note, check, scenes=None):
                 mentioned |= {i for w, i in names.items() if re.search(rf"\b{re.escape(w)}\b", shot.casefold())}
                 item.update(shot=shot, who=[c["id"] for c in story["cast"] if c["id"] in mentioned])
                 item["ok"]["picture"] = False
+                lines = next(g for g in lf.groups(story) if g[0] is item) if shared and not item["hold"] else []
+                for one, look in zip(lines, [*(got.get("looks") or []), *[""]*len(lines)] if lines else []):
+                    one["focus"] = looking(story, look, item["who"])
                 if not item["label"]:
                     item["label"] = tidy(got["label"], 40).upper()
         # The model sometimes skips a number. Those lines get their own question once.
         if scenes is None:
-            todo += [s["id"] for s in lf.load(state, sid)["scenes"] if not s["shot"] and s["id"] in todo[start:start+6] and todo.count(s["id"]) < 2]
+            todo += [s["id"] for s in lf.leads(lf.load(state, sid)) if not s["shot"] and s["id"] in todo[start:start+size] and todo.count(s["id"]) < 2]
 
 
 def spoken(story, item):
     who = next((c["name"] for c in story["cast"] if c["id"] == item["by"]), "")
     return f"({who} says) " if who else ""
+
+
+def share(state, sid, note, check):
+    """Spread the lines over pictures again and describe the pictures that changed."""
+    with lf.editing(state, sid) as story:
+        before = {g[0]["id"]: [s["id"] for s in g] for g in lf.groups(story)}
+        camera = {s["id"]: s["focus"] for s in story["scenes"]}
+        lf.share(story)
+        for group in lf.groups(story):
+            if before.get(group[0]["id"]) == [s["id"] for s in group]:
+                for item in group:
+                    item["focus"] = camera[item["id"]]
+            else:
+                # An empty description also tells a run that was cut off what is left to do.
+                group[0].update(shot="", who=[])
+                group[0]["ok"]["picture"] = False
+    describe(state, sid, note, check)
 
 
 def doubts(state, sid, name, note, check):
