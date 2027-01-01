@@ -189,7 +189,8 @@ def inspect_source(source,key,item,redo):
         if duration < 30:
             raise ValueError("Video too short")
         info=dict(item,file=source.name,duration=duration)
-        info["session"]=None if redo else autopilot.admission(STATE,source,INBOX)
+        info["session"]=(autopilot.redo_admission(STATE,source,INBOX,redo) if redo
+                         else autopilot.admission(STATE,source,INBOX))
         write(local,info)
         thumbnail(source, key, 0, duration * .23)
     return read(local),probe_data

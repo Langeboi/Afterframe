@@ -235,6 +235,45 @@ class Publishing(unittest.TestCase):
         self.run_scheduler()
         self.send.assert_not_called()
 
+    def test_only_the_newest_restart_uploads(self):
+        self.enable()
+        original,short,first,second=(x*20 for x in "abcd")
+        for key in (original,short,first,second):
+            self.finish(key)
+        history={short:dict(source=original,parent=original,clip=1),first:dict(source=original),second:dict(source=original)}
+        write(self.state/"redo-jobs.json",history)
+        for day in range(4):
+            with patch("time.time",return_value=time.time()+ap.DAY*day):
+                self.run_scheduler()
+        self.assertEqual([p.name for p in (self.state/"uploads").glob("*.sent")],[second+"-1.sent"])
+        # A scene redone from an older version after the restart was asked for on purpose.
+        history["e"*20]=dict(source=original,parent=original,clip=1)
+        self.assertNotIn(("e"*20,None),ap.redo_holds(history))
+
+    def test_redos_join_auto_upload_unless_the_scene_was_sent(self):
+        source=self.inbox/"Show.S01E01.mp4"
+        source.write_bytes(b"synthetic")
+        original,first="a"*20,"b"*20
+        restart=dict(source=original)
+        short=dict(source=original,parent=original,clip=2)
+        again=dict(source=original,parent=first,clip=1)
+        write(self.state/"redo-jobs.json",{first:short})
+        def session(redo):
+            return ap.redo_admission(self.state,source,self.inbox,redo)
+        self.assertIsNone(session(restart))
+        self.enable()
+        running=ap.configuration(self.state)["session"]
+        for redo in (restart,short,again):
+            self.assertEqual(session(redo),running)
+        (self.state/"uploads").mkdir(exist_ok=True)
+        for suffix in (".pending",".sent"):
+            ledger=self.state/"uploads"/f"{original}-2{suffix}"
+            write(ledger,{})
+            self.assertEqual(session(restart),running)
+            self.assertIsNone(session(short))
+            self.assertIsNone(session(again))
+            ledger.unlink()
+
     def test_activation_checks(self):
         for changed in [dict(confirm=False),dict(rights=False),dict(channel="other"),dict(perDay=0),dict(perDay=101),
                         dict(defaults=dict(self.policy["defaults"],privacy="private"))]:
