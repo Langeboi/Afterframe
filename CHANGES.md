@@ -85,3 +85,5 @@ Tests: `SMOKE=1 python3 -m unittest` in afterframe-solo (236 tests, including th
     - `longform_drama.py` plans and writes. `schedule` puts clues before their twist, and `knowledge` keeps later secrets out of earlier scenes.
     - `longform.voice_of` picks the voice of a line. Recordings are grouped by voice model, so models are not loaded back and forth.
     - Stories from earlier versions keep their recordings, pictures and voice. A story can have 900 scenes.
+48. **Choose which series uploads first.** **YouTube → Upload order** lists the titles with waiting Shorts and moves them up, down or to the top.
+    - `POST /api/settings/upload-order` saves title ids in `upload-order.json`. `autopilot.candidates` sorts by it, and without it the order is unchanged.

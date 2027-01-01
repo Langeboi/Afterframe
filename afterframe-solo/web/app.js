@@ -21,7 +21,8 @@ const paths={
  folder:'M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z',
  refresh:'M20 5v6h-6 M4 19v-6h6 M20 11a8 8 0 0 0-15-3M4 13a8 8 0 0 0 15 3',
  trash:'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
- check:'M5 12l5 5 9-10'
+ check:'M5 12l5 5 9-10',
+ up:'M12 20V5M6 11l6-6 6 6', down:'M12 4v15M6 13l6 6 6-6', top:'M5 4h14M12 21V9M6 14l6-6 6 6'
 };
 function icon(name,size=18){
  return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
@@ -125,7 +126,7 @@ function queuedId(id){
  return state.jobs.find(j=>j.key===k)?.clips.find(c=>c.index===Number(n))?.status==='Queued';
 }
 function pickBar(){
- if(!picking)return '<div class="pickBar"><button data-pick-mode="1">'+icon('check',16)+'Select Shorts</button>'+learning()+'</div>';
+ if(!picking)return '<div class="pickBar"><button data-pick-mode="1">'+icon('check',16)+'Select Shorts</button>'+(state.uploadOrder?.titles.length>1?link('youtube','Change upload order'):'')+learning()+'</div>';
  const n=picking.size;
  return '<div class="pickBar active"><b>'+n+' selected</b><button data-pick-all="1">Select all shown</button>'+
    (n?'<button data-pick-none="1">Clear</button>':'')+
@@ -560,6 +561,7 @@ document.addEventListener('click',async ev=>{
  }
  if(d.pickNone){picking.clear();draw();return}
  if(d.pickQueue||d.pickUnqueue){queueShorts([...picking],!!d.pickQueue);return}
+ if(d.uploadMove){moveUpload(b);return}
  if(d.pickDownload){downloadShorts([...picking],b);return}
  if(d.pickDelete){deleteShorts([...picking],()=>{picking=null;draw()});return}
  if(d.trash){deleteShorts([d.trash]);return}

@@ -1,4 +1,5 @@
 """Both editions use temporary media, mocked credentials and a fake YouTube client."""
+import json
 import tempfile
 import time
 import unittest
@@ -96,6 +97,42 @@ class Publishing(unittest.TestCase):
         sent=sorted(p.name for p in (self.state/"uploads").glob("a*.sent"))
         self.assertEqual(sent,["a"*20+"-1.sent","a"*20+"-2.sent"])
         self.assertEqual(read(self.state/ap.QUEUE),[])
+
+    def test_series_order_decides_what_uploads_first(self):
+        self.enable()
+        names={"a"*20:"Alpha","b"*20:"Beta","c"*20:"Cedar","d"*20:"Beta"}
+        for key,show in names.items():
+            self.finish(key,2 if show=="Alpha" else 1)
+            row=read(self.state/f"{key}.json")
+            write(self.state/f"{key}.json",dict(row,kind="tv",origin="tv",relative=f"{show}/Season 1/{key[0]}.S01E01.mkv"))
+        ap.enqueue(self.state,["a"*20+"/2"],d.clip_file)
+        def titles():
+            return json.loads(d.snapshot(None).body)["uploadOrder"]
+        def send_next():
+            """Run one upload in a free slot and name the series it came from."""
+            done=set((self.state/"uploads").glob("*.sent"))
+            write(self.state/"autopilot.json",dict(ap.configuration(self.state),slots=dict(media=0),next_at=0))
+            with patch.object(ap,"recent_uploads",return_value={}):
+                self.run_scheduler()
+            new,=set((self.state/"uploads").glob("*.sent"))-done
+            return names[new.name[:20]]
+        before=titles()
+        self.assertFalse(before["custom"])
+        self.assertEqual(before["titles"][0]["label"],"Alpha")  # picked by hand
+        self.assertEqual({t["label"]:t["count"] for t in before["titles"]},dict(Alpha=2,Beta=2,Cedar=1))
+        ids={t["label"]:t["id"] for t in before["titles"]}
+        ap.set_title_order(self.state,[ids["Cedar"],ids["Beta"],ids["Alpha"]])
+        self.assertEqual([t["label"] for t in titles()["titles"]],["Cedar","Beta","Alpha"])
+        sent=[send_next() for _ in range(5)]
+        self.assertEqual(sent,["Cedar","Beta","Beta","Alpha","Alpha"])
+        # Cedar has nothing waiting, but stays ahead of Beta when the others are moved.
+        ap.set_title_order(self.state,[ids["Alpha"],ids["Beta"]])
+        self.assertEqual(ap.title_order(self.state),[ids["Cedar"],ids["Alpha"],ids["Beta"]])
+        ap.set_title_order(self.state,[])
+        self.assertEqual(ap.title_order(self.state),[])
+        for bad in (None,["x"],[ids["Beta"]]*2,[1]):
+            with self.assertRaises(prefs.Invalid):
+                ap.set_title_order(self.state,bad)
 
     def test_queue_skips_uploaded_and_mismatched_drafts(self):
         self.old_short(count=3)

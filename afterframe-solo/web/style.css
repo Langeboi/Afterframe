@@ -383,3 +383,10 @@ dialog .clip>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
 .chip:has(input:checked){border-color:var(--rose);color:var(--rose)}
 .chip input{margin:0;width:auto;flex:none}
 .reasons .chip{white-space:nowrap;margin:0}
+.uploadOrder{list-style:none;margin:0;padding:0;max-height:430px;overflow:auto}
+.uploadOrder li{display:flex;align-items:center;gap:4px;padding:9px 18px;border-top:1px solid var(--line)}
+.uploadOrder .place{min-width:26px;color:var(--sub);font-variant-numeric:tabular-nums}
+.uploadOrder .rowLabel{flex:1;min-width:0}
+.uploadOrder .rowLabel b,.uploadOrder .rowLabel small{display:block;overflow-wrap:anywhere}
+.uploadOrder .icon:disabled{opacity:.3}
+#orderStatus:not(:empty){display:block;padding:10px 22px}

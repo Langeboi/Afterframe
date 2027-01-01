@@ -15,6 +15,7 @@ DAY = 86400
 PER_DAY = 25    # default daily limit; YouTube allows 100 API uploads per project per day
 LIMIT_BACKOFF = 3*3600   # wait after YouTube reports its upload limit, then try again
 QUEUE = "upload-queue.json"   # Shorts added by hand, sent before newly finished ones
+ORDER = "upload-order.json"   # series and movies in the order they should go out, if the owner chose one
 SAMPLES = {430432:"e45b447f67bc5384c69277537b7ca57244e1c5c833ba413a56665c5bfa00db1c",
            6070196:"c5398e40cd21b14f8597fedac4689054c07ebe6a0a275b90723616436ebf99f6"}
 
@@ -240,6 +241,75 @@ def save_queue(state,rows):
     write(state/QUEUE,[f"{key}/{n}" for key,n in rows])
 
 
+def title_id(state,key):
+    """The series or movie a finished job belongs to. Restarted versions share their title's place."""
+    try:
+        info=prefs.stored(state/f"{key}.json",{})
+        show=media.series(info) if info.get("relative") and info.get("origin") else None
+        if show:
+            return show["id"]
+        if info.get("relative") and info.get("origin"):
+            return hashlib.sha256((info["origin"]+"/"+info["relative"]).encode()).hexdigest()[:20]
+    except (OSError,ValueError,AttributeError,TypeError):
+        pass
+    return key
+
+
+def title_order(state):
+    """Title ids in the chosen upload order. Empty means the automatic order."""
+    try:
+        rows=prefs.stored(state/ORDER,[])
+    except (OSError,ValueError):
+        return []
+    if not isinstance(rows,list):
+        return []
+    return list(dict.fromkeys(x for x in rows if isinstance(x,str) and re.fullmatch("[a-f0-9]{20}",x)))
+
+
+def set_title_order(state,titles):
+    """Save which titles upload first. An empty list goes back to the automatic order."""
+    if (not isinstance(titles,list) or len(titles)>1000
+            or not all(isinstance(x,str) and re.fullmatch("[a-f0-9]{20}",x) for x in titles)
+            or len(set(titles))!=len(titles)):
+        raise prefs.Invalid("Choose the order of the series in the upload queue.")
+    rows=list(titles)
+    if rows:
+        # A title with nothing waiting right now isn't on the list. Keep it behind the one it followed.
+        previous=None
+        for title in title_order(state):
+            if title not in rows:
+                rows.insert(rows.index(previous)+1 if previous else 0,title)
+            previous=title
+    write(state/ORDER,rows[:2000])
+    t.event("Upload order changed" if rows else "Upload order set to automatic",count=len(titles))
+
+
+def by_title(state,rows):
+    """Put (key, ...) rows in the chosen title order. Titles without a place keep their order at the end."""
+    places={title:i for i,title in enumerate(title_order(state))}
+    if not places:
+        return rows
+    ids={key:title_id(state,key) for key in {row[0] for row in rows}}
+    return sorted(rows,key=lambda row:places.get(ids[row[0]],len(places)))
+
+
+def waiting_titles(state,jobs,picked):
+    """Titles with Shorts waiting to upload, in the order they go out, for the dashboard."""
+    place={short:i for i,short in enumerate(picked)}
+    rows=[]
+    for job in sorted((j for j in jobs if j["clips"]),key=lambda j:(j.get("priority") or [0]*4,-j["ts"]),reverse=True):
+        for clip in job["clips"]:
+            if clip["status"] in ("Queued","Scheduled"):
+                rows.append((job["key"],clip["index"],job))
+    rows.sort(key=lambda row:place.get(row[:2],len(place)))
+    found={}
+    for key,_,job in by_title(state,rows):
+        title=title_id(state,key)
+        label=(job.get("series") or {}).get("label") or job.get("label") or job["source"]
+        found.setdefault(title,dict(id=title,label=label,count=0))["count"]+=1
+    return list(found.values())
+
+
 def blocked(state,key,n,holds=None):
     """Why this Short can't go out automatically at all, or an empty string."""
     if holds is None:
@@ -392,7 +462,13 @@ def refused(state,config,name,key,n,exc):
 
 
 def candidates(state,config,ordered,destination,holds,picked):
-    """Shorts for this channel: the hand-picked queue first, in the order added, then new episodes."""
+    """Shorts for this channel in upload order. Without a chosen title order, the hand-picked
+    queue goes first, in the order added, then new episodes."""
+    rows=automatic_order(state,config,ordered,destination,holds,picked)
+    yield from by_title(state,list(rows)) if title_order(state) else rows
+
+
+def automatic_order(state,config,ordered,destination,holds,picked):
     paths={path.parent.name:path for path in ordered}
     fits=lambda manifest: destination in youtube.channels_for(youtube.destination(manifest))
     for key,n in picked:
