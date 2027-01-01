@@ -76,3 +76,8 @@ Tests: `SMOKE=1 python3 -m unittest` in afterframe-solo (236 tests, including th
     - `controller.media_allowed` gives way while a story task waits, and `longform_run.Turns` gives Shorts a turn every hour. No container is stopped. A task that takes the controller down three times is set aside, and a damaged task list never holds up Shorts.
     - `deploy.py` also builds the studio. If that fails, everything else starts without it.
     - Tests: `test_longform.py`, with stand-ins for the models.
+46. **Stories: realistic dramas.** Invented characters in photographs, with a portrait for every character, a likeness check of every face, automatic mending and a ready example, Table Nine. See [Realistic dramas](afterframe-solo/README.md#realistic-dramas).
+    - `faces.py` finds faces with the bundled YuNet and compares them with SFace, which is downloaded once to `ROOT/models`. Without it the pictures are still made and marked as not checked.
+    - `longform_run.draw_scene` gives each person a reference picture of their own, mends faces that do not match, draws again up to three times and keeps the best.
+    - Z-Image Turbo draws portraits and places. References keep their own shape instead of being cropped to the scene.
+    - Existing stories keep their look and are not marked as changed. Writing a drama from a topic and a voice per character are not part of this change.

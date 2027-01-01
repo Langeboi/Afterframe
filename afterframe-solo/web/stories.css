@@ -59,6 +59,16 @@ audio{height:36px;max-width:100%}
 .shot img{display:block;width:100%;aspect-ratio:1664/928;object-fit:cover}
 .shot.none{display:grid;place-items:center;aspect-ratio:1664/928;color:var(--quiet)}
 .shot+.pill{margin-top:9px;white-space:normal}
+.shot.tall img{aspect-ratio:960/1216}
+.castCard .shot.tall{max-width:300px}
+#dramaNote button{margin-top:10px}
+.faceMarks{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+.faceMarks:empty{display:none}
+.faceMarks .pill{white-space:normal}
+.faceStrip{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:7px;margin-top:8px}
+.faceStrip button{display:grid;gap:3px;padding:0;border:0;background:none}
+.faceStrip img{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}
+.faceStrip small{font-size:11px}
 .who{display:flex;flex-wrap:wrap;gap:8px 18px}
 .takes{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:9px}
 .takes button{padding:0;border:2px solid transparent;border-radius:9px;overflow:hidden}

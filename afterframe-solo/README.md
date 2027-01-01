@@ -134,6 +134,16 @@ Story Shorts are **off by default** and experimental: on real episodes they coul
 
 An edit only marks what it affects. A picture marked **Looks good** is never replaced by a run.
 
+### Realistic dramas
+
+**New story → Realistic drama** tells invented stories in photographs, with the same faces in every picture. Use invented adults only, never the name or looks of a real person. For now a drama starts from your own script or from the ready example **Table Nine**. Afterframe then suggests the cast, the places and a picture for every line.
+
+- **Portraits.** Every character gets a portrait of their own and every returning place a picture. Draw a few, choose one, and every scene copies from them. Only a new description of the face makes a portrait outdated. New clothes or another look do not.
+- **Face check.** After each drawing, Afterframe finds the faces and compares them with the portraits (`faces.py`). A face that does not match is redrawn from its portrait and set back into the picture. If that is not enough, the whole picture is drawn again, up to three times, and the best one is kept for you to judge. The version from before a face was mended stays beside it.
+- **Review.** **Characters** shows every face of a character side by side in story order and points out characters that look too much alike. **Pictures → Check faces** lists pictures with a weak match or a hidden face. The number is a likeness, not a percentage: the maker of the model puts the limit for the same person at 0.36 for real photographs. Afterframe asks for 0.42, or 0.52 when you choose **Strict**, and a little less for a face seen from the side. Drawn faces may need other limits, so trust your eyes first.
+
+Pictures with one or two people work best. A third face gets a reference too, but then no room is left for the place. YouTube asks you to mark realistic AI scenes with its **AI use** setting when you upload.
+
 **Shorts and stories share the graphics card.** The controller switches between them at safe points and no container is stopped, so Shorts continue after a story has finished, failed, been stopped or been interrupted by a restart. During a long run one TV or movie title is made every hour, unless you choose **Finish the story first** under Video. Test runs and small changes go ahead of both.
 
 The picture and voice models run in the separate `studio` container. Its image takes about 20 GB and the models are downloaded into `ROOT/models` the first time they are used:
@@ -142,6 +152,8 @@ The picture and voice models run in the separate `studio` container. Its image t
 | --- | --- | --- |
 | Qwen-Image Edit 2511 (standard for scenes) | 29 GB | 20 billion parameters. Most of it runs from system RAM on a 6 GB card, so keep about 24 GB of RAM. Apache 2.0 |
 | Ming-Image 0.2 (standard for line-ups) | 24 GB | MIT |
+| Z-Image Turbo (standard for portraits and places in dramas) | 7 GB, and 8 GB shared with klein | Apache 2.0 |
+| SFace (face check) | 39 MB | Runs on the processor, in the controller. Apache 2.0. Its authors trained it on public research collections of faces |
 | FLUX.2 klein 4B | 12 GB | For less memory or time. Apache 2.0 |
 | Qwen3-TTS 1.7B | 4 to 5 GB for each of three kinds of voice | Uses the processor when the card is too small. Apache 2.0 |
 | Kokoro | 0.4 GB | Two simple voices that need no graphics card. Apache 2.0 |

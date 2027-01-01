@@ -63,7 +63,7 @@ class FakeStudio:
         return sum(k == kind for k, _ in self.calls)
 
 
-def fake_ask(name, prompt, schema, tokens=0, warmth=0):
+def fake_ask(name, prompt, schema, tokens=0, warmth=0, style=""):
     fields = set(schema["required"])
     if fields == {"title", "chapters"}:
         return dict(title="The flower that cost a house", chapters=[dict(title="Snow", beats=["A bulb is sold."]), dict(title="Crash", beats=["Nobody bids."])])

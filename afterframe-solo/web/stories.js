@@ -20,6 +20,8 @@ function setting(name,label,options){
  if(range)return '<label class="field">'+label+'<input type="number" '+attrs+'min="'+range[0]+'" max="'+range[1]+'" step="'+(['minutes','takes'].includes(name)?1:.05)+'" value="'+value+'"></label>';
  return '<label class="field">'+label+'<textarea '+attrs+'rows="'+areaRows(value,60)+'">'+esc(value)+'</textarea></label>';
 }
+const scenePictures=()=>Object.fromEntries(storyOptions.scenePictures.map(k=>[k,storyOptions.pictures[k].name]));
+const isDrama=()=>story.settings.kind==='drama';
 const names=group=>Object.fromEntries(Object.entries(group).map(([k,v])=>[k,v.name||v]));
 
 // Replace only the rows whose content changed. A row in which someone types or listens waits until they are done.
@@ -97,21 +99,29 @@ function storyCard(s){
 }
 function storyList(){
  const work=storyNow();
- return '<div class="between storyIntro"><p>Narrated videos of 10 to 15 minutes, drawn in one style. Write or paste a script, check every piece, then make the video.</p>'+act('new',icon('plus',16)+'New story','','primary')+'</div>'+
+ return '<div class="between storyIntro"><p>Narrated videos with a picture for every line: illustrated true stories, or realistic dramas with the same faces throughout. Check every piece, then make the video.</p>'+act('new',icon('plus',16)+'New story','','primary')+'</div>'+
    (work?'<section class="panel storyWork">'+work+'</section>':'')+
    (stories?.length?'<div class="cards">'+stories.map(storyCard).join('')+'</div>':empty('stories','No stories yet','Start with a topic, such as the tulip crash of 1637, or paste a finished script.'));
 }
 function newStory(){
- dialog('New story','<form id="newStory" class="fields plain">'+field('topic','What is the story about?','','textarea','maxlength="600" placeholder="The tulip crash in Holland, 1637. How a flower came to cost more than a house"')+
+ dialog('New story','<form id="newStory" class="fields plain">'+field('kind','Kind of story','illustrated',storyOptions.kinds)+
+   '<div id="dramaNote" hidden><p>For now a drama starts from your own script below, or from the ready example. Afterframe then suggests the cast, the places and a picture for every line.</p><button type="button" id="tableNine">Create the example “Table Nine”</button></div>'+field('topic','What is the story about?','','textarea','maxlength="600" placeholder="The tulip crash in Holland, 1637. How a flower came to cost more than a house"')+
    pair(field('minutes','Length in minutes',12,'number','min="1" max="25"'),field('from','Voice, models and look from',stories[0]?.id||'',{'':'Standard settings',...Object.fromEntries(stories.map(s=>[s.id,s.title]))}))+
    '<details><summary>Paste your own script instead</summary>'+field('script','Script','','textarea','placeholder="# First chapter&#10;Your narration…"')+'<small>Every sentence or two becomes a scene with its own picture. Start a line with # to name a chapter.</small></details>'+
    '<output></output><div class="line"><button class="primary">Create story</button></div></form>');
+ $('newStory').kind.onchange=ev=>{$('dramaNote').hidden=ev.target.value!=='drama'};
+ $('tableNine').onclick=async ev=>{
+    ev.target.disabled=true;
+    try{const made=await sendStory('create',{sample:'table-nine'},'new');$('modal').close();location.hash='stories?id='+made.id+'&tab=look'}
+    catch(err){$('newStory').querySelector('output').textContent=err.message;ev.target.disabled=false}
+ };
  $('newStory').onsubmit=async ev=>{
     ev.preventDefault();
     const f=ev.target,button=f.querySelector('.primary');
+    if(f.kind.value==='drama'&&!f.script.value.trim()){f.querySelector('details').open=true;f.script.focus();f.querySelector('output').textContent='Paste a script, or create the example.';return}
     button.disabled=true;
     try{
-       const made=await sendStory('create',{topic:f.topic.value,script:f.script.value,minutes:Number(f.minutes.value),from:f.from.value},'new');
+       const made=await sendStory('create',{kind:f.kind.value,topic:f.topic.value,script:f.script.value,minutes:Number(f.minutes.value),from:f.from.value},'new');
        $('modal').close();
        location.hash='stories?id='+made.id+'&tab='+(made.scenes.length?'script':'brief');
     }catch(err){f.querySelector('output').textContent=err.message}
@@ -149,12 +159,13 @@ function storyHead(){
    (story.problem?'<div class="storyProblem"><div><b>'+esc(storyOptions.tasks[story.problem.kind])+' did not finish</b><p>'+esc(story.problem.reason)+'</p><small>Everything made before that is saved. Start it again to continue.</small></div>'+act('dismiss','Dismiss')+'</div>':'')+
    (storyError?'<div class="storyProblem"><div><b>Not saved</b><p>'+esc(storyError)+'</p></div></div>':'')+
    '<nav class="storyTabs" aria-label="Steps">'+Object.entries(TABS).map(([k,name])=>'<a href="#stories?id='+story.id+'&tab='+k+'"'+(k===storyTab?' aria-current="page"':'')+'>'+name+'<small>'+stepCount(k)+'</small></a>').join('')+'</nav>'+
-   (REVIEW[storyTab]&&n?'<div class="storyFilter">'+['all','review','changed'].map(v=>act('view',{all:'All',review:'To review',changed:'Missing or changed'}[v]+' '+inView(v).length,'data-view="'+v+'" aria-pressed="'+(v===storyView)+'"')).join('')+
+   (REVIEW[storyTab]&&n?'<div class="storyFilter">'+['all','review','changed',...(storyTab==='pictures'&&isDrama()?['faces']:[])].map(v=>act('view',{all:'All',review:'To review',changed:'Missing or changed',faces:'Check faces'}[v]+' '+inView(v).length,'data-view="'+v+'" aria-pressed="'+(v===storyView)+'"')).join('')+
      act('approve','Mark all shown as good')+'</div>':'');
 }
 function inView(view){
  const part=REVIEW[storyTab];
- return story.scenes.filter(s=>view==='all'||(view==='review'?!s.ok[part]&&(part==='line'||(part==='voice'?s.audio:s.takes.length)):
+ if(view==='faces'&&(part!=='picture'||!isDrama()))view='all';
+ return story.scenes.filter(s=>view==='all'||(view==='faces'?['check','hidden','unchecked'].includes(s.faceState):view==='review'?!s.ok[part]&&(part==='line'||(part==='voice'?s.audio:s.takes.length)):
    part==='line'?s.doubt||!s.shot:s[part+'State']!=='ready'));
 }
 const good=(s,part)=>act('good',(s.ok[part]?icon('check',14):'')+'Looks good','data-part="'+part+'" aria-pressed="'+s.ok[part]+'"','goodMark');
@@ -164,6 +175,9 @@ const number=s=>'<span class="sceneNumber">'+(story.scenes.indexOf(s)+1)+'</span
 function briefTab(){
  const drafted=story.draft,has=story.scenes.length;
  const write=drafted?act('script','Continue writing','','primary')+act('restart','Start the script over'):act('script',has?'Write a new script':'Write the script','',has?'':'primary');
+ if(isDrama())return [['idea','<section class="panel">'+head('Idea')+'<div class="fields"><label class="field">Title<input data-field="title" maxlength="100" value="'+esc(story.title)+'"></label>'+area('topic','What the story is about',story.topic,'maxlength="600"')+
+   setting('writer','Cast and pictures suggested by',storyOptions.writers)+'<small>This is a realistic drama. Start with Characters: draw the portraits and choose the ones you like. Then draw the pictures or start a test run.</small></div></section>'],
+  ['notes','<section class="panel">'+head('Notes')+'<div class="fields">'+area('notes','Your own notes',story.notes,'maxlength="60000"',4)+'</div></section>']];
  return [['idea','<section class="panel">'+head('Idea')+'<div class="fields">'+'<label class="field">Title<input data-field="title" maxlength="100" value="'+esc(story.title)+'"></label>'+area('topic','What the story is about',story.topic,'maxlength="600"')+
    pair(setting('minutes','Length in minutes'),setting('writer','Written by',storyOptions.writers))+
    setting('lookup','Facts from Wikipedia',{on:'Look up the topic. It is sent to Wikipedia as a search',off:'Use only my notes'})+
@@ -189,25 +203,65 @@ function scriptTab(){
  if(rows.length===1)rows.push(['none',empty('check','Nothing here','Every line is covered.')]);
  return rows;
 }
+const memberName=id=>story.cast.find(c=>c.id===id)?.name||'';
+// Every face of one character in story order, so a slow change shows.
+function faceStrip(c){
+ const seen=story.scenes.flatMap((s,i)=>(s.takes[s.pick]?.faces||[]).filter(f=>f.id===c.id&&f.file).map(f=>({...f,scene:i+1})));
+ return seen.length?'<div><b>In the story</b><div class="faceStrip">'+seen.map(f=>'<button data-do="face" data-scene="'+f.scene+'" title="Scene '+f.scene+'"><img loading="lazy" src="'+storyFile(f.file)+'" alt="'+esc(c.name)+' in scene '+f.scene+'"><small>'+f.scene+' · '+f.score.toFixed(2)+'</small></button>').join('')+'</div></div>':'';
+}
 function castCard(c){
- return '<section class="panel castCard"><div class="fields">'+(c.kind==='thing'&&c.picture?'<button class="shot" data-do="view" data-file="'+c.picture.file+'"><img src="'+storyFile(c.picture.file,true)+'" alt="'+esc(c.name)+'"></button>':'')+
-  '<label class="field">Name<input data-cast="name" maxlength="40" value="'+esc(c.name)+'"></label><label class="field">'+(c.kind==='person'?'Hair and clothes':'What it is and how it looks')+'<textarea data-cast="looks" maxlength="600" rows="'+areaRows(c.looks,40)+'">'+esc(c.looks)+'</textarea></label>'+
-  '<div class="line">'+(c.kind==='thing'?(c.state==='ready'?'':stateMark(c.state,'Picture'))+act('object',c.picture?'Draw again':'Draw'):'')+act('uncast','Remove')+'</div></div></section>';
+ const face=isDrama()&&c.kind==='person',picture=face?c.portraits[c.portrait]:c.picture;
+ const twins=story.alike.filter(x=>face&&x.includes(c.id)).map(x=>memberName(x[0]===c.id?x[1]:x[0])).filter(Boolean);
+ return '<section class="panel castCard"><div class="fields">'+(c.kind!=='person'||face?picture?'<button class="shot'+(face?' tall':'')+'" data-do="view" data-file="'+picture.file+'"><img src="'+storyFile(picture.file,true)+'" alt="'+esc(c.name)+'"></button>':'':'')+
+  (face&&c.portraits.length>1?'<div class="takes">'+c.portraits.map((x,i)=>'<button data-do="portrait" data-n="'+i+'" aria-pressed="'+(i===c.portrait)+'" aria-label="Use portrait '+(i+1)+'"><img loading="lazy" src="'+storyFile(x.file,true)+'" alt=""></button>').join('')+'</div>':'')+
+  '<label class="field">Name<input data-cast="name" maxlength="40" value="'+esc(c.name)+'"></label>'+
+  (face?'<label class="field">Age, hair and face. Stays the same in every picture<textarea data-cast="face" maxlength="600" rows="'+areaRows(c.face,40)+'">'+esc(c.face)+'</textarea></label>':'')+
+  '<label class="field">'+(face?'Clothes':c.kind==='person'?'Hair and clothes':'What it is and how it looks')+'<textarea data-cast="looks" maxlength="600" rows="'+areaRows(c.looks,40)+'">'+esc(c.looks)+'</textarea></label>'+
+  (twins.length?'<div class="doubt"><span>Looks a lot like '+esc(twins.join(' and '))+'. Give one of them another age, hair colour or face shape, or the pictures may mix them up.</span></div>':'')+
+  '<div class="line">'+(c.kind!=='person'||face?(c.state==='ready'?'':stateMark(c.state,face?'Portrait':'Picture'))+act('object',picture?(face?'Draw another portrait':'Draw again'):'Draw'):'')+act('uncast','Remove')+'</div>'+(face?faceStrip(c):'')+'</div></section>';
+}
+const castHeading=(title,about,kind,button,room=true)=>'<div class="between storyTools"><div><h2>'+title+'</h2>'+(about?'<small>'+about+'</small>':'')+'</div>'+(room?act('addCast',button,'data-kind="'+kind+'"'):'')+'</div>';
+function styleRow(){
+ return ['style','<section class="panel">'+head('Style of this story')+'<div class="fields">'+setting('world','Place and period')+setting('figure','How every person is drawn')+setting('look',isDrama()?'How the photographs look':'Drawing style')+
+   pair(setting('sheet',isDrama()?'Model for portraits, places and objects':'Model for line-ups and objects',names(storyOptions.pictures)),setting('picture','Model for scenes',scenePictures()))+
+   '<small>'+esc(storyOptions.pictures[story.settings.picture].about)+'</small><div class="line">'+act('standard',isDrama()?'Back to the standard film look':'Back to the standard stick figure style')+'</div></div></section>'];
+}
+function dramaTab(){
+ const of=kind=>story.cast.filter(c=>c.kind===kind),people=of('person'),todo=story.cast.filter(c=>c.state!=='ready').length,f=story.counts.faces;
+ const checked=f.good+f.check+f.hidden;
+ return [['sheet','<section class="panel">'+head('Faces')+'<div class="fields"><p>Every picture copies each face from the portrait below. Choose portraits you like before drawing scenes, because another portrait marks that character’s pictures as changed.</p>'+
+   setting('match','How closely a face must match its portrait',storyOptions.matches)+
+   (checked?'<p><b>'+f.good+' of '+checked+'</b> pictures with people match their portraits.'+(f.check?' '+plural(f.check,'picture needs','pictures need')+' a look.':'')+(f.hidden?' '+f.hidden+' hide a face.':'')+'</p>':'')+
+   '<div class="line">'+(todo?act('cast','Draw '+plural(todo,'missing or changed picture'),'','primary'):'')+(story.scenes.some(s=>s.takes.length)?act('recheck','Compare all faces again'):'')+'</div>'+
+   '<small>A face that does not match is redrawn inside its picture, and then the whole picture up to three times. The best one is kept for you to judge. The number is the likeness: 1 is identical, and the same person is usually above 0.36.</small></div></section>'],
+  ['people',castHeading('Characters','Invented adults only. Different ages, hair colours and face shapes help.','person','Add character',people.length<6)],
+  ...people.map(c=>[c.id,castCard(c),'castCell']),
+  ['places',castHeading('Places','Locations that return. Each scene there copies from this picture.','place','Add place')],
+  ...of('place').map(c=>[c.id,castCard(c),'castCell']),
+  ['things',castHeading('Objects','Things that matter in the plot, such as a letter.','thing','Add object')],
+  ...of('thing').map(c=>[c.id,castCard(c),'castCell']),
+  styleRow()];
 }
 function lookTab(){
+ if(isDrama())return dramaTab();
  const people=story.cast.filter(c=>c.kind==='person'),things=story.cast.filter(c=>c.kind==='thing'),sheet=story.sheets[story.sheet];
  return [['sheet','<section class="panel">'+head('Character line-up',stateMark(story.sheetState==='none'?'ready':story.sheetState,'Line-up'))+'<div class="fields">'+
    (sheet?'<button class="shot wide" data-do="view" data-file="'+sheet.file+'"><img src="'+storyFile(sheet.file)+'" alt="All characters side by side"></button>':'')+
    (story.sheets.length>1?'<div class="takes">'+story.sheets.map((x,i)=>'<button data-do="sheet" data-n="'+i+'" aria-pressed="'+(i===story.sheet)+'" aria-label="Use line-up '+(i+1)+'"><img loading="lazy" src="'+storyFile(x.file,true)+'" alt=""></button>').join('')+'</div>':'')+
    '<div class="line">'+(people.length?act('cast',sheet?'Draw another line-up':'Draw the line-up','','primary'):'')+'</div>'+
    '<small>Every scene copies its characters from this picture, so check it before a full run. Another line-up marks the pictures with characters as changed.</small></div></section>'],
-  ['people','<div class="between storyTools"><h2>Characters</h2>'+(people.length<6?act('addCast','Add character','data-kind="person"'):'')+'</div>'],
+  ['people',castHeading('Characters','','person','Add character',people.length<6)],
   ...people.map(c=>[c.id,castCard(c),'castCell']),
-  ['things','<div class="between storyTools"><div><h2>Objects</h2><small>Things that must look the same every time and are easy to get wrong.</small></div>'+act('addCast','Add object','data-kind="thing"')+'</div>'],
+  ['things',castHeading('Objects','Things that must look the same every time and are easy to get wrong.','thing','Add object')],
   ...things.map(c=>[c.id,castCard(c),'castCell']),
-  ['style','<section class="panel">'+head('Style of this story')+'<div class="fields">'+setting('world','Place and period')+setting('figure','How every person is drawn')+setting('look','Drawing style')+
-   pair(setting('sheet','Model for line-ups and objects',names(storyOptions.pictures)),setting('picture','Model for scenes',names(storyOptions.pictures)))+
-   '<small>'+esc(storyOptions.pictures[story.settings.picture].about)+'</small><div class="line">'+act('standard','Back to the standard stick figure style')+'</div></div></section>']];
+  styleRow()];
+}
+// What the face check says about one picture.
+function faceMark(s){
+ if(s.faceState==='none')return '';
+ if(s.faceState==='unchecked')return pill('Faces not checked','wait');
+ return (s.takes[s.pick].faces||[]).map(f=>f.score===null?pill(memberName(f.id)+': face not visible','wait'):
+   pill(memberName(f.id)+' '+f.score.toFixed(2),f.score>=storyOptions.limits[story.settings.match]-(f.turned?storyOptions.turned:0)?'good':'bad')).join('');
 }
 function voiceTab(){
  if(!story.scenes.length)return [['none',empty('stories','No script yet','The narration follows the script.')]];
@@ -225,12 +279,12 @@ function voiceTab(){
 }
 function picturesTab(){
  if(!story.scenes.length)return [['none',empty('stories','No script yet','The pictures follow the script.')]];
- const c=story.counts,rows=[['tools','<section class="panel"><div class="fields">'+pair(setting('picture','Picture model',names(storyOptions.pictures)),setting('takes','Versions of each picture'))+
+ const c=story.counts,rows=[['tools','<section class="panel"><div class="fields">'+pair(setting('picture','Picture model',scenePictures()),setting('takes','Versions of each picture'))+
    '<div class="line">'+act('drawAll',c.draw?'Draw '+plural(c.draw,'picture'):'All pictures are drawn',c.draw?'':'disabled','primary')+'</div>'+
    '<small>'+esc(storyOptions.pictures[story.settings.picture].about)+(c.kept?' '+plural(c.kept,'picture')+' marked as good will stay, although the description changed since.':'')+'</small></div></section>']];
  for(const s of inView(storyView)){
     const take=s.takes[s.pick];
-    rows.push([s.id,'<div class="sceneRow">'+number(s)+'<div class="sceneMain pictureRow"><div>'+(take?'<button class="shot" data-do="look"><img loading="lazy" src="'+storyFile(take.file,true)+'" alt="Picture of scene '+(story.scenes.indexOf(s)+1)+'">'+(s.takes.length>1?'<span class="duration">'+(s.pick+1)+' of '+s.takes.length+'</span>':'')+'</button>':'<div class="shot none">'+icon('stories',28)+'</div>')+stateMark(s.pictureState,'Picture')+'</div>'+
+    rows.push([s.id,'<div class="sceneRow">'+number(s)+'<div class="sceneMain pictureRow"><div>'+(take?'<button class="shot" data-do="look"><img loading="lazy" src="'+storyFile(take.file,true)+'" alt="Picture of scene '+(story.scenes.indexOf(s)+1)+'">'+(s.takes.length>1?'<span class="duration">'+(s.pick+1)+' of '+s.takes.length+'</span>':'')+'</button>':'<div class="shot none">'+icon('stories',28)+'</div>')+'<div class="faceMarks">'+stateMark(s.pictureState,'Picture')+faceMark(s)+'</div></div>'+
      '<div class="pictureText"><p class="spoken">'+esc(s.line)+'</p>'+area('shot','What the picture shows',s.shot,'maxlength="1500"',areaRows(s.shot,62))+
      (story.cast.length?'<div class="who">'+story.cast.map(m=>'<label class="check"><input type="checkbox" data-who="'+m.id+'"'+(s.who.includes(m.id)?' checked':'')+'>'+esc(m.name)+'</label>').join('')+'</div>':'')+
      '<label class="field">Text label on the picture<input data-field="label" maxlength="60" placeholder="Usually empty" value="'+esc(s.label)+'"></label>'+
@@ -289,8 +343,8 @@ function runDialog(kind){
     const voices=list.filter(s=>s.voiceState!=='ready');
     const speech=voices.reduce((t,s)=>t+s.seconds,0)*(story.speed.voice||0),drawing=draws*(story.speed.picture||0);
     const sure=(!draws||story.speed.picture)&&(!voices.length||story.speed.voice);
-    $('estimate').innerHTML='<ul><li>'+plural(voices.length,'recording')+'</li>'+(['missing','changed'].includes(story.sheetState)?'<li>A new character line-up. The pictures with characters are drawn from it</li>':'')+'<li>'+plural(draws,'picture')+'</li><li>A video of '+lengthLabel(list.reduce((t,s)=>t+s.seconds,0))+'</li></ul>'+
-      '<small>'+(sure?'Takes '+waitLabel(speech+drawing+list.length*2)+' at the speed measured on this server.':'There is no time estimate until this model has been used once here. The first use also downloads it.')+(c.kept&&kind==='full'?' '+plural(c.kept,'changed picture')+' marked as good will stay.':'')+'</small>';
+    $('estimate').innerHTML='<ul><li>'+plural(voices.length,'recording')+'</li>'+(['missing','changed'].includes(story.sheetState)?(isDrama()?'<li>The missing or changed portraits, places and objects</li>':'<li>A new character line-up. The pictures with characters are drawn from it</li>'):'')+'<li>'+plural(draws,'picture')+'</li><li>A video of '+lengthLabel(list.reduce((t,s)=>t+s.seconds,0))+'</li></ul>'+
+      '<small>'+(sure?'Takes '+waitLabel(speech+drawing+list.length*2)+' at the speed measured on this server.'+(isDrama()?' Pictures whose faces do not match at first take two to six times as long.':''):'There is no time estimate until this model has been used once here. The first use also downloads it.')+(c.kept&&kind==='full'?' '+plural(c.kept,'changed picture')+' marked as good will stay.':'')+'</small>';
  };
  f.oninput=show;
  show();
@@ -323,10 +377,10 @@ function pictureDialog(s){
  const take=s.takes[s.pick],i=story.scenes.indexOf(s);
  if(!take)return;
  dialog('Scene '+(i+1),'<div class="fields plain"><a href="'+storyFile(take.file)+'" target="_blank"><img class="full" src="'+storyFile(take.file)+'" alt=""></a>'+
-   '<small>'+esc(storyOptions.pictures[take.model]?.name||take.model)+' · '+secondsLabel(take.seconds)+(take.change?' · Changed: '+esc(take.change):'')+'</small>'+
+   '<small>'+esc(storyOptions.pictures[take.model]?.name||take.model)+' · '+secondsLabel(take.seconds)+(take.change?' · Changed: '+esc(take.change):'')+(take.mended?' · Face mended: '+esc(take.mended.map(memberName).join(', ')):take.extra?' · Before the face was mended':'')+(take.tries>1?' · Best of '+take.tries+' drawings':'')+'</small>'+
    (s.takes.length>1?'<div class="takes">'+s.takes.map((x,n)=>'<button data-pick-take="'+n+'" aria-pressed="'+(n===s.pick)+'" aria-label="Use version '+(n+1)+'"><img src="'+storyFile(x.file,true)+'" alt=""></button>').join('')+'</div>':'')+
    '<form id="changeForm" class="fields plain">'+field('note','Change something in this picture','','textarea','maxlength="600" placeholder="Give the merchant a red hat. Remove the lamp on the table"')+
-   pair(field('model','With this model',story.settings.picture,names(storyOptions.pictures)),field('count','Versions',1,'number','min="1" max="4"'))+
+   pair(field('model','With this model',story.settings.picture,scenePictures()),field('count','Versions',1,'number','min="1" max="4"'))+
    '<output></output><div class="line"><button class="primary">Change this picture</button><button type="button" id="drawNew">Draw a new one instead</button></div>'+
    '<small>Both keep the versions you have. Pick another model to compare them on the same scene.</small></form></div>');
  $('modal').classList.add('wide');
@@ -379,18 +433,23 @@ const storyActions={
  remove:(b,s)=>confirmStory('Remove this scene?','“'+s.line+'” is removed together with its recording and pictures.','Remove',()=>sendStory('remove',{id:s.id})),
  cast:()=>tryStory('run',{kind:'cast'}),
  sheet:b=>tryStory('save',{sheet:Number(b.dataset.n)}),
+ portrait:(b,s,row)=>{const c=story.cast.find(x=>x.id===row.dataset.row);return tryStory('cast-save',{id:c.id,name:c.name,looks:c.looks,face:c.face,portrait:Number(b.dataset.n)})},
+ face:b=>{const s=story.scenes[Number(b.dataset.scene)-1];if(s)pictureDialog(s)},
+ recheck:()=>tryStory('run',{kind:'faces'}),
  object:(b,s,row)=>tryStory('run',{kind:'object',object:row.dataset.row}),
  uncast:(b,s,row)=>confirmStory('Remove from the story?','It is also taken out of the scenes it appears in. The picture descriptions stay as they are.','Remove',()=>sendStory('cast-remove',{id:row.dataset.row})),
  addCast:b=>{
-    const person=b.dataset.kind==='person';
-    dialog(person?'Add a character':'Add an object','<form id="castForm" class="fields plain">'+field('name','Name, as used in the script','','text','maxlength="40" required')+field('looks',person?'Hair, hat and clothes':'What it is and how it looks','','textarea','maxlength="600" required')+'<output></output><div class="line"><button class="primary">Add</button></div></form>');
+    const kind=b.dataset.kind,person=kind==='person',face=person&&isDrama();
+    dialog(person?'Add a character':kind==='place'?'Add a place':'Add an object','<form id="castForm" class="fields plain">'+field('name','Name, as used in the script','','text','maxlength="40" required')+
+      (face?field('face','Age, hair and face','','textarea','maxlength="600" required placeholder="a woman of 34 with dark curly hair, green eyes, light freckles"'):'')+
+      field('looks',face?'Clothes':person?'Hair, hat and clothes':'What it is and how it looks','','textarea','maxlength="600" required')+'<output></output><div class="line"><button class="primary">Add</button></div></form>');
     $('castForm').onsubmit=async ev=>{
        ev.preventDefault();
-       try{await sendStory('cast-add',{kind:b.dataset.kind,name:ev.target.elements.name.value,looks:ev.target.looks.value});$('modal').close();drawStories()}
+       try{await sendStory('cast-add',{kind:b.dataset.kind,name:ev.target.elements.name.value,looks:ev.target.looks.value,...(face?{face:ev.target.face.value}:{})});$('modal').close();drawStories()}
        catch(err){ev.target.querySelector('output').textContent=err.message}
     };
  },
- standard:()=>tryStory('save',{settings:{look:storyOptions.defaults.look,figure:storyOptions.defaults.figure}}),
+ standard:()=>tryStory('save',{settings:{look:storyOptions.presets[story.settings.kind].look,figure:storyOptions.presets[story.settings.kind].figure}}),
  record:(b,s)=>tryStory('run',{kind:'voice',...(b.dataset.scene?{scenes:[s.id]}:{})}),
  listen:()=>listen(0),
  voices:()=>tryStory('run',{kind:'voices',scenes:[story.scenes[0].id]}),
@@ -418,7 +477,7 @@ document.addEventListener('click',async ev=>{
  for(let i=0;storyBusy&&i<50;i++)await new Promise(r=>setTimeout(r,60));
  const scene=story?.scenes.find(s=>s.id===row?.dataset.row);
  await storyActions[b.dataset.do](b,scene,row);
- if(['test','full','script','record','drawAll','redraw','cast','object','stop'].includes(b.dataset.do))update();
+ if(['test','full','script','record','drawAll','redraw','cast','object','recheck','stop'].includes(b.dataset.do))update();
 });
 document.addEventListener('input',ev=>{
  if(page==='stories'&&ev.target.closest('#storyBody')&&!ev.target.matches('[type=checkbox],select'))ev.target.dataset.unsaved='1';
@@ -429,7 +488,7 @@ document.addEventListener('change',async ev=>{
  let op='save',data;
  const numeric=el.type==='number',value=numeric?(el.value===''?null:Number(el.value)):el.value;
  if(d.setting)data={settings:{[d.setting]:value}};
- else if(d.cast){op='cast-save';data={id:row.dataset.row,name:row.querySelector('[data-cast=name]').value,looks:row.querySelector('[data-cast=looks]').value}}
+ else if(d.cast){op='cast-save';data={id:row.dataset.row,name:row.querySelector('[data-cast=name]').value,looks:row.querySelector('[data-cast=looks]').value,...(row.querySelector('[data-cast=face]')?{face:row.querySelector('[data-cast=face]').value}:{})}}
  else if(d.who){op='scene';data={id:row.dataset.row,who:[...row.querySelectorAll('[data-who]:checked')].map(x=>x.dataset.who)}}
  else if(d.field?.startsWith('publish-'))data={publish:{title:row.querySelector('[data-field=publish-title]').value,description:row.querySelector('[data-field=publish-description]').value}};
  else if(d.field&&['title','topic','notes','facts'].includes(d.field))data={[d.field]:value};

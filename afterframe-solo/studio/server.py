@@ -161,6 +161,8 @@ def drawing(data):
     if not (256 <= width <= 2048 and 256 <= height <= 2048 and width % 32 == 0 and height % 32 == 0 and 0 <= seed < 2**53):
         raise ValueError("Invalid picture size or seed")
     images = [base64.b64decode(x, validate=True) for x in data.get("images", [])]
+    if family == "zimage" and images:
+        raise ValueError("This model cannot copy from pictures")
     if len(images) > 3:
         raise ValueError("Use at most three reference pictures")
     return dict(model=data["model"], prompt=data["prompt"], width=width, height=height, seed=seed, images=images)

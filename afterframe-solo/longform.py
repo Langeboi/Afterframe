@@ -16,7 +16,7 @@ from common import read, write
 from preferences import Invalid
 
 ID = re.compile("story-[0-9a-f]{8}")
-FILE = re.compile(r"(?:picture|voice|sheet|object)-[a-z0-9]+-[0-9a-f]{8}(?:-small)?\.(?:jpg|wav)|(?:test|full|part)\.(?:mp4|srt)")
+FILE = re.compile(r"(?:picture|voice|sheet|object|portrait|face)-[a-z0-9]+-[0-9a-f]{8}(?:-small)?\.(?:jpg|wav)|(?:test|full|part)\.(?:mp4|srt)")
 WORDS_PER_MINUTE = 150
 SCENE_LIMIT = 400
 WIDTH, HEIGHT = 1664, 928
@@ -29,12 +29,23 @@ FIGURE = ("a stick figure person: a round plain white head with two black dot ey
 TONE = ("Speak like a warm, engaging documentary storyteller talking to one friend. Natural pace, varied intonation, "
         "a little suspense.")
 
+# Realistic stories show invented adults. The words "photograph" and "skin" do more for realism than long lists of camera terms.
+DRAMA_LOOK = ("A photograph from a modern film drama. Natural skin with pores and small flaws, real fabric, soft practical light, 35 mm lens, shallow depth of field, "
+              "restrained colours. Nobody looks at the camera. No text.")
+DRAMA_FIGURE = "a real, fully dressed adult with natural proportions and a believable, subtle expression"
+
 PICTURES = {
     "qwen": ("Qwen-Image, quick", "20 billion parameters, 4 passes. About 29 GB to download once."),
     "qwen-full": ("Qwen-Image, full quality", "The same model with 40 double passes. Can take an hour for one picture."),
     "ming": ("Ming-Image 0.2", "Strong at reading long descriptions. About 24 GB to download once."),
     "klein": ("FLUX.2 klein 4B", "The fastest, with simpler pictures and more mistakes. About 12 GB to download once."),
+    "zimage": ("Z-Image Turbo", "Realistic portraits and places. It cannot copy a face, so it does not draw scenes. About 15 GB to download once."),
 }
+TURNED = .12
+SCENE_PICTURES = {k: v for k, v in PICTURES.items() if k != "zimage"}
+KINDS = {"illustrated": "Illustrated, true stories", "drama": "Realistic drama"}
+# How closely a face must resemble its portrait. See faces.py.
+MATCHES = {"normal": ("Normal", .42), "strict": ("Strict", .52), "off": ("Do not check faces", None)}
 VOICES = {
     "ryan": ("Ryan · energetic man", dict(engine="qwen", speaker="Ryan")),
     "aiden": ("Aiden · clear American man", dict(engine="qwen", speaker="Aiden")),
@@ -47,13 +58,16 @@ VOICES = {
     "emma": ("Emma · simple and fast, no graphics card", dict(engine="kokoro", speaker="bf_emma")),
 }
 DEFAULTS = dict(minutes=12, picture="qwen", sheet="ming", takes=1, voice="ryan", tone=TONE, speed=1.0, pause=.35,
-                motion="off", music="off", share="turns", writer="auto", lookup="on", look=LOOK, figure=FIGURE, world="")
+                motion="off", music="off", share="turns", writer="auto", lookup="on", look=LOOK, figure=FIGURE, world="",
+                kind="illustrated", match="normal")
+PRESETS = {"illustrated": dict(kind="illustrated", look=LOOK, figure=FIGURE, sheet="ming", motion="off", lookup="on"),
+           "drama": dict(kind="drama", look=DRAMA_LOOK, figure=DRAMA_FIGURE, sheet="zimage", picture="qwen", voice="anchor", motion="slow", lookup="off")}
 WRITERS = {"auto": "Automatic", "qwen3:4b": "Qwen 3 · 4B, fast", "qwen3:8b": "Qwen 3 · 8B", "qwen3:14b": "Qwen 3 · 14B, partly in system memory",
            "qwen3:30b-a3b": "Qwen 3 · 30B MoE, needs about 20 GB of free memory"}
-CHOICES = dict(writer=WRITERS, lookup=("on", "off"), picture=PICTURES, sheet=PICTURES, voice=VOICES, motion=("off", "slow"), music=("off", "ambient", "tension"), share=("turns", "first"))
+CHOICES = dict(writer=WRITERS, lookup=("on", "off"), picture=SCENE_PICTURES, sheet=PICTURES, voice=VOICES, motion=("off", "slow"), music=("off", "ambient", "tension"), share=("turns", "first"), kind=KINDS, match=MATCHES)
 RANGES = dict(minutes=(1, 25), takes=(1, 4), speed=(.8, 1.25), pause=(0, 3))
 TASKS = {"script": "Writing the script", "rewrite": "Rewriting a line", "shots": "Planning pictures", "facts": "Checking facts",
-         "cast": "Drawing the characters", "object": "Drawing an object", "voice": "Recording", "voices": "Comparing voices", "picture": "Drawing pictures", "change": "Changing a picture",
+         "cast": "Drawing the characters", "object": "Drawing a reference", "faces": "Comparing faces", "voice": "Recording", "voices": "Comparing voices", "picture": "Drawing pictures", "change": "Changing a picture",
          "video": "Making the video", "test": "Test run", "full": "Full run"}
 
 
@@ -80,8 +94,19 @@ def locked(state):
         yield
 
 
+def upgraded(story):
+    """Stories from before an update lack the newer settings."""
+    story["settings"] = {**DEFAULTS, **story["settings"]}
+    story.setdefault("alike", [])
+    for member in story["cast"]:
+        member.setdefault("face", "")
+        member.setdefault("portraits", [])
+        member.setdefault("portrait", 0)
+    return story
+
+
 def load(state, sid):
-    return read(folder(state, sid)/"story.json")
+    return upgraded(read(folder(state, sid)/"story.json"))
 
 
 @contextmanager
@@ -89,7 +114,7 @@ def editing(state, sid):
     """Read, change and save one story. Nothing is saved when the block raises."""
     with locked(state):
         path = folder(state, sid)/"story.json"
-        story = read(path)
+        story = upgraded(read(path))
         yield story
         story["changed"] = time.time()
         write(path, story)
@@ -154,12 +179,24 @@ def pieces(script):
 
 
 def create(state, data):
-    if set(data)-{"title", "topic", "notes", "script", "minutes", "from"}:
+    if set(data)-{"title", "topic", "notes", "script", "minutes", "from", "kind", "sample"}:
         raise Invalid("Unexpected story fields.")
     settings = dict(DEFAULTS)
     if data.get("from"):
         # A new story can start with the voice, models and look of an earlier one.
         settings.update({k: v for k, v in load(state, data["from"])["settings"].items() if k in DEFAULTS and k != "world"})
+    sample = None
+    if data.get("sample") is not None:
+        import longform_samples
+        sample = longform_samples.SAMPLES.get(data["sample"]) if isinstance(data["sample"], str) else None
+        if sample is None:
+            raise Invalid("Choose a listed example.")
+        data = {**data, "kind": sample["kind"], "title": sample["title"], "topic": sample["topic"], "script": ""}
+    kind = data.get("kind") or settings["kind"]
+    if not isinstance(kind, str) or kind not in KINDS:
+        raise Invalid("Choose a listed kind of story.")
+    if kind != settings["kind"]:
+        settings.update(PRESETS[kind])
     if data.get("minutes") is not None:
         settings = checked_settings({**settings, "minutes": data["minutes"]})
     topic = text(data.get("topic", ""), 600, "the topic")
@@ -169,9 +206,11 @@ def create(state, data):
         raise Invalid("Enter a topic or paste a script.")
     story = dict(id="story-"+secrets.token_hex(4), created=time.time(), changed=time.time(), title=title, topic=topic,
                  notes=text(data.get("notes", ""), 60000, "the notes", lines=True), facts="", sources=[], settings=settings, cast=[],
-                 sheets=[], sheet=0, scenes=[], samples={}, publish=dict(title="", description=""), videos={}, problem=None, draft=None, before=None, count=0)
+                 sheets=[], sheet=0, scenes=[], samples={}, publish=dict(title="", description=""), videos={}, problem=None, draft=None, before=None, alike=[], count=0)
     for chapter, line in pieces(script):
         story["scenes"].append(scene(story, text(line, 600, "each sentence"), chapter=chapter))
+    if sample:
+        fill(story, sample)
     if len(story["scenes"]) > SCENE_LIMIT:
         raise Invalid(f"This script needs more than {SCENE_LIMIT} pictures. Split it into two stories.")
     with locked(state):
@@ -179,6 +218,20 @@ def create(state, data):
         path.mkdir()
         write(path/"story.json", story)
     return story
+
+
+def member(story, kind, name, looks, face=""):
+    return dict(id=next_id(story, "c"), kind=kind, name=name, looks=looks, face=face, picture=None, portraits=[], portrait=0)
+
+
+def fill(story, sample):
+    """Copy a ready example into a new story."""
+    story["settings"]["world"] = sample["world"]
+    for kind, name, looks, face in sample["cast"]:
+        story["cast"].append(member(story, kind, name, looks, face))
+    ids = {c["name"]: c["id"] for c in story["cast"]}
+    for chapter, line, shot, who in sample["scenes"]:
+        story["scenes"].append(scene(story, line, chapter=chapter, shot=shot, who=[c["id"] for c in story["cast"] if c["id"] in [ids[w] for w in who]]))
 
 
 def checked_settings(data):
@@ -216,6 +269,56 @@ def chosen_sheet(story):
     return ""
 
 
+def portrait(member):
+    """The approved portrait of a character in a realistic story."""
+    return member["portraits"][member["portrait"]] if member["portraits"] else None
+
+
+def portrait_digest(member):
+    """Only a new description of the face makes a portrait outdated. Every picture depends on it, so other edits leave it alone."""
+    return digest(member["face"])
+
+
+def portrait_state(member):
+    take = portrait(member)
+    return "missing" if not take else "ready" if take["digest"] == portrait_digest(member) else "changed"
+
+
+def models(story, item):
+    """What a realistic scene copies from, at most three pictures: first the faces, then the place, then an object."""
+    cast = people(story, item)
+    faces = [c for c in cast if c["kind"] == "person" and c["portraits"]][:3]
+    rest = [c for kind in ("place", "thing") for c in cast if c["kind"] == kind and c["picture"]]
+    return faces+rest[:3-len(faces)]
+
+
+def reference_file(member):
+    return portrait(member)["file"] if member["kind"] == "person" else member["picture"]["file"]
+
+
+def face_state(story, item):
+    """Whether the people in the chosen picture look like their portraits: good, check, hidden, unchecked or none."""
+    limit = MATCHES[story["settings"]["match"]][1]
+    take = chosen(item)
+    if story["settings"]["kind"] != "drama" or limit is None or not take or not any(c["kind"] == "person" for c in people(story, item)):
+        return "none"
+    if take.get("faces") is None:
+        return "unchecked"
+    if not all(passed(f, limit) for f in take["faces"] if f["score"] is not None):
+        return "check"
+    return "hidden" if any(f["score"] is None for f in take["faces"]) else "good"
+
+
+def passed(face, limit):
+    """A face seen from the side looks less like its portrait, so it gets some leeway."""
+    return face["score"] >= limit-(TURNED if face["turned"] else 0)
+
+
+def drawn(item):
+    """Versions that were asked for. A picture from before its faces were mended is kept beside them but not counted."""
+    return sum(not x.get("extra") for x in item["takes"])
+
+
 def object_state(member):
     """An object has its own reference picture, so a tulip root looks the same everywhere and never like a lamp."""
     if not member["picture"]:
@@ -234,6 +337,9 @@ def references(story, item):
 def picture_digest(story, item):
     settings = story["settings"]
     cast = people(story, item)
+    if settings["kind"] == "drama":
+        return digest("drama", item["shot"], [(c["name"], c["looks"], c["face"]) for c in cast], settings["look"], settings["figure"], settings["world"],
+                      [reference_file(c) for c in models(story, item)])
     sheet, thing = references(story, item)
     return digest(item["shot"], [(c["name"], c["looks"]) for c in cast], settings["look"], settings["figure"], settings["world"],
                   sheet, thing and thing["picture"]["file"])
@@ -368,22 +474,27 @@ def edit_cast(story, op, cid, data):
         if len(story["cast"]) >= 12:
             raise Invalid("A story can have at most 12 characters and objects.")
         kind = data.get("kind")
-        if kind not in ("person", "thing"):
+        if kind not in ("person", "thing", "place") or (kind == "place" and story["settings"]["kind"] != "drama"):
             raise Invalid("Choose a character or an object.")
-        member = dict(id=next_id(story, "c"), kind=kind, name="", looks="", picture=None)
-        story["cast"].append(member)
+        one = member(story, kind, "", "")
+        story["cast"].append(one)
     else:
-        member = find(story["cast"], cid, "Character")
+        one = find(story["cast"], cid, "Character")
     if op == "cast-remove":
-        story["cast"].remove(member)
+        story["cast"].remove(one)
         for item in story["scenes"]:
             item["who"] = [x for x in item["who"] if x != cid]
         return
     name = text(data.get("name"), 40, "the name", required=True)
-    if any(c is not member and c["name"].casefold() == name.casefold() for c in story["cast"]):
+    if any(c is not one and c["name"].casefold() == name.casefold() for c in story["cast"]):
         raise Invalid("Another character already has that name.")
-    member.update(name=name, looks=text(data.get("looks"), 600, "the looks", required=True))
-    if member["kind"] == "person" and sum(c["kind"] == "person" for c in story["cast"]) > 6:
+    one.update(name=name, looks=text(data.get("looks"), 600, "the looks", required=True),
+               face=text(data.get("face", one["face"]), 600, "the face"))
+    if "portrait" in data:
+        if type(data["portrait"]) is not int or not 0 <= data["portrait"] < len(one["portraits"]):
+            raise Invalid("Choose one of the drawn portraits.")
+        one["portrait"] = data["portrait"]
+    if one["kind"] == "person" and sum(c["kind"] == "person" for c in story["cast"]) > 6:
         raise Invalid("Draw at most 6 characters. Describe minor people in the picture text instead.")
 
 
@@ -394,6 +505,8 @@ def save(story, data):
         if key in limits:
             story[key] = text(value, limits[key][0], "the "+key, lines=limits[key][1], required=key == "title")
         elif key == "settings":
+            if isinstance(value, dict) and value.get("kind", story["settings"]["kind"]) != story["settings"]["kind"]:
+                raise Invalid("Start a new story to change its kind.")
             story["settings"] = checked_settings({**story["settings"], **value} if isinstance(value, dict) else value)
         elif key == "publish":
             if not isinstance(value, dict) or set(value) != {"title", "description"}:
@@ -442,6 +555,7 @@ def request(state, sid, data):
         raise Invalid("Ask for 1 to 4 versions.")
     with editing(state, sid) as story:
         known = {item["id"] for item in story["scenes"]}
+        drama = story["settings"]["kind"] == "drama"
         if scenes is not None and (not isinstance(scenes, list) or not scenes or not all(isinstance(x, str) for x in scenes) or not set(scenes) <= known):
             raise Invalid("Choose scenes from this story.")
         if kind in ("rewrite", "change") and (not note or not scenes or len(scenes) != 1):
@@ -451,9 +565,13 @@ def request(state, sid, data):
         if kind not in ("script", "full", "test") and not known:
             raise Invalid("Write or paste a script first.")
         if kind == "object":
-            member = find(story["cast"], data.get("object"), "Object")
-            if member["kind"] != "thing":
+            one = find(story["cast"], data.get("object"), "Object")
+            if one["kind"] == "person" and not drama:
                 raise Invalid("Choose an object.")
+        if drama and (kind == "script" or (kind in ("full", "test") and not known)):
+            raise Invalid("Afterframe does not write dramas yet. Paste a script, or start from the example.")
+        if kind == "faces" and not drama:
+            raise Invalid("Faces are only compared in realistic stories.")
         if kind == "cast" and not any(c["kind"] == "person" for c in story["cast"]):
             raise Invalid("Add a character first.")
         waiting = tasks(state)
@@ -464,26 +582,28 @@ def request(state, sid, data):
             raise Invalid("Wait for some of this story's tasks to finish first.")
         if kind == "voices" and (not scenes or len(scenes) != 1):
             raise Invalid("Choose one line to compare voices with.")
-        if data.get("model") is not None and data["model"] not in PICTURES:
+        if data.get("model") is not None and data["model"] not in SCENE_PICTURES:
             raise Invalid("Choose a listed picture model.")
         task = dict(id=secrets.token_hex(6), story=sid, kind=kind, scenes=scenes, note=note, count=count, created=time.time())
         # Pictures and recordings asked for by hand are made even when the current one is fine.
         # Remember how many there were, so a restarted task does not make them twice.
         if kind == "picture" and scenes:
-            task["want"] = {x: len(find(story["scenes"], x)["takes"])+count for x in scenes}
+            task["want"] = {x: drawn(find(story["scenes"], x))+count for x in scenes}
         if kind == "change":
             item = find(story["scenes"], scenes[0])
-            task["want"], task["from"] = {scenes[0]: len(item["takes"])+count}, item["pick"]
-        if kind == "cast":
+            task["want"], task["from"] = {scenes[0]: drawn(item)+count}, item["pick"]
+        if kind == "cast" and not drama:
             task["want"] = {"sheet": len(story["sheets"])+count}
         if data.get("model") and kind in ("picture", "change"):
             task["model"] = data["model"]
         if kind == "voices":
             story["samples"] = {}
         if kind == "object":
-            task["object"] = member["id"]
-            if member["picture"]:
-                member["picture"]["digest"] = ""
+            task["object"] = one["id"]
+            if one["kind"] == "person":
+                task["want"] = {one["id"]: len(one["portraits"])+count}
+            elif one["picture"]:
+                one["picture"]["digest"] = ""
         if kind == "voice" and scenes:
             for x in scenes:
                 item = find(story["scenes"], x)
@@ -553,7 +673,8 @@ def counts(story):
     return dict(scenes=len(scenes), described=sum(bool(s["shot"]) for s in scenes),
                 voice=sum(voice_state(story, s) == "ready" for s in scenes), picture=sum(picture_state(story, s) == "ready" for s in scenes),
                 draw=sum(needs_picture(story, s) for s in scenes), kept=sum(picture_state(story, s) == "changed" and s["ok"]["picture"] for s in scenes),
-                ok={k: sum(s["ok"][k] for s in scenes) for k in ("line", "voice", "picture")}, seconds=round(sum(seconds(story, s) for s in scenes), 1))
+                ok={k: sum(s["ok"][k] for s in scenes) for k in ("line", "voice", "picture")}, seconds=round(sum(seconds(story, s) for s in scenes), 1),
+                faces={k: sum(face_state(story, s) == k for s in scenes) for k in ("good", "check", "hidden", "unchecked")})
 
 
 def chapters(story):
@@ -574,7 +695,7 @@ def listing(state):
     result = []
     for path in root(state).glob("story-*/story.json"):
         try:
-            story = read(path)
+            story = upgraded(read(path))
             result.append(dict({k: story[k] for k in ("id", "title", "created", "changed", "problem")}, counts=counts(story), cover=cover(story),
                                videos=sorted(story["videos"]), minutes=story["settings"]["minutes"]))
         except (OSError, ValueError, KeyError):
@@ -585,18 +706,20 @@ def listing(state):
 def detail(state, sid):
     story = load(state, sid)
     known = speeds(state)
+    drama = story["settings"]["kind"] == "drama"
     for item in story["scenes"]:
-        item.update(voiceState=voice_state(story, item), pictureState=picture_state(story, item), seconds=round(seconds(story, item), 1))
+        item.update(voiceState=voice_state(story, item), pictureState=picture_state(story, item), faceState=face_state(story, item), seconds=round(seconds(story, item), 1))
     for member in story["cast"]:
-        if member["kind"] == "thing":
-            member["state"] = object_state(member)
+        member["state"] = object_state(member) if member["kind"] != "person" else portrait_state(member) if drama else ""
     story["counts"] = counts(story)
     story["before"] = bool(story["before"])
     story["draft"] = bool(story["draft"])
     story["chapters"] = chapters(story)
     if "full" in story["videos"]:
         story["videos"]["full"]["changed"] = story["videos"]["full"]["digest"] != video_digest(story, story["scenes"])
-    story["sheetState"] = ("none" if not any(c["kind"] == "person" for c in story["cast"]) else "missing" if not story["sheets"]
+    people_states = [c["state"] for c in story["cast"] if c["kind"] == "person"]
+    story["sheetState"] = (next((x for x in ("missing", "changed") if x in people_states), "ready" if people_states else "none") if drama else
+                           "none" if not any(c["kind"] == "person" for c in story["cast"]) else "missing" if not story["sheets"]
                            else "ready" if story["sheets"][story["sheet"]]["digest"] == sheet_digest(story) else "changed")
     story["tasks"] = [dict({k: x[k] for k in ("id", "kind", "scenes", "note", "created")}, name=TASKS[x["kind"]]) for x in tasks(state) if x["story"] == sid]
     story["speed"] = dict(picture=typical(known, "picture:"+story["settings"]["picture"]), voice=typical(known, "voice:"+story["settings"]["voice"]))
@@ -605,6 +728,7 @@ def detail(state, sid):
 
 def options():
     return dict(pictures={k: dict(name=a, about=b) for k, (a, b) in PICTURES.items()}, voices={k: v[0] for k, v in VOICES.items()}, writers=WRITERS,
+                scenePictures=list(SCENE_PICTURES), kinds=KINDS, matches={k: v[0] for k, v in MATCHES.items()}, limits={k: v[1] for k, v in MATCHES.items()}, turned=TURNED, presets=PRESETS,
                 defaults=DEFAULTS, ranges=RANGES, tasks=TASKS)
 
 
